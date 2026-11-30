@@ -30,7 +30,7 @@ pub struct LiveGameState {
     pub player_identity_incomplete: bool,
     pub player_observed_at: Option<OffsetDateTime>,
     pub player_stale: bool,
-    pub defenses: HashMap<TeamAbbr, TeamWeekStats>,
+    pub defenses: HashMap<TeamAbbr, LiveTeamStats>,
     pub defense_observed_at: HashMap<TeamAbbr, OffsetDateTime>,
     pub defense_stale: HashMap<TeamAbbr, bool>,
     pub last_error: Option<LiveError>,
@@ -187,7 +187,11 @@ impl SnapshotReducer {
         games.sort_by(|a, b| a.game.game_id.cmp(&b.game.game_id));
         for state in games {
             stats.players.extend(state.players.clone());
-            stats.defenses.extend(state.defenses.clone());
+            stats
+                .defenses
+                .extend(state.defenses.iter().filter_map(|(&team, row)| {
+                    adapt_defense(&state.game, row, team).map(|stats| (team, stats))
+                }));
         }
         LiveContestSnapshot {
             contest: self.contest,
@@ -291,16 +295,11 @@ impl SnapshotReducer {
                     }
                     (adapted, identity_incomplete)
                 });
-                let adapted_defenses = snapshot.defenses.as_ref().map(|defenses| {
-                    defenses
-                        .iter()
-                        .filter(|defense| defense.dst_present && defense.team_stats_present)
-                        .map(|defense| {
-                            let team = canonical_team(&defense.team);
-                            (team, adapt_defense(snapshot, defense, team))
-                        })
-                        .collect::<HashMap<_, _>>()
-                });
+                let adapted_defenses = snapshot
+                    .defenses
+                    .iter()
+                    .flatten()
+                    .filter(|defense| defense.dst_present && defense.team_stats_present);
 
                 let state = self
                     .game_states
@@ -320,12 +319,11 @@ impl SnapshotReducer {
                     state.player_observed_at = Some(snapshot.observed_at);
                     state.player_stale = false;
                 }
-                if let Some(defenses) = adapted_defenses {
-                    for (team, defense) in defenses {
-                        state.defenses.insert(team, defense);
-                        state.defense_observed_at.insert(team, snapshot.observed_at);
-                        state.defense_stale.insert(team, false);
-                    }
+                for defense in adapted_defenses {
+                    let team = canonical_team(&defense.team);
+                    state.defenses.insert(team, defense.clone());
+                    state.defense_observed_at.insert(team, snapshot.observed_at);
+                    state.defense_stale.insert(team, false);
                 }
             }
             ProviderOutcome::Pregame { .. } | ProviderOutcome::Error(_) => {
@@ -398,16 +396,12 @@ fn adapt_player(
     }
 }
 
-fn adapt_defense(
-    snapshot: &LiveGameSnapshot,
-    row: &LiveTeamStats,
-    team: TeamAbbr,
-) -> TeamWeekStats {
-    TeamWeekStats {
-        season_week: snapshot.game.season_week,
+fn adapt_defense(game: &Game, row: &LiveTeamStats, team: TeamAbbr) -> Option<TeamWeekStats> {
+    Some(TeamWeekStats {
+        season_week: game.season_week,
         team,
         opponent: canonical_team(&row.opponent),
-        game_id: snapshot.game.game_id.clone(),
+        game_id: game.game_id.clone(),
         sacks: row.sacks,
         interceptions: row.interceptions,
         fumble_recoveries: row.fumble_recoveries,
@@ -415,8 +409,8 @@ fn adapt_defense(
         touchdowns: row.touchdowns,
         blocked_kicks: row.blocked_kicks,
         conversion_returns: row.conversion_returns,
-        points_allowed: row.points_allowed,
-    }
+        points_allowed: row.points_allowed?,
+    })
 }
 
 pub fn tank01_game_id(game: &Game) -> Option<String> {
@@ -460,6 +454,7 @@ fn live_player_identity_key(player: &LivePlayerStats) -> String {
 enum LiveContribution {
     ScheduledZero,
     Observed(f64),
+    Partial(f64),
     Unavailable,
 }
 
@@ -467,7 +462,7 @@ impl LiveContribution {
     fn points(self) -> Option<f64> {
         match self {
             Self::ScheduledZero => Some(0.0),
-            Self::Observed(points) => Some(points),
+            Self::Observed(points) | Self::Partial(points) => Some(points),
             Self::Unavailable => None,
         }
     }
@@ -511,9 +506,11 @@ pub fn score_live_slot(
     LiveSlotStatus {
         total: LiveTotal {
             points: contribution.points(),
-            coverage: contribution
-                .points()
-                .map_or(Coverage::Unavailable, |_| Coverage::Complete),
+            coverage: match contribution {
+                LiveContribution::Unavailable => Coverage::Unavailable,
+                LiveContribution::Partial(_) => Coverage::Partial,
+                _ => Coverage::Complete,
+            },
         },
         phase: state.map(|state| state.phase),
         period: state.and_then(|state| state.period.clone()),
@@ -538,13 +535,16 @@ pub fn score_live_lineup(
     let defense_state = snapshot.game_for_team(&lineup.def);
     values.push(score_live_defense(&lineup.def, defense_state, now));
 
-    let unavailable = values
-        .iter()
-        .any(|value| matches!(value, LiveContribution::Unavailable));
+    let unavailable = values.iter().any(|value| {
+        matches!(
+            value,
+            LiveContribution::Unavailable | LiveContribution::Partial(_)
+        )
+    });
     let observed = values
         .iter()
         .filter_map(|value| match value {
-            LiveContribution::Observed(points) => Some(*points),
+            LiveContribution::Observed(points) | LiveContribution::Partial(points) => Some(*points),
             LiveContribution::ScheduledZero | LiveContribution::Unavailable => None,
         })
         .count();
@@ -674,9 +674,15 @@ fn score_live_defense(
         LiveGamePhase::Scheduled => scheduled_contribution(state, now),
         LiveGamePhase::InProgress | LiveGamePhase::Final | LiveGamePhase::Unknown => state
             .defenses
-            .iter()
-            .find(|(candidate, _)| **candidate == *team)
-            .map(|(_, stats)| LiveContribution::Observed(scoring::score_defense(stats).total))
+            .get(&canonical_team(team))
+            .map(|stats| {
+                let points = scoring::score_live_defense(stats).total;
+                if stats.points_allowed.is_some() {
+                    LiveContribution::Observed(points)
+                } else {
+                    LiveContribution::Partial(points)
+                }
+            })
             .unwrap_or(LiveContribution::Unavailable),
     }
 }
@@ -802,7 +808,7 @@ mod tests {
             touchdowns: 0,
             blocked_kicks: 0,
             conversion_returns: 0,
-            points_allowed: 7,
+            points_allowed: Some(7),
             dst_present: true,
             team_stats_present: true,
         }
@@ -853,6 +859,53 @@ mod tests {
             te: id.clone(),
             flex: id,
             def: TeamAbbr::KC,
+        }
+    }
+
+    #[test]
+    fn live_defense_keeps_interception_points_while_points_allowed_is_pending() {
+        let game = game();
+        let live_game = live_game(&game).expect("fixture kickoff");
+        let now = datetime!(2025 - 09 - 07 18:00 UTC);
+        let mut reducer = SnapshotReducer::new(SlateId(1), vec![game], identity(), now);
+
+        for (allowed, points, coverage) in [
+            (Some(7), 10.0, Coverage::Complete),
+            (None, 6.0, Coverage::Partial),
+            (Some(7), 10.0, Coverage::Complete),
+        ] {
+            let live = LiveGameSnapshot {
+                game: live_game.clone(),
+                observed_at: now,
+                phase: LiveGamePhase::InProgress,
+                period: None,
+                clock: None,
+                home_score: Some(7),
+                away_score: Some(7),
+                players: Some(vec![player_stats()]),
+                defenses: Some(vec![LiveTeamStats {
+                    sacks: 0,
+                    interceptions: 3,
+                    points_allowed: allowed,
+                    ..defense_stats()
+                }]),
+            };
+            let snapshot = reducer.apply(
+                &box_event(&live_game, live, now),
+                std::slice::from_ref(&live_game),
+            );
+            let slot = score_live_slot(&lineup(), RosterSlot::Def, &snapshot, now);
+            assert_eq!(
+                slot.total,
+                LiveTotal {
+                    points: Some(points),
+                    coverage
+                }
+            );
+            assert_eq!(
+                score_live_lineup(&lineup(), &snapshot, now).coverage,
+                coverage
+            );
         }
     }
 

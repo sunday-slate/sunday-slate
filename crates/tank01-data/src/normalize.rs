@@ -296,7 +296,7 @@ pub(crate) fn normalize_box_score(
     let home_score = optional_score(body, HOME_SCORE_KEYS)?;
     let away_score = optional_score(body, AWAY_SCORE_KEYS)?;
     let players = normalize_players(body, game)?;
-    let defenses = normalize_defenses(body, game)?;
+    let defenses = normalize_defenses(body, game, home_score, away_score)?;
 
     Ok(LiveGameSnapshot {
         game: game.clone(),
@@ -877,6 +877,8 @@ fn player_id(
 fn normalize_defenses(
     body: &Map<String, Value>,
     game: &LiveGame,
+    home_score: Option<i32>,
+    away_score: Option<i32>,
 ) -> Result<Option<Vec<LiveTeamStats>>, NormalizeError> {
     let dst = direct_value(body, &["DST"]);
     let team_stats = direct_value(body, &["teamStats"]);
@@ -901,12 +903,25 @@ fn normalize_defenses(
         by_team.entry(team).or_default().team_stats.push(record);
     }
     let mut defenses = Vec::with_capacity(by_team.len());
+    let mut from_plays = None;
     for (canonical, parts) in by_team {
         let team = team_label_for_game(&canonical, game);
-        let opponent = if canonical_team(game.home_team.as_str()) == Some(canonical.as_str()) {
-            game.away_team
+        let (opponent, opponent_index, opponent_score) = if team == game.home_team {
+            (game.away_team, 1, away_score)
         } else {
-            game.home_team
+            (game.home_team, 0, home_score)
+        };
+        let play_points = from_plays.get_or_insert_with(|| {
+            points_allowed_from_scoring_plays(body, game, home_score, away_score)
+        })[opponent_index];
+        let points_allowed = match play_points {
+            Some(points) => Some(points),
+            None => merged_metric_i32(&parts, POINTS_ALLOWED, "points_allowed")
+                .ok()
+                .flatten()
+                .filter(|&points| {
+                    points >= 0 && opponent_score.is_none_or(|score| points <= score)
+                }),
         };
         defenses.push(LiveTeamStats {
             team,
@@ -922,12 +937,151 @@ fn normalize_defenses(
                 CONVERSION_RETURNS,
                 "conversion_returns",
             )?,
-            points_allowed: merged_metric_i32(&parts, POINTS_ALLOWED, "points_allowed")?,
+            points_allowed,
             dst_present: !parts.dst.is_empty(),
             team_stats_present: !parts.team_stats.is_empty(),
         });
     }
     Ok(Some(defenses))
+}
+
+/// Reconcile the entire scoring summary to the box score before trusting its deltas.
+/// A play we cannot classify leaves that scoring team's contribution unknown.
+fn points_allowed_from_scoring_plays(
+    body: &Map<String, Value>,
+    game: &LiveGame,
+    home_score: Option<i32>,
+    away_score: Option<i32>,
+) -> [Option<i32>; 2] {
+    let Some(final_score) = home_score.zip(away_score).map(|(home, away)| [home, away]) else {
+        return [None; 2];
+    };
+    let Some(plays) = body.get("scoringPlays").and_then(Value::as_array) else {
+        return [None; 2];
+    };
+    let mut previous = [0, 0];
+    let mut charged = [Some(0); 2];
+    for play in plays {
+        let Some((team, score)) = scoring_play_score(play, game) else {
+            return [None; 2];
+        };
+        if score[1 - team] != previous[1 - team]
+            || score[team] <= previous[team]
+            || score[team] > final_score[team]
+        {
+            return [None; 2];
+        }
+        let delta = score[team] - previous[team];
+        charged[team] = charged[team]
+            .zip(charged_scoring_play_points(body, play, team, delta))
+            .map(|(total, points)| total + points);
+        previous = score;
+    }
+    if previous == final_score {
+        charged
+    } else {
+        [None; 2]
+    }
+}
+
+fn scoring_play_score(play: &Value, game: &LiveGame) -> Option<(usize, [i32; 2])> {
+    let play = play.as_object()?;
+    let scorer = team_for_game(play.get("team")?.as_str()?, game).ok()?;
+    let team = usize::from(scorer != game.home_team);
+    let home = optional_score(play, HOME_SCORE_KEYS).ok()??;
+    let away = optional_score(play, AWAY_SCORE_KEYS).ok()??;
+    Some((team, [home, away]))
+}
+
+fn charged_scoring_play_points(
+    body: &Map<String, Value>,
+    play: &Value,
+    team: usize,
+    delta: i32,
+) -> Option<i32> {
+    match (play.get("scoreType")?.as_str()?, delta) {
+        ("FG", 3) | ("XP", 1) | ("2PT", 2) => Some(delta),
+        ("SF" | "SAF" | "Safety" | "D2P", 2) => Some(0),
+        ("TD", 6..=8) => {
+            let summary = play.get("score")?.as_str()?.trim();
+            let description = summary.to_ascii_lowercase();
+            let touchdown = description.split(" (").next()?.trim_end();
+            if [
+                "interception return",
+                "fumble return",
+                "punt return",
+                "kickoff return",
+                "blocked field goal return",
+                "return of blocked punt",
+            ]
+            .iter()
+            .any(|kind| touchdown.contains(kind))
+            {
+                // The return touchdown is excluded; the subsequent try counts.
+                Some(delta - 6)
+            } else if touchdown.contains(" yd pass from ")
+                || touchdown.ends_with(" yd rush")
+                || touchdown.ends_with(" yd run")
+                || (touchdown.contains(" complete pass to ") && touchdown.contains(", lateral to "))
+                || (touchdown.contains(" up the middle for ") && touchdown.contains(", touchdown."))
+            {
+                Some(delta)
+            } else if touchdown.contains(" fumble recovery") {
+                let offensive = fumble_recovery_on_offense(body, play, team, summary)?;
+                Some(if offensive { delta } else { delta - 6 })
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn fumble_recovery_on_offense(
+    body: &Map<String, Value>,
+    scoring_play: &Value,
+    team: usize,
+    summary: &str,
+) -> Option<bool> {
+    let period = scoring_play.get("scorePeriod")?.as_str()?;
+    let clock = scoring_play.get("scoreTime")?.as_str()?;
+    if period.is_empty() || clock.is_empty() {
+        return None;
+    }
+    let team_ids = ["teamIDHome", "teamIDAway"].map(|key| body.get(key).and_then(Value::as_str));
+    let [Some(home), Some(away)] = team_ids else {
+        return None;
+    };
+    if home == away || home.is_empty() || away.is_empty() {
+        return None;
+    }
+
+    // Tank01's play-by-play teamID is the team in possession at the snap.
+    let mut matches = body
+        .get("allPlayByPlay")?
+        .as_array()?
+        .iter()
+        .filter(|play| {
+            play.get("playPeriod").and_then(Value::as_str) == Some(period)
+                && play.get("playClock").and_then(Value::as_str) == Some(clock)
+                && play
+                    .get("play")
+                    .and_then(Value::as_str)
+                    .is_some_and(|text| {
+                        let text = text.trim();
+                        text == summary || {
+                            let text = text.to_ascii_lowercase();
+                            text.contains("fumble")
+                                && text.contains("recovered by")
+                                && text.contains("touchdown")
+                        }
+                    })
+        });
+    let possession = matches.next()?.get("teamID")?.as_str()?;
+    if matches.next().is_some() || ![home, away].contains(&possession) {
+        return None;
+    }
+    Some(possession == [home, away][team])
 }
 
 #[derive(Default)]
@@ -1048,11 +1202,11 @@ fn merged_metric_i32(
     parts: &TeamParts<'_>,
     aliases: &[&str],
     name: &str,
-) -> Result<i32, NormalizeError> {
+) -> Result<Option<i32>, NormalizeError> {
     if let Some(value) = source_metric_i32(&parts.dst, aliases, name)? {
-        return Ok(value);
+        return Ok(Some(value));
     }
-    Ok(source_metric_i32(&parts.team_stats, aliases, name)?.unwrap_or(0))
+    source_metric_i32(&parts.team_stats, aliases, name)
 }
 
 fn source_metric_u32(
@@ -1101,6 +1255,9 @@ fn source_metric_i32(
     for record in records {
         let rows = metric_rows(record, aliases, None, None);
         if let Some((_, value)) = rows.into_iter().next() {
+            if value.is_null() || is_empty_marker(value) {
+                continue;
+            }
             return Ok(Some(parse_i32(value, name)?));
         }
     }
@@ -1633,6 +1790,165 @@ mod tests {
     }
 
     #[test]
+    fn recovers_washington_points_allowed_from_halftime_scoring_plays() {
+        let game = LiveGame {
+            game_id: "2026_12_WAS_ARI".into(),
+            tank01_game_id: "20261129_WSH@ARI".into(),
+            home_team: TeamAbbr::ARI,
+            away_team: TeamAbbr::WAS,
+            ..game()
+        };
+        // Trimmed from the live Tank01 box score (no allPlayByPlay needed).
+        let body = json!({
+            "gameID": "20261129_WSH@ARI", "currentPeriod": "Halftime",
+            "homePts": "7", "awayPts": "7",
+            "DST": {
+                "away": {"teamAbv": "WSH", "ptsAllowed": "-11", "defensiveInterceptions": "3"},
+                "home": {"teamAbv": "ARI", "ptsAllowed": "7", "defTD": "3"}
+            },
+            "teamStats": {"away": {"team": "WSH"}, "home": {"team": "ARI"}},
+            "scoringPlays": [
+                {"awayScore": "7", "homeScore": "0", "team": "WSH", "scoreType": "TD",
+                 "score": "Jacory Croskey-Merritt 5 Yd Rush (Drew Stevens Kick)"},
+                {"awayScore": "7", "homeScore": "7", "team": "ARI", "scoreType": "TD",
+                 "score": "Tyler Allgeier 13 Yd pass from Josh Johnson Hjalte Froholdt Fumble Josh Johnson 0 Yd Fumble Recovery Josh Johnson Rush, No Gain (Chad Ryland Kick)"}
+            ]
+        });
+        let snapshot = normalize_box_score(&body, &game, datetime!(2026-11-29 22:50 UTC)).unwrap();
+        let defenses = snapshot.defenses.unwrap();
+        let washington = defenses
+            .iter()
+            .find(|row| row.team == TeamAbbr::WAS)
+            .unwrap();
+        assert_eq!(washington.points_allowed, Some(7));
+        assert_eq!(washington.interceptions, 3);
+    }
+
+    #[test]
+    fn verified_scoring_plays_override_even_plausible_points_allowed() {
+        let mut body = json!({
+            "homePts": "10", "awayPts": "0",
+            "DST": {"away": {"teamAbv": "SF"}},
+            "scoringPlays": [
+                {"awayScore": "0", "homeScore": "7", "team": "LAR", "scoreType": "TD",
+                 "score": "Player 25 Yd Interception Return (Kicker Kick)"},
+                {"awayScore": "0", "homeScore": "10", "team": "LAR", "scoreType": "FG",
+                 "score": "Kicker 35 Yd Field Goal"}
+            ]
+        });
+        for provider_points in ["10", "11", "unavailable"] {
+            body["DST"]["away"]["ptsAllowed"] = json!(provider_points);
+            let snapshot = normalize_box_score(&body, &game(), OffsetDateTime::UNIX_EPOCH).unwrap();
+            assert_eq!(snapshot.defenses.unwrap()[0].points_allowed, Some(4));
+        }
+    }
+
+    #[test]
+    fn incomplete_or_unclassified_scoring_plays_require_a_plausible_fallback() {
+        for play in [
+            json!({"awayScore": "0", "homeScore": "3", "team": "LAR", "scoreType": "FG"}),
+            json!({"awayScore": "0", "homeScore": "7", "team": "LAR", "scoreType": "TD",
+                   "score": "Player Touchdown (Kicker Kick)"}),
+        ] {
+            for (provider_points, expected) in
+                [("-11", None), ("unavailable", None), ("7", Some(7))]
+            {
+                let body = json!({
+                    "homePts": "7", "awayPts": "0",
+                    "DST": {"away": {"teamAbv": "SF", "ptsAllowed": provider_points}},
+                    "scoringPlays": [play]
+                });
+                let snapshot =
+                    normalize_box_score(&body, &game(), OffsetDateTime::UNIX_EPOCH).unwrap();
+                assert_eq!(snapshot.defenses.unwrap()[0].points_allowed, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn scores_observed_touchdown_and_defensive_try_variants() {
+        for (kind, score, delta, expected) in [
+            ("TD", "Josh Allen 1 Yd Run (Tyler Bass Kick)", 7, 7),
+            (
+                "TD",
+                "Malik Willis 1 Yd Run (Riley Patterson PAT failed)",
+                6,
+                6,
+            ),
+            ("TD", "Ollie Gordon II 1 Yd Run (Zane Gonzalez Kick)", 7, 7),
+            ("TD", "Devin Singletary 30 Yd Rush ", 6, 6),
+            (
+                "TD",
+                "Brock Purdy complete pass to Mike Evans for 2 yards, lateral to Deebo Samuel for 80 yards (Eddy Pineiro Kick)",
+                7,
+                7,
+            ),
+            (
+                "TD",
+                " J.Gibbs up the middle for 1 yard, TOUCHDOWN. J.Bates extra point is GOOD, Center-H.Hatten, Holder-J.Fox.",
+                7,
+                7,
+            ),
+            (
+                "TD",
+                "Oluwafemi Oladejo 14 Yd return of blocked punt (J.Slye kick)",
+                7,
+                1,
+            ),
+            ("D2P", "Zyon McCollum Defensive PAT Conversion", 2, 0),
+        ] {
+            let body = json!({
+                "homePts": delta, "awayPts": 0,
+                "DST": {"away": {"teamAbv": "SF", "ptsAllowed": "-11"}},
+                "scoringPlays": [{"awayScore": 0, "homeScore": delta, "team": "LAR",
+                                  "scoreType": kind, "score": score}]
+            });
+            let snapshot = normalize_box_score(&body, &game(), OffsetDateTime::UNIX_EPOCH).unwrap();
+            assert_eq!(
+                snapshot.defenses.unwrap()[0].points_allowed,
+                Some(expected),
+                "{score}"
+            );
+        }
+    }
+
+    #[test]
+    fn fumble_recovery_touchdowns_require_matching_possession_evidence() {
+        let summary = "Adetomiwa Adebawore Fumble Recovery in End Zone (Spencer Shrader Kick)";
+        let defensive = json!({"playPeriod": "Q3", "playClock": "14:48", "teamID": "28",
+            "play": "K.McCord sacked. FUMBLES, RECOVERED by LAR-A.Adebawore. TOUCHDOWN. Extra point is GOOD."});
+        let offensive =
+            json!({"playPeriod": "Q3", "playClock": "14:48", "teamID": "19", "play": summary});
+        let unrelated =
+            json!({"playPeriod": "Q2", "playClock": "14:48", "teamID": "28", "play": summary});
+        let mut body = json!({
+            "homePts": 7, "awayPts": 0, "teamIDHome": "19", "teamIDAway": "28",
+            "DST": {"away": {"teamAbv": "SF", "ptsAllowed": "5"}},
+            "scoringPlays": [{"awayScore": 0, "homeScore": 7, "team": "LAR", "teamID": "19",
+                              "scoreType": "TD", "score": summary, "scorePeriod": "Q3", "scoreTime": "14:48"}]
+        });
+        for (plays, expected) in [
+            (json!([defensive, unrelated]), 1),
+            (json!([offensive]), 7),
+            (json!([unrelated]), 5),
+            (json!([defensive, offensive]), 5),
+            (
+                json!([{"playPeriod": "Q3", "playClock": "14:48", "teamID": "28", "play": "Punt"}]),
+                5,
+            ),
+            (Value::Null, 5),
+        ] {
+            body["allPlayByPlay"] = plays;
+            let snapshot = normalize_box_score(&body, &game(), OffsetDateTime::UNIX_EPOCH).unwrap();
+            assert_eq!(
+                snapshot.defenses.unwrap()[0].points_allowed,
+                Some(expected),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
     fn normalizes_observed_box_aliases_and_omitted_zeros() {
         let value = json!({
             "gameID": "20260910_SF@LAR",
@@ -1938,7 +2254,7 @@ mod tests {
             .unwrap();
         assert_eq!(sf.interceptions, 1);
         assert_eq!(sf.fumble_recoveries, 1);
-        assert_eq!(sf.points_allowed, 7);
+        assert_eq!(sf.points_allowed, Some(7));
         assert_eq!(sf.interceptions * 2 + sf.fumble_recoveries * 2 + 4, 8);
 
         let la = defenses
@@ -1946,7 +2262,7 @@ mod tests {
             .find(|defense| defense.team == TeamAbbr::LA)
             .unwrap();
         assert_eq!(la.interceptions, 1);
-        assert_eq!(la.points_allowed, 27);
+        assert_eq!(la.points_allowed, Some(27));
         assert_eq!(la.interceptions * 2, 2);
     }
 
