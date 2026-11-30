@@ -12,7 +12,7 @@ use std::sync::Arc;
 /// Salaried players for one slate, keyed by the roster slots they can fill.
 pub(crate) type SalariedPlayersBySlot = HashMap<DfsPositionSlotType, Vec<SalariedPlayer>>;
 
-/// Returns salary buckets and slate IDs with complete team-game coverage.
+/// Returns salary buckets and slate IDs with player and team stats for each matchup.
 pub(crate) async fn build_salaried_players(
     nfl: &NflData,
     slates: &[Slate],
@@ -43,6 +43,7 @@ pub(crate) async fn build_salaried_players(
 struct WeeklyInputs {
     players: HashMap<NflPlayerId, PlayerWeekStats>,
     defenses: HashMap<TeamAbbr, TeamWeekStats>,
+    player_matchups: HashSet<(TeamAbbr, TeamAbbr)>,
     team_games: HashSet<(String, TeamAbbr)>,
 }
 
@@ -63,6 +64,10 @@ async fn weekly_inputs(
             .filter(|row| row.season_week == week)
             .map(|row| (NflPlayerId(row.gsis_id.clone()), row))
             .collect();
+        let player_matchups = players
+            .values()
+            .filter_map(|row| Some((row.team, row.opponent?)))
+            .collect();
         let teams: Vec<TeamWeekStats> = nfl
             .team_week_stats(week)
             .await?
@@ -79,6 +84,7 @@ async fn weekly_inputs(
             WeeklyInputs {
                 players,
                 defenses,
+                player_matchups,
                 team_games,
             },
         );
@@ -91,9 +97,13 @@ fn stats_available(inputs: &WeeklyInputs, games: Option<&[Game]>) -> bool {
         return false;
     };
     games.iter().all(|game| {
-        [game.home_team, game.away_team]
-            .into_iter()
-            .all(|team| inputs.team_games.contains(&(game.game_id.clone(), team)))
+        let home = game.home_team;
+        let away = game.away_team;
+        inputs.player_matchups.contains(&(home, away))
+            && inputs.player_matchups.contains(&(away, home))
+            && [home, away]
+                .into_iter()
+                .all(|team| inputs.team_games.contains(&(game.game_id.clone(), team)))
     })
 }
 

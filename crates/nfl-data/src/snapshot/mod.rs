@@ -211,7 +211,8 @@ impl Snapshot {
         })
     }
 
-    /// Complete team-game coverage in this publication; not a game-finality guarantee.
+    /// Player and team stats cover both sides of every slate game in this publication.
+    /// This does not guarantee that the games are final.
     pub fn stats_available(&self, slate_id: &SlateId) -> bool {
         self.stats_available.contains(slate_id)
     }

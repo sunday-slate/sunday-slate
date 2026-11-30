@@ -661,6 +661,11 @@ async fn seed_stored_results(
         opponent: Some(buf),
         ..factories::player_stats("00-F1", 1)
     };
+    let buf_player = NflPlayerWeekStats {
+        team: buf,
+        opponent: Some(TeamAbbr::KC),
+        ..factories::player_stats("00-BUF", 1)
+    };
     let kc = NflTeamWeekStats {
         game_id: SLATE_GAME.into(),
         sacks: 3,
@@ -678,7 +683,7 @@ async fn seed_stored_results(
         vec![kc]
     };
     app.nfl
-        .seed_week_stats_for_test(Season(2025), &[alpha, beta, qb], &teams)
+        .seed_week_stats_for_test(Season(2025), &[alpha, beta, qb, buf_player], &teams)
         .await
         .unwrap();
 }
@@ -859,6 +864,11 @@ async fn seed_negative_week(app: &TestApp) {
     players.push(NflPlayerWeekStats {
         opponent: Some(TeamAbbr::BUF),
         ..factories::rb_stats("00-B", 1, 100)
+    });
+    players.push(NflPlayerWeekStats {
+        team: TeamAbbr::BUF,
+        opponent: Some(TeamAbbr::KC),
+        ..factories::player_stats("00-BUF", 1)
     });
     let kc = NflTeamWeekStats {
         game_id: SLATE_GAME.into(),
