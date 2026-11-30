@@ -99,7 +99,8 @@ pub struct LiveTeamStats {
     pub touchdowns: u32,
     pub blocked_kicks: u32,
     pub conversion_returns: u32,
-    pub points_allowed: i32,
+    /// Points allowed, or `None` if the live feed has not established it.
+    pub points_allowed: Option<i32>,
     pub dst_present: bool,
     pub team_stats_present: bool,
 }

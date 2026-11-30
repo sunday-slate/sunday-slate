@@ -230,7 +230,9 @@ fn scaled_defense(defense: &LiveTeamStats, tick: u64) -> LiveTeamStats {
         touchdowns: scaled_u32(defense.touchdowns, tick),
         blocked_kicks: scaled_u32(defense.blocked_kicks, tick),
         conversion_returns: scaled_u32(defense.conversion_returns, tick),
-        points_allowed: scaled_i32(defense.points_allowed, tick),
+        points_allowed: defense
+            .points_allowed
+            .map(|points| scaled_i32(points, tick)),
         dst_present: true,
         team_stats_present: true,
     }
@@ -462,7 +464,7 @@ async fn plan_ramp(state: &AppState, game: &Game) -> Result<Option<Ramp>, AppErr
             touchdowns: row.touchdowns,
             blocked_kicks: row.blocked_kicks,
             conversion_returns: row.conversion_returns,
-            points_allowed: row.points_allowed,
+            points_allowed: Some(row.points_allowed),
             dst_present: true,
             team_stats_present: true,
         });
@@ -479,11 +481,13 @@ async fn plan_ramp(state: &AppState, game: &Game) -> Result<Option<Ramp>, AppErr
     let home_score = defenses
         .iter()
         .find(|defense| defense.team == away)
-        .map_or(0, |defense| defense.points_allowed);
+        .and_then(|defense| defense.points_allowed)
+        .unwrap_or_default();
     let away_score = defenses
         .iter()
         .find(|defense| defense.team == home)
-        .map_or(0, |defense| defense.points_allowed);
+        .and_then(|defense| defense.points_allowed)
+        .unwrap_or_default();
 
     Ok(Some(Ramp::new(
         live, players, defenses, home_score, away_score,
@@ -576,7 +580,7 @@ mod tests {
                 touchdowns: 0,
                 blocked_kicks: 0,
                 conversion_returns: 0,
-                points_allowed: 17,
+                points_allowed: Some(17),
                 dst_present: true,
                 team_stats_present: true,
             },
@@ -590,7 +594,7 @@ mod tests {
                 touchdowns: 0,
                 blocked_kicks: 0,
                 conversion_returns: 0,
-                points_allowed: 24,
+                points_allowed: Some(24),
                 dst_present: true,
                 team_stats_present: true,
             },
@@ -644,7 +648,7 @@ mod tests {
             assert!(player.opponent.is_some());
         }
         for defense in start.defenses.as_ref().expect("defenses") {
-            assert_eq!(defense.points_allowed, 0);
+            assert_eq!(defense.points_allowed, Some(0));
             assert!(defense.dst_present && defense.team_stats_present);
         }
 

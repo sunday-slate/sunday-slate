@@ -117,25 +117,68 @@ fn points_allowed_points(pa: i32) -> f64 {
     }
 }
 
+struct DefenseCounts {
+    sacks: u32,
+    interceptions: u32,
+    fumble_recoveries: u32,
+    touchdowns: u32,
+    safeties: u32,
+    blocked_kicks: u32,
+    conversion_returns: u32,
+}
+
 /// FanDuel points for one team defense's week. All inputs are pbp-derived, so
 /// every FanDuel DST category is covered.
 pub fn score_defense(t: &NflTeamWeekStats) -> Score {
+    defense_score(
+        DefenseCounts {
+            sacks: t.sacks,
+            interceptions: t.interceptions,
+            fumble_recoveries: t.fumble_recoveries,
+            touchdowns: t.touchdowns,
+            safeties: t.safeties,
+            blocked_kicks: t.blocked_kicks,
+            conversion_returns: t.conversion_returns,
+        },
+        Some(t.points_allowed),
+    )
+}
+
+/// Score observed live DST events without awarding a tier for unknown points allowed.
+pub fn score_live_defense(t: &nfl_model::live::LiveTeamStats) -> Score {
+    defense_score(
+        DefenseCounts {
+            sacks: t.sacks,
+            interceptions: t.interceptions,
+            fumble_recoveries: t.fumble_recoveries,
+            touchdowns: t.touchdowns,
+            safeties: t.safeties,
+            blocked_kicks: t.blocked_kicks,
+            conversion_returns: t.conversion_returns,
+        },
+        t.points_allowed,
+    )
+}
+
+fn defense_score(counts: DefenseCounts, points_allowed: Option<i32>) -> Score {
     let mut lines = Vec::new();
     let mut push = |stat, qty: f64, per: f64| {
         if qty != 0.0 {
             lines.push(line(stat, qty, qty * per));
         }
     };
-    push("S", t.sacks as f64, 1.0);
-    push("I", t.interceptions as f64, 2.0);
-    push("FR", t.fumble_recoveries as f64, 2.0);
-    push("TD", t.touchdowns as f64, 6.0);
-    push("DE/SF", t.safeties as f64, 2.0);
-    push("DE/B", t.blocked_kicks as f64, 2.0);
-    push("DE/XPR", t.conversion_returns as f64, 2.0);
-    let pts = points_allowed_points(t.points_allowed);
-    if pts != 0.0 {
-        lines.push(line("DE/PA", t.points_allowed as f64, pts));
+    push("S", counts.sacks as f64, 1.0);
+    push("I", counts.interceptions as f64, 2.0);
+    push("FR", counts.fumble_recoveries as f64, 2.0);
+    push("TD", counts.touchdowns as f64, 6.0);
+    push("DE/SF", counts.safeties as f64, 2.0);
+    push("DE/B", counts.blocked_kicks as f64, 2.0);
+    push("DE/XPR", counts.conversion_returns as f64, 2.0);
+    if let Some(pa) = points_allowed {
+        let pts = points_allowed_points(pa);
+        if pts != 0.0 {
+            lines.push(line("DE/PA", pa as f64, pts));
+        }
     }
     let total = lines.iter().map(|l| l.points).sum();
     Score { total, lines }

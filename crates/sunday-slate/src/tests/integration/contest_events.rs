@@ -253,7 +253,7 @@ async fn score_region_updates_for_one_slate_and_not_another(pool: sqlx::SqlitePo
             touchdowns: defense.touchdowns,
             blocked_kicks: defense.blocked_kicks,
             conversion_returns: defense.conversion_returns,
-            points_allowed: defense.points_allowed,
+            points_allowed: Some(defense.points_allowed),
             dst_present: true,
             team_stats_present: true,
         }]),

@@ -707,7 +707,7 @@ mod tests {
                         touchdowns: 0,
                         blocked_kicks: 0,
                         conversion_returns: 0,
-                        points_allowed: 0,
+                        points_allowed: Some(0),
                         dst_present: true,
                         team_stats_present: true,
                     }]),

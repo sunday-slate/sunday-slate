@@ -491,6 +491,8 @@ impl SlotRow {
             "Awaiting stats"
         } else if self.stale {
             "Updates delayed"
+        } else if self.coverage == Coverage::Partial {
+            "Points allowed pending"
         } else if self.phase == Some(LiveGamePhase::Scheduled) {
             self.kickoff.as_deref().unwrap_or("Upcoming")
         } else {
@@ -810,6 +812,17 @@ fn apply_live_row(
     } else if status.phase == Some(LiveGamePhase::Scheduled) {
         row.score = Score::default();
         row.top_stats = String::new();
+    } else if slot == RosterSlot::Def
+        && row.coverage == Coverage::Partial
+        && let Some(stats) = snapshot.game_for_team(&lineup.def).and_then(|state| {
+            state
+                .defenses
+                .get(&crate::player_identity::canonical_team(&lineup.def))
+        })
+    {
+        row.opponent = Some(stats.opponent.as_str().to_owned());
+        row.score = nfl_scoring::score_live_defense(stats);
+        row.top_stats = or_dash(row.score.stat_line());
     }
 }
 
