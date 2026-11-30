@@ -155,6 +155,14 @@ fn player_stats(gsis_id: &str, week: u8) -> PlayerWeekStats {
     }
 }
 
+fn buf_player_stats(week: u8) -> PlayerWeekStats {
+    PlayerWeekStats {
+        team: TeamAbbr::BUF,
+        opponent: Some(TeamAbbr::KC),
+        ..player_stats("00-BUF", week)
+    }
+}
+
 fn mack_week_stats(week: u8) -> PlayerWeekStats {
     PlayerWeekStats {
         rushing_attempts: 1,
@@ -658,11 +666,12 @@ async fn player_attachments_distinguish_missing_and_zero_rows() {
 }
 
 #[tokio::test]
-async fn availability_requires_both_team_rows_but_no_player_rows() {
+async fn availability_requires_both_team_rows_but_not_every_player() {
     let nfl = in_memory_fixture().await;
     let main_id = main_slate_id(SEASON);
     let row = kc_week_stats(5);
-    nfl.seed_week_stats_for_test(SEASON, &[], slice::from_ref(&row))
+    let players = [player_stats("00-OTHER-KC", 5), buf_player_stats(5)];
+    nfl.seed_week_stats_for_test(SEASON, &players, slice::from_ref(&row))
         .await
         .expect("seed one side");
     let snapshot = Snapshot::build(&nfl).await.expect("build");
@@ -683,7 +692,7 @@ async fn availability_requires_both_team_rows_but_no_player_rows() {
             .is_none()
     );
 
-    nfl.seed_week_stats_for_test(SEASON, &[], &[row, buf_week_stats(5)])
+    nfl.seed_week_stats_for_test(SEASON, &players, &[row, buf_week_stats(5)])
         .await
         .expect("seed both sides");
     let snapshot = Snapshot::build(&nfl).await.expect("build");
@@ -787,7 +796,8 @@ async fn availability_rejects_wrong_game_and_season_independently() {
             game_id: game_id.into(),
             ..row
         });
-        nfl.seed_week_stats_for_test(SEASON, &[], &rows)
+        let players = [mack_week_stats(5), buf_player_stats(5)];
+        nfl.seed_week_stats_for_test(SEASON, &players, &rows)
             .await
             .unwrap();
         assert_eq!(
@@ -927,9 +937,23 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
         week_12(TeamAbbr::DET, TeamAbbr::GB, "2026_12_GB_DET"),
         week_12(TeamAbbr::GB, TeamAbbr::DET, "2026_12_GB_DET"),
     ];
-    nfl.seed_week_stats_for_test(SEASON, &[], &teams[..2])
+    let players = [
+        mack_week_stats(12),
+        buf_player_stats(12),
+        PlayerWeekStats {
+            team: TeamAbbr::DET,
+            opponent: Some(TeamAbbr::GB),
+            ..player_stats("00-HOLIDAY", 12)
+        },
+        PlayerWeekStats {
+            team: TeamAbbr::GB,
+            opponent: Some(TeamAbbr::DET),
+            ..player_stats("00-GB", 12)
+        },
+    ];
+    nfl.seed_week_stats_for_test(SEASON, &players[..2], &teams)
         .await
-        .expect("seed the Sunday game");
+        .expect("seed both box scores but only the Sunday player stats");
 
     let thursday = Snapshot::build_at(&nfl, THANKSGIVING_BUILD)
         .await
@@ -1008,9 +1032,16 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
         "the latest week's last slate stays current after it finishes"
     );
 
-    nfl.seed_week_stats_for_test(SEASON, &[], &teams)
+    nfl.seed_week_stats_for_test(SEASON, &players[..3], &teams)
         .await
-        .expect("seed both games");
+        .expect("seed only one side of the Thanksgiving player stats");
+    let partial = Snapshot::build_at(&nfl, THANKSGIVING_BUILD).await.unwrap();
+    assert!(partial.stats_available(&main_id));
+    assert!(!partial.stats_available(&thanksgiving_id));
+
+    nfl.seed_week_stats_for_test(SEASON, &players, &teams)
+        .await
+        .expect("seed player stats for both games");
     let scored = Snapshot::build_at(&nfl, THANKSGIVING_BUILD)
         .await
         .expect("thanksgiving build with stats");
@@ -1037,7 +1068,7 @@ async fn availability_and_scores_move_together_only_on_rebuild() {
 
     nfl.seed_week_stats_for_test(
         SEASON,
-        &[mack_week_stats(4), mack_week_stats(5)],
+        &[mack_week_stats(4), mack_week_stats(5), buf_player_stats(5)],
         &[
             kc_week_stats(4),
             buf_week_stats(4),
