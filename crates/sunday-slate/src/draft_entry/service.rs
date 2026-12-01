@@ -140,6 +140,11 @@ pub struct SlotChoice {
     pub over_cap: bool,
 }
 
+pub struct PickPage {
+    pub choices: Vec<SlotChoice>,
+    pub snapshot: Arc<Snapshot>,
+}
+
 /// Open (or resume) the draft and assemble the editor page. `NotFound` when
 /// the slate is not published with salaried players.
 pub async fn editor_page(
@@ -191,12 +196,12 @@ pub async fn editor_page(
 /// Omits players already picked into another slot; the current occupant of
 /// `slot` appears marked `is_picked`. Defense choices carry the team abbr as
 /// the value key.
-pub async fn choices(
+pub async fn pick_page(
     state: &AppState,
     team_id: FantasyTeamId,
     slate_id: SlateId,
     slot: RosterSlot,
-) -> Result<Vec<SlotChoice>, AppError> {
+) -> Result<PickPage, AppError> {
     // Resolve the slate first: a contest with no playable slate is `NotFound`,
     // and must not leave a draft row behind.
     let ctx = slate_ctx(state, slate_id).await?;
@@ -239,7 +244,7 @@ pub async fn choices(
     };
     let same_defense = draft.def;
 
-    Ok(visible
+    let choices = visible
         .into_iter()
         .map(|player| {
             let value = value_of(player);
@@ -254,7 +259,11 @@ pub async fn choices(
                 over_cap: i64::from(player.salary) > budget,
             }
         })
-        .collect())
+        .collect();
+    Ok(PickPage {
+        choices,
+        snapshot: ctx.snapshot,
+    })
 }
 
 /// Place (or replace) a pick in a slot. Rejects an invalid pick (see

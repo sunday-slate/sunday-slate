@@ -42,20 +42,33 @@
 {% endblock %}
 
 {% block content %}
-{# `names` mirrors the rendered rows so the empty state can ask whether any
-   row survived the filter without inspecting their computed styles. #}
 <div class="-mx-4 -mt-5"
      x-data="{
-       names: [],
+       game: '',
+       rows: [],
        get needle() { return this.q.trim().toLowerCase() },
-       get empty() { return this.names.length > 0 && !this.names.some(n => n.includes(this.needle)) }
+       matches(row) {
+         return (!this.game || row.game === this.game) && row.name.includes(this.needle)
+       },
+       get empty() { return (this.game || this.needle) && !this.rows.some(row => this.matches(row)) }
      }"
-     x-init="names = [...$el.querySelectorAll('[data-name]')].map(e => e.dataset.name)">
+     x-init="rows = Array.from($el.querySelectorAll('[data-game]'), row => row.dataset)">
+  {% if !games.is_empty() %}
+  <div class="border-b border-base-300 bg-base-100 px-3" x-cloak>
+    <select class="pick-game-filter select select-ghost select-sm w-28 text-base-content/70" aria-label="Filter by game"
+            autocomplete="off" x-model="game">
+      <option value="">All games</option>
+      {% for g in games %}
+      <option value="{{ g.game_id }}">{{ g.away_team.as_str() }} @ {{ g.home_team.as_str() }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  {% endif %}
   <div class="pick-list">
     {% for c in choices %}
     {% if c.is_picked %}
     <div class="pick pick-row bg-primary/5"
-         data-name="{{ c.info.name()|lower }}" x-show="$el.dataset.name.includes(needle)">
+         data-game="{{ c.info.game_id() }}" data-name="{{ c.info.name()|lower }}" x-show="matches($el.dataset)">
       {% call info::pick_media(c.info) %}{% endcall %}
       <div class="pick-body">
         {% call info::pick_header("bg-primary/15 text-primary", c.info.badge(), c.info, c.over_cap) %}{% endcall %}
@@ -71,7 +84,7 @@
     </div>
     {% else %}
     <form class="pick" method="post" action="/contests/{{ contest_id }}/draft-entry/{{ slot }}"
-          data-name="{{ c.info.name()|lower }}" x-show="$el.dataset.name.includes(needle)">
+          data-game="{{ c.info.game_id() }}" data-name="{{ c.info.name()|lower }}" x-show="matches($el.dataset)">
       <input type="hidden" name="value" value="{{ c.info.value() }}">
       <button type="submit" class="pick-row w-full text-left hover:bg-base-200">
         {% call info::pick_media(c.info) %}{% endcall %}
@@ -88,8 +101,13 @@
     {% endfor %}
   </div>
 
-  <div class="px-4 py-12 text-center text-base-content/50" x-show="empty" x-cloak>
-    No {{ self.slot.search_noun() }} match “<span class="font-medium" x-text="q.trim()"></span>”.
+  <div role="status">
+    <template x-if="empty">
+      <div class="px-4 py-12 text-center text-base-content/50">
+        <span x-show="needle">No {{ self.slot.search_noun() }} match “<span class="font-medium" x-text="q.trim()"></span>”<span x-show="game"> in this game</span>.</span>
+        <span x-show="!needle">No {{ self.slot.search_noun() }} available for this game.</span>
+      </div>
+    </template>
   </div>
 </div>
 {% endblock %}

@@ -41,6 +41,14 @@ details.dropdown:not([open]) > .dropdown-content {
   @apply -mx-4 border-y border-base-300 bg-base-100 sm:mx-0 sm:rounded-box sm:border sm:shadow-sm;
 }
 
+.pick-game-filter:is(:focus, :open) {
+  outline: none;
+}
+.pick-game-filter:focus-visible {
+  outline: 1px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
 /* Entry "Lineup Scores" page — full-bleed pick list with tap-to-expand. */
 .pick-list { background: var(--color-base-100); }
 .pick { border-bottom: 1px solid var(--color-base-300); }

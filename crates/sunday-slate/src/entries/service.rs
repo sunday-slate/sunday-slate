@@ -243,6 +243,10 @@ impl PickInfo {
         i64::from(self.salaried.salary)
     }
 
+    pub(crate) fn game_id(&self) -> &str {
+        &self.salaried.game.game_id
+    }
+
     /// The pick's game with scores stripped: nothing has been played from the
     /// editor's or preview's point of view.
     pub fn game(&self) -> GameLine {
