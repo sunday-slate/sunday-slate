@@ -19,12 +19,13 @@
 </div>
 <div class="navbar-end" x-show="!searching">
   <button type="button" class="btn btn-ghost btn-square -mr-2" aria-label="Search"
-          @click="searching = true; $nextTick(() => $refs.search.focus())">
+          @click="searching = true; $refs.searchBar.hidden = false; $refs.search.focus()">
     <i class="ph ph-magnifying-glass text-2xl"></i>
   </button>
 </div>
 
-<div class="flex w-full items-center gap-1" x-show="searching" x-cloak>
+{# Reveal before focusing so mobile browsers receive focus within the tap. #}
+<div class="flex w-full items-center gap-1" x-ref="searchBar" hidden :hidden="!searching">
   <label class="input input-sm h-9 flex-1 items-center gap-2 rounded-full border-none bg-base-200">
     <i class="ph ph-magnifying-glass text-base text-base-content/50"></i>
     <input type="search" class="grow" x-ref="search" x-model="q"
@@ -54,9 +55,9 @@
      }"
      x-init="rows = Array.from($el.querySelectorAll('[data-game]'), row => row.dataset)">
   {% if !games.is_empty() %}
-  <div class="border-b border-base-300 bg-base-100 px-3" x-cloak>
+  <div class="border-b border-base-300 bg-base-100 px-3">
     <select class="pick-game-filter select select-ghost select-sm w-28 text-base-content/70" aria-label="Filter by game"
-            autocomplete="off" x-model="game">
+            autocomplete="off" x-model.fill="game">
       <option value="">All games</option>
       {% for g in games %}
       <option value="{{ g.game_id }}">{{ g.away_team.as_str() }} @ {{ g.home_team.as_str() }}</option>
