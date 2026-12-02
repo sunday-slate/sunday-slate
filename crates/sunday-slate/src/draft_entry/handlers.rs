@@ -20,6 +20,7 @@ use crate::entries::RosterSlot;
 use crate::fantasy_teams::{CurrentTeam, FantasyTeamId};
 use crate::web::redirect;
 use crate::{AppError, AppState};
+use nfl_data::Game;
 use nfl_data::slates::SlateId;
 
 /// Routes for the draft-entry editor.
@@ -68,11 +69,12 @@ pub async fn editor(
 
 #[derive(Template)]
 #[template(path = "draft_entry/picks.html")]
-struct PickView {
+struct PickView<'a> {
     chrome: Chrome,
     contest_id: i64,
     slot: RosterSlot,
     choices: Vec<SlotChoice>,
+    games: &'a [Game],
 }
 
 /// The candidate list for one slot, its own page: "Select QB" in the bar and
@@ -83,7 +85,8 @@ pub async fn pick(
     Path((id, slot)): Path<(i64, String)>,
 ) -> Result<Html<String>, AppError> {
     let slot = parse_slot(&slot)?;
-    let choices = service::choices(&state, FantasyTeamId(team.id), SlateId(id), slot).await?;
+    let slate_id = SlateId(id);
+    let page = service::pick_page(&state, FantasyTeamId(team.id), slate_id, slot).await?;
     let chrome = Chrome::focused(
         format!("Select {}", slot.position_label()),
         format!("/contests/{id}/draft-entry"),
@@ -93,7 +96,8 @@ pub async fn pick(
             chrome,
             contest_id: id,
             slot,
-            choices,
+            choices: page.choices,
+            games: page.snapshot.games_for_slate(&slate_id),
         }
         .render()?,
     ))
@@ -300,40 +304,15 @@ mod tests {
     }
 
     #[test]
-    fn picks_renders_a_player_slot() {
-        PickView {
-            chrome: Chrome::focused("Select QB", "/contests/1/draft-entry"),
-            contest_id: 1,
-            slot: RosterSlot::Qb,
-            choices: vec![
-                SlotChoice {
-                    is_picked: true,
-                    over_cap: false,
-                    info: player_info("Quinn Back", 8_000, Some((20.5, 2))),
-                },
-                SlotChoice {
-                    is_picked: false,
-                    over_cap: false,
-                    info: player_info("Ryan Arm", 7_500, None),
-                },
-            ],
-        }
-        .render()
-        .expect("picks partial renders");
-    }
-
-    #[test]
     fn picks_flag_an_unaffordable_salary_in_red() {
-        let html = PickView {
-            chrome: Chrome::focused("Select QB", "/contests/1/draft-entry"),
-            contest_id: 1,
-            slot: RosterSlot::Qb,
-            choices: vec![SlotChoice {
+        let html = pick_view(
+            RosterSlot::Qb,
+            vec![SlotChoice {
                 is_picked: false,
                 over_cap: true,
                 info: player_info("Quinn Back", 8_000, Some((20.5, 2))),
             }],
-        }
+        )
         .render()
         .expect("picks render");
         assert!(
@@ -345,16 +324,14 @@ mod tests {
     #[test]
     fn picks_renders_the_def_slot() {
         let info = PickInfo::new(salaried("KC DST", DfsPosition::Dst, 4_000, None), None);
-        PickView {
-            chrome: Chrome::focused("Select DEF", "/contests/1/draft-entry"),
-            contest_id: 1,
-            slot: RosterSlot::Def,
-            choices: vec![SlotChoice {
+        pick_view(
+            RosterSlot::Def,
+            vec![SlotChoice {
                 is_picked: true,
                 over_cap: false,
                 info,
             }],
-        }
+        )
         .render()
         .expect("def picks partial renders");
     }
@@ -434,11 +411,9 @@ mod tests {
 
     #[test]
     fn picks_renders_remove_control_only_on_the_current_pick() {
-        let html = PickView {
-            chrome: Chrome::focused("Select QB", "/contests/1/draft-entry"),
-            contest_id: 1,
-            slot: RosterSlot::Qb,
-            choices: vec![
+        let html = pick_view(
+            RosterSlot::Qb,
+            vec![
                 SlotChoice {
                     is_picked: true,
                     over_cap: false,
@@ -450,7 +425,7 @@ mod tests {
                     info: player_info("Ryan Arm", 7_500, None),
                 },
             ],
-        }
+        )
         .render()
         .expect("picks partial renders");
         assert_eq!(
@@ -464,7 +439,7 @@ mod tests {
         );
     }
 
-    fn pick_view(slot: RosterSlot, choices: Vec<SlotChoice>) -> PickView {
+    fn pick_view(slot: RosterSlot, choices: Vec<SlotChoice>) -> PickView<'static> {
         PickView {
             chrome: Chrome::focused(
                 format!("Select {}", slot.position_label()),
@@ -473,6 +448,7 @@ mod tests {
             contest_id: 1,
             slot,
             choices,
+            games: &[],
         }
     }
 

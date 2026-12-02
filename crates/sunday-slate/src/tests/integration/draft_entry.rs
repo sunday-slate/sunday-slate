@@ -60,11 +60,12 @@ async fn app_at(pool: &SqlitePool, nfl: Arc<nfl_data::NflData>, now: OffsetDateT
 async fn setup(
     pool: &SqlitePool,
     now: OffsetDateTime,
+    games: &[nfl_data::Game],
 ) -> (TestApp, i64, nfl_data::slates::SlateId) {
     let nfl = Arc::new(nfl_data::NflData::in_memory().await.unwrap());
     let app = app_at(pool, Arc::clone(&nfl), now).await;
     let team = factories::team(pool, TeamOptions::default()).await;
-    let slate = publish_slate(&app, week(), &[game()], &players()).await;
+    let slate = publish_slate(&app, week(), games, &players()).await;
     app.login_as(&team.owner).await;
     (app, team.team.id, slate)
 }
@@ -82,7 +83,7 @@ const PICKS: [(&str, &str); 8] = [
 
 #[sqlx::test]
 async fn resume_and_save_a_draft_by_slate_id(pool: SqlitePool) {
-    let (app, team_id, slate) = setup(&pool, BEFORE_KICKOFF).await;
+    let (app, team_id, slate) = setup(&pool, BEFORE_KICKOFF, &[game()]).await;
     assert_eq!(slate.0, 20260011);
 
     let editor_path = format!("/contests/{}/draft-entry", slate.0);
@@ -165,8 +166,39 @@ async fn resume_and_save_a_draft_by_slate_id(pool: SqlitePool) {
 }
 
 #[sqlx::test]
+async fn picker_offers_slate_games_even_without_candidates_for_the_slot(pool: SqlitePool) {
+    let early = nfl_data::Game {
+        game_id: "2026_01_LV_DEN".into(),
+        home_team: nfl_data::TeamAbbr::DEN,
+        away_team: nfl_data::TeamAbbr::LV,
+        ..game()
+    };
+    let late = nfl_data::Game {
+        kickoff: Some(datetime!(2026-09-13 20:25 UTC)),
+        ..game()
+    };
+    let (app, _, slate) = setup(&pool, BEFORE_KICKOFF, &[late, early]).await;
+
+    let response = app
+        .get(&format!("/contests/{}/draft-entry/QB", slate.0))
+        .await;
+    response.assert_status_ok();
+    let body = response.text();
+    let all = body
+        .find(r#"<option value="">All games</option>"#)
+        .expect("picker offers All games");
+    let early = body
+        .find(r#"<option value="2026_01_LV_DEN">LV @ DEN</option>"#)
+        .expect("picker offers the early game");
+    let late = body
+        .find(r#"<option value="2026_01_BUF_KC">BUF @ KC</option>"#)
+        .expect("picker offers the late game");
+    assert!(all < early && early < late, "games follow kickoff order");
+}
+
+#[sqlx::test]
 async fn unknown_slate_write_is_404_and_inserts_nothing(pool: SqlitePool) {
-    let (app, _team_id, _slate) = setup(&pool, BEFORE_KICKOFF).await;
+    let (app, _team_id, _slate) = setup(&pool, BEFORE_KICKOFF, &[game()]).await;
 
     let response = app
         .post("/contests/20260099/draft-entry/QB", "value=00-Q")
