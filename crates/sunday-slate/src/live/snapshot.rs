@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use nfl_data::{
@@ -8,9 +8,9 @@ use nfl_data::{
 use time::OffsetDateTime;
 
 use crate::entries::{Lineup, NflPlayerId, RosterSlot};
-use crate::live::identity::{IdentityMatch, LiveIdentityIndex};
+use crate::live::identity::{IdentityMatch, IdentityRecord, LiveIdentityIndex};
 use crate::live::{Coverage, LiveContestSnapshot, LiveError, LiveSlotStatus, LiveTotal};
-use crate::player_identity::{canonical_team, tank01_team};
+use crate::player_identity::{canonical_team, normalize_name, tank01_team};
 use nfl_data::scoring::{self, WeekStats};
 use nfl_data::slates::SlateId;
 use tank01_data::PollEvent;
@@ -27,13 +27,47 @@ pub struct LiveGameState {
     pub status_observed: bool,
     pub players: HashMap<NflPlayerId, PlayerWeekStats>,
     pub player_section_present: bool,
-    pub player_identity_incomplete: bool,
+    pub unmatched_players: UnmatchedPlayers,
     pub player_observed_at: Option<OffsetDateTime>,
     pub player_stale: bool,
     pub defenses: HashMap<TeamAbbr, LiveTeamStats>,
     pub defense_observed_at: HashMap<TeamAbbr, OffsetDateTime>,
     pub defense_stale: HashMap<TeamAbbr, bool>,
     pub last_error: Option<LiveError>,
+}
+
+/// Identity evidence from unmatched box-score rows used to decide if an absent player scored zero.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UnmatchedPlayers {
+    with_espn_id: bool,
+    without_espn_id: bool,
+    normalized_names: BTreeSet<String>,
+    ambiguous_candidates: BTreeSet<NflPlayerId>,
+}
+
+impl UnmatchedPlayers {
+    fn record(&mut self, player: &LivePlayerStats, identity: &IdentityMatch) {
+        if let IdentityMatch::Ambiguous(candidates) = identity {
+            self.ambiguous_candidates.extend(candidates.iter().cloned());
+        }
+        if player.espn_id.is_some() {
+            self.with_espn_id = true;
+        } else {
+            self.without_espn_id = true;
+        }
+        if let Some(name) = &player.name {
+            self.normalized_names.insert(normalize_name(name));
+        }
+    }
+
+    // A row whose ESPN ID the player has always resolves to them, so only an unknown ID or
+    // a missing one leaves room for doubt. A shared name guards against stale ESPN ID data.
+    fn could_be(&self, player: &IdentityRecord) -> bool {
+        self.ambiguous_candidates.contains(&player.gsis_id)
+            || self.without_espn_id
+            || (self.with_espn_id && player.espn_ids.is_empty())
+            || !self.normalized_names.is_disjoint(&player.normalized_names)
+    }
 }
 
 impl LiveGameState {
@@ -54,7 +88,7 @@ impl LiveGameState {
             status_observed: false,
             players: HashMap::new(),
             player_section_present: false,
-            player_identity_incomplete: false,
+            unmatched_players: Default::default(),
             player_observed_at: None,
             player_stale: false,
             defenses: HashMap::new(),
@@ -269,31 +303,26 @@ impl SnapshotReducer {
                 self.latest_error = None;
                 let adapted_players = snapshot.players.as_ref().map(|players| {
                     let mut adapted = HashMap::new();
-                    let mut identity_incomplete = false;
+                    let mut unmatched = UnmatchedPlayers::default();
                     for player in players {
-                        let identity = self.resolve_player(player);
-                        let Some(gsis_id) = (match identity {
-                            IdentityMatch::Matched(gsis_id) => Some(gsis_id),
+                        let gsis_id = match self.resolve_player(player) {
+                            IdentityMatch::Matched(gsis_id) => gsis_id,
                             other => {
-                                identity_incomplete = true;
+                                unmatched.record(player, &other);
                                 self.identity_outcomes
                                     .insert(live_player_identity_key(player), other);
-                                None
+                                continue;
                             }
-                        }) else {
-                            continue;
                         };
-                        adapted.insert(
+                        let stats = adapt_player(
+                            snapshot,
+                            player,
                             gsis_id.clone(),
-                            adapt_player(
-                                snapshot,
-                                player,
-                                gsis_id.clone(),
-                                self.identity.scheduled_team(&gsis_id),
-                            ),
+                            self.identity.scheduled_team(&gsis_id),
                         );
+                        adapted.insert(gsis_id, stats);
                     }
-                    (adapted, identity_incomplete)
+                    (adapted, unmatched)
                 });
                 let adapted_defenses = snapshot
                     .defenses
@@ -312,10 +341,10 @@ impl SnapshotReducer {
                 state.home_score = snapshot.home_score;
                 state.away_score = snapshot.away_score;
                 state.status_observed = true;
-                if let Some((players, identity_incomplete)) = adapted_players {
+                if let Some((players, unmatched)) = adapted_players {
                     state.players = players;
                     state.player_section_present = true;
-                    state.player_identity_incomplete = identity_incomplete;
+                    state.unmatched_players = unmatched;
                     state.player_observed_at = Some(snapshot.observed_at);
                     state.player_stale = false;
                 }
@@ -651,8 +680,8 @@ fn score_live_player(
             if let Some(stats) = state.players.get(id) {
                 LiveContribution::Observed(scoring::score_player(stats).total)
             } else if state.player_section_present
-                && !state.player_identity_incomplete
-                && snapshot.identity.contains_gsis(id)
+                && let Some(record) = snapshot.identity.record(id)
+                && !state.unmatched_players.could_be(record)
             {
                 LiveContribution::Observed(0.0)
             } else {
@@ -1024,6 +1053,115 @@ mod tests {
             Coverage::Partial
         );
     }
+
+    #[test]
+    fn absent_player_scores_zero_unless_an_unmatched_row_could_be_them() {
+        struct Case {
+            label: &'static str,
+            players: Vec<Player>,
+            row: LivePlayerStats,
+            expected: LiveTotal,
+        }
+
+        let game = game();
+        let live_game = live_game(&game).expect("fixture kickoff");
+        let now = datetime!(2025 - 09 - 07 18:00 UTC);
+        let rb = |gsis: &str, espn: Option<&str>, name: &str| Player {
+            espn_id: espn.map(Into::into),
+            position: Some("RB".into()),
+            ..factories::player(gsis, name)
+        };
+        // Tank01 omits players without stats, so p1 never has a row of their own here.
+        let row = |espn: Option<&str>, name: &str, position: Option<&str>| LivePlayerStats {
+            espn_id: espn.map(|id| EspnPlayerId(id.into())),
+            name: Some(name.into()),
+            position: position.map(Into::into),
+            ..player_stats()
+        };
+        let zero = LiveTotal {
+            points: Some(0.0),
+            coverage: Coverage::Complete,
+        };
+        let unavailable = LiveTotal {
+            points: None,
+            coverage: Coverage::Unavailable,
+        };
+
+        let cases = [
+            Case {
+                label: "row with a foreign ESPN ID",
+                players: vec![rb("p1", Some("e1"), "A Runner")],
+                row: row(Some("e9"), "Someone Else", None),
+                expected: zero,
+            },
+            Case {
+                label: "row without an ESPN ID",
+                players: vec![rb("p1", Some("e1"), "A Runner")],
+                row: row(None, "Someone Else", None),
+                expected: unavailable,
+            },
+            Case {
+                label: "rostered player without an ESPN ID",
+                players: vec![rb("p1", None, "A Runner")],
+                row: row(Some("e9"), "Someone Else", None),
+                expected: unavailable,
+            },
+            Case {
+                label: "row sharing the player's name under a stale ESPN ID",
+                players: vec![rb("p1", Some("e1"), "A Runner")],
+                row: row(Some("e9"), "A. Runner", Some("FB")),
+                expected: unavailable,
+            },
+            Case {
+                label: "ambiguous row naming the player",
+                players: vec![
+                    rb("p1", Some("e5"), "A Runner"),
+                    rb("p2", Some("e5"), "B Back"),
+                ],
+                row: row(Some("e5"), "Someone Else", None),
+                expected: unavailable,
+            },
+            Case {
+                label: "ambiguous row naming only others",
+                players: vec![
+                    rb("p1", Some("e1"), "A Runner"),
+                    rb("p2", Some("e5"), "B Back"),
+                    rb("p3", Some("e5"), "C Back"),
+                ],
+                row: row(Some("e5"), "Someone Else", None),
+                expected: zero,
+            },
+            Case {
+                label: "player missing from the identity index",
+                players: vec![rb("p2", Some("e2"), "B Back")],
+                row: row(Some("e2"), "B Back", Some("RB")),
+                expected: unavailable,
+            },
+        ];
+
+        for case in cases {
+            let identity = Arc::new(LiveIdentityIndex::from_sources(&case.players, &[]));
+            let mut reducer = SnapshotReducer::new(SlateId(1), vec![game.clone()], identity, now);
+            let live = LiveGameSnapshot {
+                game: live_game.clone(),
+                observed_at: now,
+                phase: LiveGamePhase::InProgress,
+                period: Some("2".into()),
+                clock: Some("05:00".into()),
+                home_score: Some(0),
+                away_score: Some(0),
+                players: Some(vec![case.row]),
+                defenses: None,
+            };
+            let snapshot = reducer.apply(
+                &box_event(&live_game, live, now),
+                std::slice::from_ref(&live_game),
+            );
+            let slot = score_live_slot(&lineup(), RosterSlot::Rb1, &snapshot, now);
+            assert_eq!(slot.total, case.expected, "{}", case.label);
+        }
+    }
+
     #[test]
     fn final_games_are_not_delayed_by_stale_state() {
         let game = game();
@@ -1099,7 +1237,7 @@ mod tests {
             status_observed: true,
             players: HashMap::new(),
             player_section_present: false,
-            player_identity_incomplete: false,
+            unmatched_players: Default::default(),
             player_observed_at: None,
             player_stale: false,
             defenses: HashMap::new(),

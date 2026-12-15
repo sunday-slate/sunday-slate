@@ -1224,7 +1224,7 @@ mod tests {
                 (NflPlayerId("b".into()), factories::rb_stats("b", 19, 50)),
             ]),
             player_section_present: true,
-            player_identity_incomplete: false,
+            unmatched_players: Default::default(),
             player_observed_at: None,
             player_stale: false,
             defenses: HashMap::from([(

@@ -11,7 +11,7 @@ use crate::player_identity::{canonical_team, normalize_name};
 pub enum IdentityMatch {
     Matched(NflPlayerId),
     Unresolved,
-    Ambiguous,
+    Ambiguous(BTreeSet<NflPlayerId>),
 }
 
 #[derive(Debug, Clone)]
@@ -20,6 +20,8 @@ pub struct IdentityRecord {
     pub name: String,
     pub team: Option<TeamAbbr>,
     pub position: Option<String>,
+    pub espn_ids: BTreeSet<String>,
+    pub normalized_names: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -78,26 +80,18 @@ impl LiveIdentityIndex {
                 name: facts.names.values().next().cloned().unwrap_or_default(),
                 team: team.and_then(|team| team.parse().ok()),
                 position,
+                espn_ids: facts.espn_ids,
+                normalized_names: facts.names.keys().cloned().collect(),
             };
-            index.by_gsis.insert(gsis_id.clone(), record);
-            for espn_id in facts.espn_ids {
+            for espn_id in &record.espn_ids {
                 index
                     .by_espn
-                    .entry(espn_id)
+                    .entry(espn_id.clone())
                     .or_default()
                     .insert(gsis_id.clone());
             }
-            if let (Some(team), Some(position)) = (
-                index
-                    .by_gsis
-                    .get(&gsis_id)
-                    .and_then(|record| record.team.as_ref()),
-                index
-                    .by_gsis
-                    .get(&gsis_id)
-                    .and_then(|record| record.position.as_deref()),
-            ) {
-                for name in facts.names.keys() {
+            if let (Some(team), Some(position)) = (&record.team, &record.position) {
+                for name in &record.normalized_names {
                     index
                         .by_name
                         .entry((
@@ -109,6 +103,7 @@ impl LiveIdentityIndex {
                         .insert(gsis_id.clone());
                 }
             }
+            index.by_gsis.insert(gsis_id, record);
         }
         index
     }
@@ -137,39 +132,26 @@ impl LiveIdentityIndex {
         team: Option<&TeamAbbr>,
         position: Option<&str>,
     ) -> IdentityMatch {
-        if let Some(espn_id) = espn_id
-            && let Some(candidates) = self.by_espn.get(&espn_id.0)
-        {
-            return match candidates.iter().next() {
-                Some(gsis) if candidates.len() == 1 => IdentityMatch::Matched(gsis.clone()),
-                Some(_) => IdentityMatch::Ambiguous,
-                None => IdentityMatch::Unresolved,
-            };
-        }
-
-        let (Some(name), Some(team), Some(position)) = (name, team, position) else {
+        let candidates = espn_id.and_then(|id| self.by_espn.get(&id.0)).or_else(|| {
+            let (name, team, position) = (name?, team?, position?);
+            self.by_name.get(&(
+                normalize_name(name),
+                team.as_str().to_owned(),
+                normalize_position(position),
+            ))
+        });
+        let Some(candidates) = candidates else {
             return IdentityMatch::Unresolved;
         };
-        let key = (
-            normalize_name(name),
-            team.as_str().to_owned(),
-            normalize_position(position),
-        );
-        match self.by_name.get(&key) {
-            Some(candidates) if candidates.len() == 1 => {
-                IdentityMatch::Matched(candidates.iter().next().expect("one candidate").clone())
-            }
-            Some(candidates) if !candidates.is_empty() => IdentityMatch::Ambiguous,
-            _ => IdentityMatch::Unresolved,
+        match candidates.first() {
+            Some(gsis) if candidates.len() == 1 => IdentityMatch::Matched(gsis.clone()),
+            Some(_) => IdentityMatch::Ambiguous(candidates.clone()),
+            None => IdentityMatch::Unresolved,
         }
     }
 
     pub fn record(&self, gsis_id: &NflPlayerId) -> Option<&IdentityRecord> {
         self.by_gsis.get(gsis_id)
-    }
-
-    pub fn contains_gsis(&self, gsis_id: &NflPlayerId) -> bool {
-        self.by_gsis.contains_key(gsis_id)
     }
 
     pub fn scheduled_team(&self, gsis_id: &NflPlayerId) -> Option<&TeamAbbr> {
@@ -271,7 +253,7 @@ mod tests {
     }
 
     #[test]
-    fn exact_espn_id_wins_and_conflicts_stay_ambiguous() {
+    fn exact_espn_id_wins_over_fallback_metadata() {
         let index = LiveIdentityIndex::from_sources(
             &[player("a", Some("e1"), "A Player", "BUF", "RB")],
             &[],
@@ -284,23 +266,6 @@ mod tests {
                 Some("RB"),
             ),
             IdentityMatch::Matched(NflPlayerId("a".into()))
-        );
-
-        let conflict = LiveIdentityIndex::from_sources(
-            &[
-                player("a", Some("e1"), "A Player", "BUF", "RB"),
-                player("b", Some("e1"), "A Player", "BUF", "RB"),
-            ],
-            &[],
-        );
-        assert_eq!(
-            conflict.resolve(
-                Some(&EspnPlayerId("e1".into())),
-                Some("A Player"),
-                Some(&TeamAbbr::BUF),
-                Some("RB"),
-            ),
-            IdentityMatch::Ambiguous
         );
     }
 
@@ -385,16 +350,25 @@ mod tests {
     }
 
     #[test]
-    fn conflicting_exact_ids_stay_ambiguous_in_either_input_order() {
+    fn conflicting_exact_ids_stay_ambiguous_even_with_a_unique_fallback() {
         let players = vec![
             player("a", Some("e1"), "A Player", "BUF", "RB"),
             player("b", Some("e1"), "B Player", "KC", "RB"),
         ];
+        let expected = IdentityMatch::Ambiguous(BTreeSet::from([
+            NflPlayerId("a".into()),
+            NflPlayerId("b".into()),
+        ]));
         for source in [players.clone(), players.into_iter().rev().collect()] {
             let index = LiveIdentityIndex::from_sources(&source, &[]);
             assert_eq!(
-                index.resolve(Some(&EspnPlayerId("e1".into())), None, None, None),
-                IdentityMatch::Ambiguous
+                index.resolve(
+                    Some(&EspnPlayerId("e1".into())),
+                    Some("A Player"),
+                    Some(&TeamAbbr::BUF),
+                    Some("RB"),
+                ),
+                expected
             );
         }
     }
