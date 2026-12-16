@@ -35,6 +35,8 @@ pub(crate) async fn seed(conn: &mut SqliteConnection, games: &[Game]) -> Result<
     Ok(())
 }
 
+/// Replace the schedule. A game with `kickoff_override` keeps its kickoff but
+/// takes every other field from the import; clear the flag to replace it fully.
 pub(crate) async fn replace(
     store: &Store,
     asset: &SyncedAsset<'_>,
