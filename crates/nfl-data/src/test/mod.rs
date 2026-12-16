@@ -1,3 +1,4 @@
+pub(crate) mod factories;
 mod injuries;
 mod lifecycle;
 mod slates;

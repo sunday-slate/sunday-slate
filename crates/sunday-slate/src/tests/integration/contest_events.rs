@@ -1,22 +1,16 @@
 //! Authenticated contest SSE: one SlateId's score region updates, another's
 //! subscription stays untouched.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-use nfl_data::{
-    LiveGamePhase, LiveGameSnapshot, LivePlayerStats, ProviderOutcome, ProviderResponse, TeamAbbr,
-    TeamWeekStats,
-};
-use tank01_data::{PollEvent, PollRequest};
+use nfl_data::{LiveGamePhase, LiveGameSnapshot, LivePlayerStats, NflData, TeamAbbr};
 use time::macros::datetime;
 use tower::ServiceExt;
 
-use crate::live::identity::LiveIdentityIndex;
 use crate::tests::TestApp;
 use crate::tests::factories::{self, TeamOptions};
 use crate::tests::publish_slate;
@@ -95,44 +89,23 @@ async fn score_region_updates_for_one_slate_and_not_another(pool: sqlx::SqlitePo
     let app = TestApp::from_pool_with_nfl_at(pool.clone(), nfl, now).await;
     let team = factories::team(&pool, TeamOptions::default()).await;
 
-    let week1 = week(1);
-    let week2 = week(2);
-    let game1 = game("2026_01_BUF_KC", week1, datetime!(2026-09-13 17:00 UTC));
-    let game2 = game("2026_02_BUF_KC", week2, datetime!(2026-09-13 17:00 UTC));
+    // The live slate is the current one: the latest week, without official stats.
+    let game1 = game("2026_01_BUF_KC", week(1), datetime!(2026-09-13 17:00 UTC));
+    let game2 = game("2026_02_BUF_KC", week(2), datetime!(2026-09-13 17:00 UTC));
     let alpha = player("00-A", "Alpha Runner", "RB");
+    let other = publish_slate(&app, week(1), std::slice::from_ref(&game1), &[]).await;
     let slate = publish_slate(
         &app,
-        week1,
-        std::slice::from_ref(&game1),
+        week(2),
+        std::slice::from_ref(&game2),
         std::slice::from_ref(&alpha),
     )
     .await;
-    let other = publish_slate(&app, week2, std::slice::from_ref(&game2), &[]).await;
     let entry_id = factories::full_entry(&pool, slate, team.team.id, "00-A").await;
 
-    // A live app: the hub snapshot is the provisional score source.
     let (session_layer, sessions) = crate::sessions::layer_in_memory().await.unwrap();
     let mut state = app.state();
-    let mut config = (*state.config).clone();
-    config.live_dev_feed = true;
-    state.config = Arc::new(config);
     state.sessions = sessions;
-
-    let identity = Arc::new(LiveIdentityIndex::from_sources(&[alpha], &[]));
-    state.live.rebase_contest(
-        slate,
-        vec![game1.clone()],
-        identity,
-        &[],
-        state.now_eastern(),
-        state
-            .nfl
-            .snapshot()
-            .slate(&slate)
-            .is_some_and(|slate| slate.locked(state.now_eastern())),
-    );
-    assert!(state.live.snapshot(slate).is_some());
-    assert!(state.live.snapshot(other).is_none());
 
     let router = crate::router::build(state.clone(), session_layer);
     let cookie = login(router.clone(), team.owner.id).await;
@@ -192,7 +165,7 @@ async fn score_region_updates_for_one_slate_and_not_another(pool: sqlx::SqlitePo
     )
     .await;
 
-    let live = crate::live::live_game(&game1).expect("fixture game has a Tank01 game id");
+    let live = NflData::live_game_for_test(&game2).expect("fixture game has a Tank01 game id");
     let observed = state.now_eastern();
     let stats = LivePlayerStats {
         espn_id: None,
@@ -217,23 +190,6 @@ async fn score_region_updates_for_one_slate_and_not_another(pool: sqlx::SqlitePo
         rushing_yards: 100,
         receiving_yards: 0,
     };
-    let defense = TeamWeekStats {
-        season_week: nfl_data::SeasonWeek {
-            season: nfl_data::Season(2026),
-            week: nfl_data::Week(1),
-        },
-        team: TeamAbbr::KC,
-        opponent: TeamAbbr::BUF,
-        game_id: game1.game_id.clone(),
-        sacks: 0,
-        interceptions: 0,
-        fumble_recoveries: 0,
-        safeties: 0,
-        touchdowns: 0,
-        blocked_kicks: 0,
-        conversion_returns: 0,
-        points_allowed: 0,
-    };
     let snapshot = LiveGameSnapshot {
         game: live.clone(),
         observed_at: observed,
@@ -246,40 +202,19 @@ async fn score_region_updates_for_one_slate_and_not_another(pool: sqlx::SqlitePo
         defenses: Some(vec![nfl_data::LiveTeamStats {
             team: TeamAbbr::KC,
             opponent: TeamAbbr::BUF,
-            sacks: defense.sacks,
-            interceptions: defense.interceptions,
-            fumble_recoveries: defense.fumble_recoveries,
-            safeties: defense.safeties,
-            touchdowns: defense.touchdowns,
-            blocked_kicks: defense.blocked_kicks,
-            conversion_returns: defense.conversion_returns,
-            points_allowed: Some(defense.points_allowed),
+            sacks: 0,
+            interceptions: 0,
+            fumble_recoveries: 0,
+            safeties: 0,
+            touchdowns: 0,
+            blocked_kicks: 0,
+            conversion_returns: 0,
+            points_allowed: Some(0),
             dst_present: true,
             team_stats_present: true,
         }]),
     };
-    let event = PollEvent::BoxScore {
-        sequence: 1,
-        game: live.clone(),
-        request: PollRequest {
-            endpoint: "boxscore".into(),
-            query: BTreeMap::new(),
-        },
-        play_by_play: false,
-        changed: true,
-        response: ProviderResponse {
-            requested_at: observed,
-            received_at: observed,
-            elapsed_ms: 0,
-            http_status: Some(200),
-            headers: BTreeMap::new(),
-            raw_body: None,
-            outcome: ProviderOutcome::Value(snapshot),
-        },
-    };
-    state
-        .live
-        .publish_event(slate, &event, std::slice::from_ref(&live));
+    state.nfl.apply_live_box_score_for_test(snapshot.clone());
 
     let mut changed_text = String::new();
     next_fragment(&mut first_body, &mut changed_text, "23.00").await;
@@ -301,4 +236,27 @@ async fn score_region_updates_for_one_slate_and_not_another(pool: sqlx::SqlitePo
         untouched.is_err(),
         "the other SlateId's SSE subscription receives no frame"
     );
+
+    // Unresolved picks hold a full game each; RB1 and the KC defense count
+    // their game's 55 minutes left (Q1, 10:00).
+    let lineup = crate::entries::store::by_id(state.db.reader(), crate::entries::EntryId(entry_id))
+        .await
+        .unwrap()
+        .expect("entry")
+        .lineup;
+    let score = crate::live::score_lineup(&state.nfl.snapshot(), slate, &lineup, observed);
+    assert_eq!(score.minutes_remaining, 7.0 * 60.0 + 2.0 * 55.0);
+
+    // An unchanged box score renders the same fragment, so no frame is sent;
+    // the next change still arrives.
+    state.nfl.apply_live_box_score_for_test(snapshot.clone());
+    let repeated = tokio::time::timeout(Duration::from_millis(400), first_body.frame()).await;
+    assert!(repeated.is_err(), "an unchanged score sends no frame");
+    let mut faster = snapshot;
+    if let Some(players) = faster.players.as_mut() {
+        players[0].rushing_yards = 150;
+    }
+    state.nfl.apply_live_box_score_for_test(faster);
+    let mut next_text = String::new();
+    next_fragment(&mut first_body, &mut next_text, "28.00").await;
 }

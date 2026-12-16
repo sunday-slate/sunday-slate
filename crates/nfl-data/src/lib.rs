@@ -3,6 +3,7 @@ mod data_revision;
 mod error;
 mod identity;
 mod injuries;
+mod live;
 mod nflverse;
 pub mod salaried_players;
 mod salaries;
@@ -18,7 +19,6 @@ mod web;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use arc_swap::ArcSwap;
 use nflverse_data::{NflverseData, SyncEvent};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -28,26 +28,30 @@ pub use config::NflDataConfig;
 pub use data_revision::DataRevision;
 pub use error::NflDataError;
 pub use identity::PlayerIdentity;
+pub use live::{
+    Coverage, GAME_REGULATION_MINUTES, GameClock, LiveSlateSnapshot, PickScore, ScoreSource,
+    ScoreStatus, SlateScores,
+};
 pub use nfl_model::live::{
     EspnPlayerId, InjuryDesignation, InjuryEntry, InjuryProvider, LiveGame, LiveGamePhase,
     LiveGameSnapshot, LivePlayerStats, LiveProviderError, LiveScoreProvider, LiveScoreboard,
-    LiveSlate, LiveTeamStats, ProviderOutcome, ProviderResponse,
+    LiveScoreboardGame, LiveSlate, LiveTeamStats, ProviderOutcome, ProviderResponse,
 };
 pub use nfl_model::{
     DfsPosition, Game, Player, PlayerWeekStats, Season, SeasonType, SeasonWeek, TeamAbbr,
     TeamWeekStats, Week, WeeklyRosterEntry, eastern_offset, to_eastern,
 };
 pub(crate) use salaries::SalaryWeekOverview;
-pub use snapshot::Snapshot;
+pub use snapshot::{BaseSnapshot, Snapshot};
 pub(crate) use store::PlayerLink;
 pub use tank01_data::Tank01Config;
 pub use web::AdminConfig;
 pub use web::router as admin_router;
 
 pub struct NflData {
-    /// The published snapshot; the shared handle lets a rebuild swap it while
-    /// readers keep the snapshot they took.
-    pub(crate) snapshot: ArcSwap<Snapshot>,
+    /// Publishes base and live state; readers keep the snapshot they took.
+    pub(crate) live: live::LiveState,
+    pub(crate) clock: live::Clock,
     pub(crate) nflverse: NflverseData,
     pub(crate) fanduel: fanduel_data::FanduelData,
     pub(crate) store: store::Store,
@@ -78,6 +82,7 @@ impl Drop for NflData {
             worker.abort();
         }
         self.injuries.shutdown();
+        self.live.shutdown();
     }
 }
 
@@ -87,12 +92,28 @@ impl NflData {
     /// connection error; background work starts only through
     /// [`Self::start_background_tasks`].
     pub async fn connect(config: NflDataConfig) -> Result<Self, NflDataError> {
-        let injuries = match config.tank01.clone() {
-            Some(tank01) => {
-                injuries::InjuryState::configured(tank01_data::Tank01Client::new(tank01)?)
-            }
+        let tank01 = config
+            .tank01
+            .clone()
+            .map(tank01_data::Tank01Client::new)
+            .transpose()?;
+        let injuries = match tank01.clone() {
+            Some(client) => injuries::InjuryState::configured(client),
             None => injuries::InjuryState::default(),
         };
+        // A real Tank01 key wins, so a stray dev flag never hides live scores.
+        let provider = match (tank01, config.live_dev_feed_tick) {
+            (Some(client), _) => Some(live::LiveProvider::Tank01(client)),
+            (None, Some(tick)) => Some(live::LiveProvider::DevFeed { tick }),
+            (None, None) => None,
+        };
+        let dev_feed = matches!(provider, Some(live::LiveProvider::DevFeed { .. }));
+        let clock = live::Clock::new(config.now_override);
+        let live = live::LiveState::new(
+            live::Publisher::new(clock, dev_feed),
+            provider.clone(),
+            provider.is_some(),
+        );
         let refresh_interval = config
             .refresh_interval
             .filter(|interval| !interval.is_zero());
@@ -113,7 +134,8 @@ impl NflData {
             store,
             refresh_interval,
             season: config.season,
-            snapshot: ArcSwap::from_pointee(Snapshot::default()),
+            live,
+            clock,
             publication: tokio::sync::Mutex::new(()),
             espn_fill_publish_pending: std::sync::atomic::AtomicBool::new(false),
             sync_events: Mutex::new(Some(sync_events_receiver)),
@@ -140,8 +162,17 @@ impl NflData {
 
     /// A fresh, empty, in-memory cache: migrations applied, nothing synced.
     /// Nothing builds a snapshot behind the caller's back: seeding tests
-    /// republish explicitly.
+    /// republish explicitly. Live state is accepted, but nothing polls for it.
     pub async fn in_memory() -> Result<Self, NflDataError> {
+        Self::in_memory_with_clock(live::Clock::new(None)).await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn in_memory_at(now: time::OffsetDateTime) -> Result<Self, NflDataError> {
+        Self::in_memory_with_clock(live::Clock::new(Some(now))).await
+    }
+
+    async fn in_memory_with_clock(clock: live::Clock) -> Result<Self, NflDataError> {
         let nflverse = NflverseData::in_memory().await?;
         let fanduel = fanduel_data::FanduelData::in_memory().await?;
         let store = store::Store::in_memory().await?;
@@ -151,7 +182,8 @@ impl NflData {
             store,
             refresh_interval: None,
             season: Season::default(),
-            snapshot: ArcSwap::from_pointee(Snapshot::default()),
+            live: live::LiveState::new(live::Publisher::new(clock, false), None, true),
+            clock,
             publication: tokio::sync::Mutex::new(()),
             espn_fill_publish_pending: std::sync::atomic::AtomicBool::new(false),
             sync_events: Mutex::new(None),
@@ -166,6 +198,6 @@ impl NflData {
     }
 
     pub fn snapshot(&self) -> Arc<Snapshot> {
-        self.snapshot.load_full()
+        self.live.publisher.snapshot()
     }
 }

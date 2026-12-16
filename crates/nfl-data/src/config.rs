@@ -16,8 +16,14 @@ pub struct NflDataConfig {
     pub github_api_base: String,
     /// Background refresh cadence; `None` disables it.
     pub refresh_interval: Option<Duration>,
-    /// Independent live injury source; `None` disables injury polling.
+    /// Tank01 access for injuries and live scores; `None` disables both,
+    /// unless the dev feed replaces live scores.
     pub tank01: Option<crate::Tank01Config>,
+    /// `Some(tick)` replaces Tank01 live scores with a feed that replays
+    /// nflverse finals, advancing one step per tick. Development only.
+    pub live_dev_feed_tick: Option<Duration>,
+    /// A fixed clock for live polling, for development and tests.
+    pub now_override: Option<time::OffsetDateTime>,
 }
 
 impl From<NflDataConfig> for nflverse_data::NflverseDataConfig {
@@ -44,6 +50,8 @@ impl Default for NflDataConfig {
             github_api_base: config.github_api_base,
             refresh_interval: None,
             tank01: None,
+            live_dev_feed_tick: None,
+            now_override: None,
         }
     }
 }
@@ -81,6 +89,8 @@ mod tests {
             github_api_base: "https://api.example.test".into(),
             refresh_interval: Some(std::time::Duration::from_secs(30)),
             tank01: None,
+            live_dev_feed_tick: None,
+            now_override: None,
         }
         .into();
         assert_eq!(nflverse.database_url, "sqlite://cache.db");

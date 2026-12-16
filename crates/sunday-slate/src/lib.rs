@@ -29,7 +29,6 @@ pub mod media;
 pub mod nfl_player_headshots;
 pub mod nfl_teams;
 mod observability;
-pub(crate) mod player_identity;
 mod router;
 pub mod rules;
 pub mod scoring;

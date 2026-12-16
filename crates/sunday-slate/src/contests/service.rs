@@ -2,12 +2,9 @@
 //! assembly.
 
 use crate::entries::Lineup;
-use crate::scoring::service as scoring_service;
 #[cfg(test)]
-use crate::{entries::NflPlayerId, live::identity::LiveIdentityIndex, tests as test_support};
-#[cfg(test)]
-use nfl_data::Player;
-use nfl_data::{SeasonWeek, Snapshot};
+use crate::tests as test_support;
+use nfl_data::{ScoreStatus, SeasonWeek, SlateScores, Snapshot};
 use std::cmp::Ordering;
 use std::cmp::Reverse;
 use std::collections::HashSet;
@@ -22,7 +19,7 @@ use crate::entries::store as entries_store;
 use crate::entries::{ContestEntry, EntryId};
 use crate::fantasy_teams::store as fantasy_teams_store;
 use crate::fantasy_teams::{self, FantasyTeamId, LeagueTeam};
-use crate::live::{self, Coverage, LINEUP_REGULATION_MINUTES, LiveContestSnapshot};
+use crate::live::{self, Coverage, LINEUP_REGULATION_MINUTES, LineupScore};
 use crate::scoring;
 use crate::standings::standings::{self, ScoredFantasyTeam};
 use crate::{AppError, AppState};
@@ -37,8 +34,7 @@ pub async fn official_contest_weeks(state: &AppState) -> Result<OfficialResults,
     let now = state.now();
     let slates = snapshot
         .slates()
-        .filter(|slate| !(state.config.live_dev_feed && state.live.snapshot(slate.id).is_some()))
-        .filter(|slate| slate.locked(now) && snapshot.stats_available(&slate.id))
+        .filter(|slate| snapshot.score_status(&slate.id, now) == ScoreStatus::Official)
         .map(|slate| slate.id)
         .collect();
     Ok(OfficialResults { snapshot, slates })
@@ -627,34 +623,40 @@ pub fn rank_contest_entries(entrants: Vec<ContestEntrant>) -> Vec<EntryRow> {
     rows
 }
 
-/// Rank contest entries against the process-local Tank01 snapshot.
-///
-/// Partial totals participate in numeric ordering but never crown a winner.
-pub fn rank_live_entries(
+/// Rank a contest's entries by their lineup scores. Only official results
+/// crown winners; live totals rank as they stand, partial ones included.
+pub fn rank_entries(
     entries: &[ContestEntry],
-    snapshot: &LiveContestSnapshot,
+    snapshot: &Snapshot,
+    slate: SlateId,
+    status: ScoreStatus,
     now: OffsetDateTime,
 ) -> Vec<EntryRow> {
+    let score = |lineup: &Lineup| live::score_lineup(snapshot, slate, lineup, now);
+    if status == ScoreStatus::Live {
+        let scores: Vec<LineupScore> = entries.iter().map(|entry| score(&entry.lineup)).collect();
+        rank_live_entries(entries, &scores)
+    } else {
+        rank_contest_entries(entrants(entries, |lineup| score(lineup).points))
+    }
+}
+
+/// Partial totals participate in numeric ordering but never crown a winner.
+fn rank_live_entries(entries: &[ContestEntry], scores: &[LineupScore]) -> Vec<EntryRow> {
     let mut rows: Vec<EntryRow> = entries
         .iter()
-        .map(|entry| {
-            let total = live::score_live_lineup(&entry.lineup, snapshot, now);
-            EntryRow {
-                id: entry.id,
-                rank: None,
-                name: entry.team_name.clone(),
-                owner_name: entry.owner_name.clone(),
-                logo: entry.logo.as_ref().map(|logo| logo.url()),
-                points: total.points,
-                coverage: total.coverage,
-                winner: false,
-                mine: false,
-                minutes_remaining: Some(live::lineup_minutes_remaining(
-                    &entry.lineup,
-                    snapshot,
-                    now,
-                )),
-            }
+        .zip(scores)
+        .map(|(entry, score)| EntryRow {
+            id: entry.id,
+            rank: None,
+            name: entry.team_name.clone(),
+            owner_name: entry.owner_name.clone(),
+            logo: entry.logo.as_ref().map(|logo| logo.url()),
+            points: score.points,
+            coverage: score.coverage,
+            winner: false,
+            mine: false,
+            minutes_remaining: Some(score.minutes_remaining),
         })
         .collect();
     rows.sort_by(|a, b| {
@@ -858,57 +860,32 @@ pub struct ContestScoreMeta {
 }
 
 fn contest_score_meta(
-    source: &live::ContestScores,
-    contest: SlateId,
-    league_id: i64,
+    scores: SlateScores,
     rows: &[EntryRow],
-    now: OffsetDateTime,
-    stream_eligible: bool,
+    events_url: Option<String>,
 ) -> ContestScoreMeta {
-    match source {
-        live::ContestScores::Official(_) => ContestScoreMeta {
-            coverage: Coverage::Complete,
-            events_url: None,
-            active: false,
-            delayed: false,
-            official: true,
-        },
-        live::ContestScores::Provisional(snapshot) => {
-            let delayed = snapshot.is_delayed(now);
+    let coverage = match scores.status {
+        ScoreStatus::Official => Coverage::Complete,
+        ScoreStatus::Live => {
             let has_partial = rows.iter().any(|row| row.coverage == Coverage::Partial);
             let has_unavailable = rows.iter().any(|row| row.coverage == Coverage::Unavailable);
             let has_usable = rows.iter().any(|row| row.coverage != Coverage::Unavailable);
-            let coverage = if has_partial || (has_unavailable && has_usable) {
+            if has_partial || (has_unavailable && has_usable) {
                 Coverage::Partial
             } else if !rows.is_empty() && !has_usable {
                 Coverage::Unavailable
             } else {
                 Coverage::Complete
-            };
-            ContestScoreMeta {
-                coverage,
-                events_url: stream_eligible
-                    .then(|| format!("/contests/{}/events?league_id={league_id}", contest.0)),
-                active: snapshot.has_active_game(),
-                delayed,
-                official: false,
             }
         }
-        live::ContestScores::Upcoming => ContestScoreMeta {
-            coverage: Coverage::Unavailable,
-            events_url: None,
-            active: false,
-            delayed: false,
-            official: false,
-        },
-        live::ContestScores::Unavailable => ContestScoreMeta {
-            coverage: Coverage::Unavailable,
-            events_url: stream_eligible
-                .then(|| format!("/contests/{}/events?league_id={league_id}", contest.0)),
-            active: false,
-            delayed: true,
-            official: false,
-        },
+        ScoreStatus::Upcoming | ScoreStatus::Unavailable => Coverage::Unavailable,
+    };
+    ContestScoreMeta {
+        coverage,
+        events_url,
+        active: scores.active,
+        delayed: scores.delayed,
+        official: scores.status == ScoreStatus::Official,
     }
 }
 
@@ -931,8 +908,8 @@ pub async fn details_for_league(
     let upcoming = slate.upcoming(now);
     let first = slate.kickoff.map(nfl_data::to_eastern);
 
-    let source = live::load_contest_scores(state, id).await?;
-    let stream_eligible = live::stream_eligible(state, id, &source).await?;
+    let scores = snapshot.slate_scores(&id, now);
+    let stream_eligible = live::stream_eligible(state, &snapshot, id);
     let my_entry = viewer.and_then(|team| {
         entries
             .iter()
@@ -942,19 +919,7 @@ pub async fn details_for_league(
     let mut rows = if upcoming {
         rows_in_entry_order(entrants(&entries, |_| None), my_entry)
     } else {
-        match &source {
-            live::ContestScores::Official(snapshot) => {
-                rank_contest_entries(entrants(&entries, |lineup| {
-                    Some(scoring_service::lineup_total(lineup, snapshot, id))
-                }))
-            }
-            live::ContestScores::Provisional(snapshot) => {
-                rank_live_entries(&entries, snapshot, now)
-            }
-            live::ContestScores::Upcoming | live::ContestScores::Unavailable => {
-                rank_contest_entries(entrants(&entries, |_| None))
-            }
-        }
+        rank_entries(&entries, &snapshot, id, scores.status, now)
     };
     if !upcoming {
         let _ = mark_my_entry(&mut rows, my_entry);
@@ -976,7 +941,9 @@ pub async fn details_for_league(
         _ => None,
     };
 
-    let score = contest_score_meta(&source, id, league_id, &rows, now, stream_eligible);
+    let events_url =
+        stream_eligible.then(|| format!("/contests/{}/events?league_id={league_id}", id.0));
+    let score = contest_score_meta(scores, &rows, events_url);
     Ok(Some(ContestDetails {
         name,
         entries_open: upcoming,
@@ -995,16 +962,13 @@ pub async fn details_for_league(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-    use std::sync::Arc;
 
     use super::*;
     use crate::entries::Lineup;
-    use crate::live::{LiveContestSnapshot, LiveGameState};
+    use crate::entries::NflPlayerId;
     use crate::tests::TestApp;
     use crate::tests::factories::{self, TeamOptions};
-    use nfl_data::scoring::WeekStats;
-    use nfl_data::{Game, LiveGamePhase, Season, TeamAbbr, Week};
+    use nfl_data::{Game, Season, TeamAbbr, Week};
     use sqlx::SqlitePool;
     use time::OffsetDateTime;
     use time::macros::datetime;
@@ -1200,101 +1164,44 @@ mod tests {
 
     #[test]
     fn provisional_rows_rank_numeric_totals_without_winners() {
-        let game = game("live", "BUF", "KC", None);
-        let player_a = Player {
-            position: Some("RB".into()),
-            ..factories::player("a", "A Runner")
+        let id = NflPlayerId("a".into());
+        let lineup = Lineup {
+            qb: id.clone(),
+            rb1: id.clone(),
+            rb2: id.clone(),
+            wr1: id.clone(),
+            wr2: id.clone(),
+            wr3: id.clone(),
+            te: id.clone(),
+            flex: id,
+            def: TeamAbbr::KC,
         };
-        let player_b = Player {
-            position: Some("RB".into()),
-            ..factories::player("b", "B Runner")
+        let entry = |id: i64, name: &str| ContestEntry {
+            id: EntryId(id),
+            fantasy_team: FantasyTeamId(id),
+            team_name: name.into(),
+            owner_name: format!("Owner {name}"),
+            logo: None,
+            lineup: lineup.clone(),
         };
-        let identity = Arc::new(LiveIdentityIndex::from_sources(&[player_a, player_b], &[]));
-        let state = LiveGameState {
-            game: game.clone(),
-            tank01_game_id: Some("live".into()),
-            phase: LiveGamePhase::InProgress,
-            period: Some("2".into()),
-            clock: Some("08:00".into()),
-            home_score: Some(14),
-            away_score: Some(7),
-            status_observed: true,
-            players: HashMap::from([
-                (NflPlayerId("a".into()), factories::rb_stats("a", 19, 100)),
-                (NflPlayerId("b".into()), factories::rb_stats("b", 19, 50)),
-            ]),
-            player_section_present: true,
-            unmatched_players: Default::default(),
-            player_observed_at: None,
-            player_stale: false,
-            defenses: HashMap::from([(
-                TeamAbbr::KC,
-                nfl_data::LiveTeamStats {
-                    team: TeamAbbr::KC,
-                    opponent: TeamAbbr::BUF,
-                    sacks: 0,
-                    interceptions: 0,
-                    fumble_recoveries: 0,
-                    safeties: 0,
-                    touchdowns: 0,
-                    blocked_kicks: 0,
-                    conversion_returns: 0,
-                    points_allowed: Some(0),
-                    dst_present: true,
-                    team_stats_present: true,
-                },
-            )]),
-            defense_observed_at: HashMap::new(),
-            defense_stale: HashMap::new(),
-            last_error: None,
-        };
-        let snapshot = LiveContestSnapshot {
-            contest: SlateId(1),
-            games: vec![game],
-            stats: WeekStats::default(),
-            game_states: HashMap::from([("live".into(), state)]),
-            identity,
-            identity_outcomes: Default::default(),
-            latest_error: None,
-            revision: 1,
-        };
-        let lineup = |id: &str| {
-            let id = NflPlayerId(id.to_owned());
-            Lineup {
-                qb: id.clone(),
-                rb1: id.clone(),
-                rb2: id.clone(),
-                wr1: id.clone(),
-                wr2: id.clone(),
-                wr3: id.clone(),
-                te: id.clone(),
-                flex: id,
-                def: TeamAbbr::KC,
-            }
-        };
-        let entries = vec![
-            ContestEntry {
-                id: EntryId(1),
-                fantasy_team: FantasyTeamId(1),
-                team_name: "B".into(),
-                owner_name: "Owner B".into(),
-                logo: None,
-                lineup: lineup("b"),
+        let entries = vec![entry(1, "B"), entry(2, "A")];
+        let scores = [
+            LineupScore {
+                points: Some(20.0),
+                coverage: Coverage::Complete,
+                minutes_remaining: 0.0,
             },
-            ContestEntry {
-                id: EntryId(2),
-                fantasy_team: FantasyTeamId(2),
-                team_name: "A".into(),
-                owner_name: "Owner A".into(),
-                logo: None,
-                lineup: lineup("a"),
+            LineupScore {
+                points: Some(30.0),
+                coverage: Coverage::Partial,
+                minutes_remaining: 120.0,
             },
         ];
 
-        let rows = rank_live_entries(&entries, &snapshot, datetime!(2025 - 09 - 07 18:00 UTC));
+        let rows = rank_live_entries(&entries, &scores);
 
         assert_eq!(rows[0].id, EntryId(2));
-        assert!(rows[0].points.unwrap() > rows[1].points.unwrap());
+        assert_eq!(rows[0].minutes_remaining, Some(120.0));
         assert!(rows.iter().all(|row| !row.winner));
         assert!(rows.iter().all(|row| row.rank.is_some()));
     }

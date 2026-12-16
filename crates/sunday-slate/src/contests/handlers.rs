@@ -1,4 +1,3 @@
-use crate::live;
 #[cfg(test)]
 use crate::live::Coverage;
 use std::convert::Infallible;
@@ -9,7 +8,7 @@ use axum::extract::{Path, Query, State};
 use axum::response::sse::{Event, KeepAlive};
 use axum::response::{Html, Sse};
 use futures_util::stream::{self, Stream};
-use nfl_data::LiveGamePhase;
+use nfl_data::ScoreStatus;
 use serde::Deserialize;
 
 use crate::auth::CurrentUser;
@@ -21,8 +20,6 @@ use crate::draft_entry::store as draft_entry_store;
 use crate::entries::store as entries_store;
 use crate::fantasy_teams::{self, FantasyTeamId, MaybeTeam};
 use crate::leagues::CurrentLeague;
-use crate::live::ContestScores;
-use crate::scoring::service as scoring_service;
 use crate::standings::service as standings_service;
 use crate::{AppError, AppState};
 use nfl_data::slates::{SlateId, SlateStatus};
@@ -53,15 +50,19 @@ pub async fn index(
 
     for row in &mut rows {
         let contest = row.id;
-        match live::load_contest_scores(&state, contest).await? {
-            ContestScores::Official(snapshot) => {
+        let scores = snapshot.slate_scores(&contest, now);
+        match scores.status {
+            ScoreStatus::Official => {
                 row.state = SlateStatus::Finished;
                 let entries =
                     entries_store::by_contest(state.db.reader(), contest, league.id).await?;
-                row.winners = contests_service::rank_contest_entries(contests_service::entrants(
+                row.winners = contests_service::rank_entries(
                     &entries,
-                    |lineup| Some(scoring_service::lineup_total(lineup, &snapshot, contest)),
-                ))
+                    &snapshot,
+                    contest,
+                    scores.status,
+                    now,
+                )
                 .into_iter()
                 .filter(|entry| entry.winner)
                 .filter_map(|entry| {
@@ -74,20 +75,17 @@ pub async fn index(
                 .collect();
                 row.pending_official = false;
             }
-            ContestScores::Provisional(snapshot) => {
+            ScoreStatus::Live => {
                 row.winners.clear();
-                row.pending_official = snapshot
-                    .game_states
-                    .values()
-                    .all(|game| game.phase == LiveGamePhase::Final);
-                if row.pending_official {
-                    row.state = SlateStatus::Finished;
+                row.pending_official = scores.games_final;
+                row.state = if scores.games_final {
+                    SlateStatus::Finished
                 } else {
-                    row.state = SlateStatus::Live;
-                }
+                    SlateStatus::Live
+                };
             }
-            ContestScores::Upcoming => {}
-            ContestScores::Unavailable => {
+            ScoreStatus::Upcoming => {}
+            ScoreStatus::Unavailable => {
                 if row.is_finished() {
                     row.winners.clear();
                     row.pending_official = true;
@@ -214,18 +212,19 @@ pub async fn events(
     Query(query): Query<ContestEventsQuery>,
     Path(id): Path<String>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, AppError> {
-    let shutdown = state.live.shutdown_receiver();
-    if *shutdown.borrow() {
+    let shutdown = state.shutdown.subscribe();
+    if state.shutdown.is_triggered() {
         return Err(AppError::NotFound);
     }
     let contest_id = SlateId(id.parse().map_err(|_| AppError::NotFound)?);
     let team = fantasy_teams::store::team_for_user(state.db.reader(), query.league_id, user.id)
         .await?
         .ok_or(AppError::NotFound)?;
-    if !state.live.enabled() {
+    if !state.nfl.live_enabled() {
         return Err(AppError::NotFound);
     }
-    let revisions = state.live.subscribe(contest_id);
+    let revisions = state.nfl.subscribe();
+    let seen = state.nfl.snapshot();
 
     let details = contests_service::details_for_league(
         &state,
@@ -238,11 +237,13 @@ pub async fn events(
     if details.score.events_url.is_none() {
         return Err(AppError::NotFound);
     }
-    let initial = Event::default().data(render_fragment(details, contest_id.0)?);
+    let initial = Some(render_fragment(details, contest_id.0)?);
 
     let stream = stream::unfold(
         (
-            Some(initial),
+            initial,
+            String::new(),
+            seen,
             revisions,
             shutdown,
             state,
@@ -253,6 +254,8 @@ pub async fn events(
         ),
         |(
             initial,
+            last_sent,
+            mut seen,
             mut revisions,
             mut shutdown,
             state,
@@ -261,14 +264,16 @@ pub async fn events(
             contest_id,
             mut official_sent,
         )| async move {
-            if let Some(event) = initial {
+            if let Some(data) = initial {
                 if *shutdown.borrow() {
                     return None;
                 }
                 return Some((
-                    Ok(event),
+                    Ok(Event::default().data(data.clone())),
                     (
                         None,
+                        data,
+                        seen,
                         revisions,
                         shutdown,
                         state,
@@ -294,6 +299,11 @@ pub async fn events(
                             if result.is_err() || *shutdown.borrow() {
                                 return None;
                             }
+                            let latest = state.nfl.snapshot();
+                            if latest.same_scores(&seen, &contest_id) {
+                                continue;
+                            }
+                            seen = latest;
                             let Some(team) = fantasy_teams::store::team_for_user(
                                 state.db.reader(),
                                 league_id,
@@ -342,6 +352,11 @@ pub async fn events(
                         if result.is_err() || *shutdown.borrow() {
                             return None;
                         }
+                        let latest = state.nfl.snapshot();
+                        if latest.same_scores(&seen, &contest_id) {
+                            continue;
+                        }
+                        seen = latest;
                         let Some(team) = fantasy_teams::store::team_for_user(
                             state.db.reader(),
                             league_id,
@@ -398,11 +413,17 @@ pub async fn events(
                         if *shutdown.borrow() {
                             return None;
                         }
+                        // Revisions are global across slates, so most leave this page unchanged.
+                        if data == last_sent {
+                            continue;
+                        }
                         official_sent = is_official;
                         return Some((
-                            Ok(Event::default().data(data)),
+                            Ok(Event::default().data(data.clone())),
                             (
                                 None,
+                                data,
+                                seen,
                                 revisions,
                                 shutdown,
                                 state,
