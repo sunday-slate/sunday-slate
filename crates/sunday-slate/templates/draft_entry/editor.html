@@ -48,15 +48,17 @@
   <div class="pick-list">
     {% for row in page.slots %}
     {% if let Some(n) = row.info.as_ref() %}
-    <div class="pick pick-row">
+    <div class="pick pick-row pick-row--detail">
+      {% if let Some(href) = self.detail_href(n, row.slot) %}
+      <a href="{{ href }}" class="pick-row-link" aria-label="View {{ n.name() }}"></a>
+      {% endif %}
       {% call info::pick_media(n) %}{% endcall %}
       <div class="pick-body">
         <div class="pick-header flex items-baseline justify-between gap-2">
           <div class="flex min-w-0 items-baseline gap-1">
             <span class="mr-1 rounded bg-base-300 px-1.5 py-0.5 text-[11px] font-bold tracking-wide text-base-content/70">{{ row.slot.position_label() }}</span>
             <span class="pick-name{% if n.is_long_name() %} pick-name--long{% endif %}">
-              <span class="pick-name-full text-[17px] font-medium text-accent">{{ n.name() }}</span>
-              <span class="pick-name-abbr text-[17px] font-medium text-accent">{{ n.abbreviated_name() }}</span>
+              {% call info::name_text(n, None::<String>) %}{% endcall %}
             </span>
             {% match row.injury() %}{% when Some with (c) %}{% call injuries::chip(c) %}{% endcall %}{% when None %}{% endmatch %}
           </div>
@@ -66,7 +68,7 @@
       </div>
       {% if !page.locked %}
       <a href="/contests/{{ contest_id }}/draft-entry/{{ row.slot }}" data-navigation-link
-         class="grid place-items-center self-center px-3" aria-label="Swap {{ row.slot.position_label() }}">
+         class="pick-action grid place-items-center px-3" aria-label="Swap {{ row.slot.position_label() }}">
         <i class="ph ph-arrows-left-right text-2xl text-base-content/60"></i>
       </a>
       {% else %}

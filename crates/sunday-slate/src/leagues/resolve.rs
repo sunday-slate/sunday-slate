@@ -78,6 +78,7 @@ const AMBIENT_ID_ROUTES: &[&str] = &[
     "/contests/{id}/draft-entry/save",
     "/contests/{id}/draft-entry/{slot}",
     "/contests/{id}/draft-entry/{slot}/clear",
+    "/contests/{id}/players/{gsis_id}",
     // Admin contest tooling: global, gated by `AdminUser`.
     "/{id}",
     "/{id}/slate",

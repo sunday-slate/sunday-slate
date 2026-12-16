@@ -28,7 +28,7 @@ use crate::{Game, LiveGame, LiveGamePhase, LiveSlate, NflData, PlayerWeekStats, 
 
 pub use reducer::LiveSlateSnapshot;
 use reducer::SnapshotReducer;
-pub(crate) use reducer::live_game;
+pub(crate) use reducer::{live_game, tank01_game_id};
 use replay::FeedReplay;
 
 /// Regulation length of one game, the most a pick can have left to play.

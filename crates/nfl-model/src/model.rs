@@ -137,6 +137,23 @@ impl Game {
     pub fn kickoff_eastern(&self) -> Option<OffsetDateTime> {
         self.kickoff.map(crate::eastern::to_eastern)
     }
+
+    pub fn has_team(&self, team: TeamAbbr) -> bool {
+        [self.home_team, self.away_team].contains(&team)
+    }
+
+    /// The other side from `team`, which must be playing.
+    pub fn opponent_of(&self, team: TeamAbbr) -> TeamAbbr {
+        if self.home_team == team {
+            self.away_team
+        } else {
+            self.home_team
+        }
+    }
+
+    pub fn is_final(&self) -> bool {
+        self.home_score.is_some() && self.away_score.is_some()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

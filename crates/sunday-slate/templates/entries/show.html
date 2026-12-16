@@ -51,7 +51,7 @@
 <div class="pick-body entry-score-pick-body">
   <div class="min-w-0">
     <div class="pick-header entry-score-pick-header">
-      {% call info::pick_name("bg-base-300 text-base-content/70", row.slot, row) %}{% endcall %}
+      {% call info::pick_name("bg-base-300 text-base-content/70", row.slot, row, None::<String>) %}{% endcall %}
       {% call row_injury(entry_id, row, false) %}{% endcall %}
       <i class="ph ph-caret-down pick-expand-icon ml-1 inline-block text-xs" aria-hidden="true"></i>
     </div>

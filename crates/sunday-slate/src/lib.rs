@@ -30,6 +30,7 @@ pub mod media;
 pub mod nfl_player_headshots;
 pub mod nfl_teams;
 mod observability;
+pub mod players;
 mod router;
 pub mod rules;
 pub mod scoring;

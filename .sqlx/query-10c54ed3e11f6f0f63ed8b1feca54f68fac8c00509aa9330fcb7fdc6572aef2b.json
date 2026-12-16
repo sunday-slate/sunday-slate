@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT espn_player_id AS \"espn_player_id!: String\"\n               FROM player_links\n               WHERE gsis_player_id = ? AND espn_player_id IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "espn_player_id!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "player_links",
+            "name": "espn_player_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "10c54ed3e11f6f0f63ed8b1feca54f68fac8c00509aa9330fcb7fdc6572aef2b"
+}

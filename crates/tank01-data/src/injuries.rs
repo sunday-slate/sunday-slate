@@ -12,7 +12,7 @@ use crate::client::Tank01Client;
 
 const INJURIES_ENDPOINT: &str = "getNFLInjuriesByDate";
 
-const COMPACT_DATE: &[time::format_description::BorrowedFormatItem<'static>] =
+pub(crate) const COMPACT_DATE: &[time::format_description::BorrowedFormatItem<'static>] =
     time::macros::format_description!("[year][month padding:zero][day padding:zero]");
 
 #[derive(Deserialize)]

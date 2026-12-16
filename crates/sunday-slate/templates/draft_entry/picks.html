@@ -68,36 +68,40 @@
   <div class="pick-list">
     {% for c in choices %}
     {% if c.is_picked %}
-    <div class="pick pick-row bg-primary/5"
+    <div class="pick pick-row pick-row--detail bg-primary/5"
          data-game="{{ c.info.game_id() }}" data-name="{{ c.info.name()|lower }}" x-show="matches($el.dataset)">
+      {% if let Some(href) = self.detail_href(c.info) %}
+      <a href="{{ href }}" class="pick-row-link" aria-label="View {{ c.info.name() }}"></a>
+      {% endif %}
       {% call info::pick_media(c.info) %}{% endcall %}
       <div class="pick-body">
-        {% call info::pick_header("bg-primary/15 text-primary", c.info.badge(), c.info, c.over_cap) %}{% endcall %}
+        {% call info::pick_header("bg-primary/15 text-primary", c.info.badge(), c.info, c.over_cap, None::<String>) %}{% endcall %}
         {% call info::info_columns(c.info) %}{% endcall %}
       </div>
-      {# `contents` keeps the form out of layout, so the icon sits exactly
-         where the other rows put their plus. #}
-      <form method="post" action="/contests/{{ contest_id }}/draft-entry/{{ slot }}/clear" class="contents">
-        <button type="submit" class="grid place-items-center self-center px-3 text-error" aria-label="Remove {{ c.info.name() }}">
+      <form method="post" action="/contests/{{ contest_id }}/draft-entry/{{ slot }}/clear" class="pick-action">
+        <button type="submit" class="grid h-full place-items-center px-3 text-error" aria-label="Remove {{ c.info.name() }}">
           <i class="ph ph-minus-circle text-3xl"></i>
         </button>
       </form>
     </div>
     {% else %}
-    <form class="pick" method="post" action="/contests/{{ contest_id }}/draft-entry/{{ slot }}"
-          data-game="{{ c.info.game_id() }}" data-name="{{ c.info.name()|lower }}" x-show="matches($el.dataset)">
-      <input type="hidden" name="value" value="{{ c.info.value() }}">
-      <button type="submit" class="pick-row w-full text-left hover:bg-base-200">
-        {% call info::pick_media(c.info) %}{% endcall %}
-        <div class="pick-body">
-          {% call info::pick_header("bg-base-300 text-base-content/70", c.info.badge(), c.info, c.over_cap) %}{% endcall %}
-          {% call info::info_columns(c.info) %}{% endcall %}
-        </div>
-        <div class="grid place-items-center self-center px-3 text-primary">
+    <div class="pick pick-row pick-row--detail hover:bg-base-200"
+         data-game="{{ c.info.game_id() }}" data-name="{{ c.info.name()|lower }}" x-show="matches($el.dataset)">
+      {% if let Some(href) = self.detail_href(c.info) %}
+      <a href="{{ href }}" class="pick-row-link" aria-label="View {{ c.info.name() }}"></a>
+      {% endif %}
+      {% call info::pick_media(c.info) %}{% endcall %}
+      <div class="pick-body">
+        {% call info::pick_header("bg-base-300 text-base-content/70", c.info.badge(), c.info, c.over_cap, None::<String>) %}{% endcall %}
+        {% call info::info_columns(c.info) %}{% endcall %}
+      </div>
+      <form class="pick-action" method="post" action="/contests/{{ contest_id }}/draft-entry/{{ slot }}">
+        <input type="hidden" name="value" value="{{ c.info.value() }}">
+        <button type="submit" class="grid h-full place-items-center px-3 text-primary" aria-label="Add {{ c.info.name() }}">
           <i class="ph ph-plus-circle text-3xl"></i>
-        </div>
-      </button>
-    </form>
+        </button>
+      </form>
+    </div>
     {% endif %}
     {% endfor %}
   </div>

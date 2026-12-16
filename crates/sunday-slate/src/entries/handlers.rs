@@ -32,6 +32,8 @@ struct ShowPage {
 struct PreviewPage {
     page: EntryPreview,
     chrome: Chrome,
+    /// Where a player page opened from this lineup closes to.
+    back: String,
 }
 
 pub async fn show(
@@ -57,7 +59,14 @@ pub async fn show(
         EntryView::Preview(page) => {
             let title = format!("{} Lineup", page.contest_name);
             let chrome = Chrome::contest(title, contest_id);
-            Ok(Html(PreviewPage { page, chrome }.render()?))
+            Ok(Html(
+                PreviewPage {
+                    page,
+                    chrome,
+                    back: format!("/entries/{id}"),
+                }
+                .render()?,
+            ))
         }
     }
 }

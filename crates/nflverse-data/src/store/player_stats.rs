@@ -1,3 +1,4 @@
+use nfl_model::DfsPosition;
 use sqlx::SqlitePool;
 
 use crate::error::NflDataError;
@@ -191,6 +192,113 @@ pub(crate) async fn for_week(
         .map_err(NflDataError::from)
 }
 
+/// One player's stat lines for a season, regular season and postseason, in
+/// week order.
+pub(crate) async fn for_player_season(
+    pool: &SqlitePool,
+    gsis_id: &str,
+    season: Season,
+) -> Result<Vec<PlayerWeekStats>, NflDataError> {
+    let rows = sqlx::query_as!(
+        Row,
+        r#"SELECT
+               season AS "season: Season",
+               week AS "week: Week",
+               season_type AS "season_type: SeasonType",
+               gsis_id,
+               team AS "team: TeamAbbr",
+               opponent AS "opponent: TeamAbbr",
+               completions AS "completions: u32",
+               attempts AS "attempts: u32",
+               passing_yards AS "passing_yards: i32",
+               passing_tds AS "passing_tds: u32",
+               passing_interceptions AS "passing_interceptions: u32",
+               rushing_attempts AS "rushing_attempts: u32",
+               rushing_yards AS "rushing_yards: i32",
+               rushing_tds AS "rushing_tds: u32",
+               targets AS "targets: u32",
+               receptions AS "receptions: u32",
+               receiving_yards AS "receiving_yards: i32",
+               receiving_tds AS "receiving_tds: u32",
+               fumbles_lost AS "fumbles_lost: u32",
+               two_point_conversions AS "two_point_conversions: u32",
+               special_teams_tds AS "special_teams_tds: u32",
+               fumble_recovery_tds AS "fumble_recovery_tds: u32"
+           FROM player_week_stats
+           WHERE season = ? AND gsis_id = ?
+           ORDER BY week"#,
+        season,
+        gsis_id
+    )
+    .fetch_all(pool)
+    .await?;
+
+    rows.into_iter()
+        .map(PlayerWeekStats::try_from)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(NflDataError::from)
+}
+
+/// Every line from players at `position` in `before`'s season, up to that week.
+/// That week's roster decides the position: `players` lists a two-way player
+/// only on defense.
+pub(crate) async fn for_position_before(
+    pool: &SqlitePool,
+    position: DfsPosition,
+    before: SeasonWeek,
+) -> Result<Vec<PlayerWeekStats>, NflDataError> {
+    // nflverse lists fullbacks apart; FanDuel plays them as running backs.
+    let also = (position == DfsPosition::Rb).then_some("FB");
+    let rows = sqlx::query_as!(
+        Row,
+        r#"SELECT
+               season AS "season: Season",
+               week AS "week: Week",
+               season_type AS "season_type: SeasonType",
+               gsis_id,
+               team AS "team: TeamAbbr",
+               opponent AS "opponent: TeamAbbr",
+               completions AS "completions: u32",
+               attempts AS "attempts: u32",
+               passing_yards AS "passing_yards: i32",
+               passing_tds AS "passing_tds: u32",
+               passing_interceptions AS "passing_interceptions: u32",
+               rushing_attempts AS "rushing_attempts: u32",
+               rushing_yards AS "rushing_yards: i32",
+               rushing_tds AS "rushing_tds: u32",
+               targets AS "targets: u32",
+               receptions AS "receptions: u32",
+               receiving_yards AS "receiving_yards: i32",
+               receiving_tds AS "receiving_tds: u32",
+               fumbles_lost AS "fumbles_lost: u32",
+               two_point_conversions AS "two_point_conversions: u32",
+               special_teams_tds AS "special_teams_tds: u32",
+               fumble_recovery_tds AS "fumble_recovery_tds: u32"
+           FROM player_week_stats
+           WHERE season = ? AND week < ? AND COALESCE(
+               (SELECT r.position FROM weekly_roster_entries r
+                WHERE r.gsis_id = player_week_stats.gsis_id
+                  AND r.season = player_week_stats.season
+                  AND r.week = player_week_stats.week
+                  AND r.team = player_week_stats.team),
+               (SELECT p.position FROM players p
+                WHERE p.gsis_id = player_week_stats.gsis_id)
+           ) IN (?, ?)
+           ORDER BY week, gsis_id"#,
+        before.season,
+        before.week,
+        position,
+        also
+    )
+    .fetch_all(pool)
+    .await?;
+
+    rows.into_iter()
+        .map(PlayerWeekStats::try_from)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(NflDataError::from)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,6 +464,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn for_player_season_returns_one_players_weeks_in_order() {
+        let (_dir, store) = store().await;
+        let mut week_two = stat_a();
+        week_two.season_week = SeasonWeek::new(Season(2025), Week(2)).unwrap();
+        let week_one = stat_a();
+        let other_player = stat_b();
+        replace(
+            &store,
+            &asset("stats_player_week_2025.csv"),
+            Season(2025),
+            &[week_two.clone(), other_player, week_one.clone()],
+        )
+        .await
+        .unwrap();
+        let mut last_season = stat_a();
+        last_season.season_week = SeasonWeek::new(Season(2024), Week(3)).unwrap();
+        replace(
+            &store,
+            &asset("stats_player_week_2024.csv"),
+            Season(2024),
+            &[last_season],
+        )
+        .await
+        .unwrap();
+
+        let got = for_player_season(store.reader(), &week_one.gsis_id, Season(2025))
+            .await
+            .unwrap();
+
+        assert_eq!(got, [week_one, week_two]);
+    }
+
+    #[tokio::test]
     async fn season_week_rejects_rows_whose_classification_disagrees() {
         let (_dir, store) = store().await;
 
@@ -381,5 +522,64 @@ mod tests {
             matches!(err, Err(NflDataError::Db(sqlx::Error::Decode(_)))),
             "{err:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn for_position_before_keeps_the_position_and_stops_at_the_week() {
+        let (_dir, store) = store().await;
+        let line = |gsis_id: &str, week| PlayerWeekStats {
+            gsis_id: gsis_id.into(),
+            season_week: SeasonWeek::new(Season(2025), Week(week)).unwrap(),
+            ..stat_a()
+        };
+        replace(
+            &store,
+            &asset("stats_player_week_2025.csv"),
+            Season(2025),
+            &[
+                line("RB", 1),
+                line("FB", 2),
+                line("WR", 1),
+                line("CB", 2),
+                line("RB", 3),
+            ],
+        )
+        .await
+        .unwrap();
+        let players = ["RB", "FB", "WR", "CB"].map(|position| crate::model::Player {
+            gsis_id: position.into(),
+            espn_id: None,
+            full_name: position.into(),
+            first_name: None,
+            last_name: None,
+            position: Some(position.into()),
+            latest_team: None,
+            headshot_url: None,
+        });
+        crate::store::players::replace(&store, &asset("players.csv"), &players)
+            .await
+            .unwrap();
+
+        let before = SeasonWeek::new(Season(2025), Week(3)).unwrap();
+        let backs = for_position_before(store.reader(), DfsPosition::Rb, before)
+            .await
+            .unwrap();
+
+        let ids: Vec<_> = backs.iter().map(|row| row.gsis_id.as_str()).collect();
+        assert_eq!(ids, ["RB", "FB"]);
+
+        sqlx::query(
+            "INSERT INTO weekly_roster_entries (season, week, team, gsis_id, full_name, position)
+             VALUES (2025, 2, ?, 'CB', 'Two Way', 'WR')",
+        )
+        .bind(stat_a().team)
+        .execute(&store.write)
+        .await
+        .unwrap();
+        let receivers = for_position_before(store.reader(), DfsPosition::Wr, before)
+            .await
+            .unwrap();
+        let ids: Vec<_> = receivers.iter().map(|row| row.gsis_id.as_str()).collect();
+        assert_eq!(ids, ["WR", "CB"]);
     }
 }

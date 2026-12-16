@@ -1,0 +1,1 @@
+DROP INDEX idx_player_week_stats_gsis_season;

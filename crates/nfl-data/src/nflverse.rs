@@ -16,6 +16,11 @@ pub(crate) async fn games(
 }
 
 impl NflData {
+    /// The season's games, scores included once final.
+    pub async fn season_games(&self, season: Season) -> Result<Vec<Game>, NflDataError> {
+        games(&self.nflverse, season).await
+    }
+
     /// All cached players, ordered by name.
     pub async fn players(&self) -> Result<Vec<Player>, NflDataError> {
         self.nflverse
@@ -43,6 +48,30 @@ impl NflData {
     ) -> Result<Vec<PlayerWeekStats>, NflDataError> {
         self.nflverse
             .player_week_stats(season_week)
+            .await
+            .map_err(NflDataError::Nflverse)
+    }
+
+    /// One player's cached stat lines for a season, ordered by week.
+    /// The team a player was rostered on in each week, trades included.
+    pub async fn player_season_teams(
+        &self,
+        id: &nfl_model::NflPlayerId,
+        season: Season,
+    ) -> Result<std::collections::HashMap<crate::Week, TeamAbbr>, NflDataError> {
+        self.nflverse
+            .player_season_teams(id.as_ref(), season)
+            .await
+            .map_err(NflDataError::Nflverse)
+    }
+
+    pub async fn player_season_stats(
+        &self,
+        id: &nfl_model::NflPlayerId,
+        season: Season,
+    ) -> Result<Vec<PlayerWeekStats>, NflDataError> {
+        self.nflverse
+            .player_season_stats(id.as_ref(), season)
             .await
             .map_err(NflDataError::Nflverse)
     }

@@ -92,8 +92,7 @@ pub async fn handle_logout(
 }
 
 fn safe_next(next: Option<String>) -> String {
-    next.filter(|n| n.starts_with('/') && !n.starts_with("//") && !n.starts_with("/\\"))
-        .unwrap_or_else(|| "/".to_string())
+    crate::web::local_path(next).unwrap_or_else(|| "/".to_string())
 }
 
 /// Test-only: establish a session for `user_id` without the login form.

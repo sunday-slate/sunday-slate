@@ -2,7 +2,7 @@ mod form;
 mod redirect;
 
 pub use form::{FormErrors, FormInput, FormView, Valid, form_response};
-pub use redirect::{redirect, redirect_parts};
+pub use redirect::{local_path, redirect, redirect_parts};
 
 use axum::http::HeaderMap;
 
