@@ -33,22 +33,16 @@ fn game() -> nfl_data::Game {
     }
 }
 
-fn player(gsis: &str, name: &str, position: &str) -> nfl_data::Player {
-    let mut player = factories::player(gsis, name);
-    player.position = Some(position.into());
-    player
-}
-
 fn players() -> Vec<nfl_data::Player> {
     vec![
-        player("00-Q", "Quinn Back", "QB"),
-        player("00-R1", "Alpha Runner", "RB"),
-        player("00-R2", "Beta Runner", "RB"),
-        player("00-W1", "Wide One", "WR"),
-        player("00-W2", "Wide Two", "WR"),
-        player("00-W3", "Wide Three", "WR"),
-        player("00-T", "Tight End", "TE"),
-        player("00-F", "Flex Runner", "RB"),
+        factories::player_at("00-Q", "Quinn Back", "QB"),
+        factories::player_at("00-R1", "Alpha Runner", "RB"),
+        factories::player_at("00-R2", "Beta Runner", "RB"),
+        factories::player_at("00-W1", "Wide One", "WR"),
+        factories::player_at("00-W2", "Wide Two", "WR"),
+        factories::player_at("00-W3", "Wide Three", "WR"),
+        factories::player_at("00-T", "Tight End", "TE"),
+        factories::player_at("00-F", "Flex Runner", "RB"),
     ]
 }
 

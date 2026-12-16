@@ -1,0 +1,17 @@
+{% import "partials/live_indicator.html" as live %}
+
+{% macro live_indicator(contest_id, score, fragment) %}
+{% call live::live_indicator("contest-" ~ contest_id ~ "-live-indicator", score.events_url.is_some(), score.active && !score.delayed && score.coverage.is_complete(), score.delayed, score.coverage.is_complete(), score.official, fragment) %}{% endcall %}
+{% endmacro %}
+
+{% macro tabs(contest_id, active) %}
+<nav class="tabs tabs-border mb-4 -mt-2" aria-label="Contest">
+  <a href="/contests/{{ contest_id }}" class="tab flex-1{% if active == "leaderboard" %} tab-active font-semibold{% endif %}"{% if active == "leaderboard" %} aria-current="true"{% endif %}>Leaderboard</a>
+  <a href="/contests/{{ contest_id }}/players" class="tab flex-1{% if active == "players" %} tab-active font-semibold{% endif %}"{% if active == "players" %} aria-current="true"{% endif %}>Top Players</a>
+</nav>
+{% endmacro %}
+
+{% macro live_stream(contest_id, events_url) %}
+  {% if events_url.is_some() %}<script src="{{ crate::assets::versioned("/static/js/live-rankings.js") }}" defer></script>{% endif %}
+  <div id="contest-{{ contest_id }}-live-stream" data-rankings-inbox{% if let Some(url) = events_url %} hx-ext="sse" hx-sse:connect="{{ url }}" hx-swap="innerHTML" hx-on::after:sse:connection="document.getElementById('contest-{{ contest_id }}-live-indicator').classList.remove('hidden')" hx-on::sse:error="document.getElementById('contest-{{ contest_id }}-live-indicator').classList.add('hidden')" hx-on::sse:close="document.getElementById('contest-{{ contest_id }}-live-indicator').classList.add('hidden')"{% endif %}></div>
+{% endmacro %}

@@ -17,12 +17,12 @@
     if (!region) return;
     const scrollY = window.scrollY;
     const content = snapshot.content;
-    const next = new Map(rows(content).map((row) => [row.dataset.entryId, row]));
+    const next = new Map(rows(content).map((row) => [row.dataset.rankingId, row]));
     let anchor, top;
     if (scrollY > 0) {
       const headerBottom = document.querySelector('body > header')?.getBoundingClientRect().bottom ?? 0;
       for (const row of rows(region)) {
-        const replacement = next.get(row.dataset.entryId);
+        const replacement = next.get(row.dataset.rankingId);
         if (!replacement) continue;
         const rect = row.getBoundingClientRect();
         if (rect.bottom > headerBottom && rect.top < innerHeight) {
@@ -32,11 +32,15 @@
         }
       }
     }
+    for (const row of rows(region)) {
+      const details = row.querySelector('details[open]') && next.get(row.dataset.rankingId)?.querySelector('details');
+      if (details) details.open = true;
+    }
     const active = document.activeElement;
-    const focusedId = region.contains(active) ? active.closest('[data-entry-id]')?.dataset.entryId : undefined;
+    const focusedId = region.contains(active) ? active.closest('[data-ranking-id]')?.dataset.rankingId : undefined;
 
     region.replaceChildren(content);
-    next.get(focusedId)?.querySelector('a[href]')?.focus({ preventScroll: true });
+    next.get(focusedId)?.querySelector('a[href], summary')?.focus({ preventScroll: true });
     const target = anchor ? window.scrollY + anchor.getBoundingClientRect().top - top : scrollY;
     if (target !== window.scrollY) window.scrollTo({ top: target, behavior: 'instant' });
   }
@@ -56,7 +60,7 @@
   window.addEventListener('touchmove', handleScroll, { passive: true });
 
   window.addEventListener('pointerdown', (event) => {
-    if (event.target.closest?.('[data-rankings-list] a[href]')) pressed.add(event.pointerId);
+    if (event.target.closest?.('[data-rankings-list] :is(a[href], summary)')) pressed.add(event.pointerId);
   }, { capture: true, passive: true });
   function release(event) {
     // Schedule rather than swapping during pointerup, before the click.

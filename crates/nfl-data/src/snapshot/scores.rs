@@ -130,7 +130,7 @@ impl Snapshot {
         self.pick_score(slate, &PlayerOrDefenseId::Defense(*team), now)
     }
 
-    fn pick_score(
+    pub fn pick_score(
         &self,
         slate: &SlateId,
         pick: &PlayerOrDefenseId,

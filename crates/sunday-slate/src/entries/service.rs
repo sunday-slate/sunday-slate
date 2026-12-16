@@ -3,8 +3,6 @@
 
 use crate::injuries::{self, InjuryChip};
 use crate::{assets, avatars};
-#[cfg(test)]
-use nfl_data::DfsPosition;
 use std::collections::HashMap;
 #[cfg(test)]
 use std::sync::Arc;
@@ -166,6 +164,17 @@ enum Avatar {
 }
 
 impl Avatar {
+    fn new(is_defense: bool, media: Option<&Media>) -> Self {
+        if is_defense {
+            Avatar::TeamLogo(media.map_or_else(|| SILHOUETTE.to_string(), |media| media.url()))
+        } else {
+            match media {
+                Some(media) => Avatar::Headshot(media.url()),
+                None => Avatar::Silhouette,
+            }
+        }
+    }
+
     fn url(&self) -> String {
         match self {
             Avatar::Headshot(url) | Avatar::TeamLogo(url) => assets::versioned(url),
@@ -191,14 +200,7 @@ pub struct PickInfo {
 
 impl PickInfo {
     pub(crate) fn new(salaried: SalariedPlayer, media: Option<&Media>) -> Self {
-        let avatar = if salaried.position.is_defense() {
-            Avatar::TeamLogo(media.map_or_else(|| SILHOUETTE.to_string(), |media| media.url()))
-        } else {
-            match media {
-                Some(media) => Avatar::Headshot(media.url()),
-                None => Avatar::Silhouette,
-            }
-        };
+        let avatar = Avatar::new(salaried.position.is_defense(), media);
         Self { salaried, avatar }
     }
 
@@ -278,10 +280,7 @@ impl PickInfo {
 
     /// What the picker submits for this pick.
     pub fn value(&self) -> PlayerOrDefenseId {
-        match self.salaried.id.as_ref() {
-            Some(id) => PlayerOrDefenseId::Player(id.clone()),
-            None => PlayerOrDefenseId::Defense(self.salaried.team),
-        }
+        self.salaried.pick_id()
     }
 
     /// The player page for this pick on `contest`, closing back to `back`;
@@ -429,6 +428,14 @@ impl SlotRow {
 
     pub fn points_dec(&self) -> String {
         self.points_parts().1
+    }
+
+    pub(crate) fn salary(&self) -> Option<i64> {
+        self.salary
+    }
+
+    pub(crate) fn points(&self) -> Option<f64> {
+        self.points
     }
 
     pub fn has_points(&self) -> bool {
@@ -647,14 +654,10 @@ pub fn build_picks<'a>(
                 .map(|team| team.as_str().to_owned())
                 .or_else(|| known.and_then(|k| k.team.as_ref().map(|t| t.as_str().to_owned())));
             let value = PlayerOrDefenseId::Player(id.clone());
-            let avatar = match avatars.get(&value) {
-                Some(media) => Avatar::Headshot(media.url()),
-                None => Avatar::Silhouette,
-            };
             let row = salaried(&value);
             SlotRow {
                 name: known.map_or_else(|| id.as_ref().to_string(), |k| k.name.clone()),
-                avatar,
+                avatar: Avatar::new(false, avatars.get(&value)),
                 team: team.clone(),
                 kickoff: team.as_deref().and_then(|team| team_kickoff(slate, team)),
                 game: team.as_deref().and_then(|t| game_line(slate, t)),
@@ -673,11 +676,7 @@ pub fn build_picks<'a>(
     if let Some((_, pick)) = scores.last() {
         rows.push(SlotRow {
             name: format!("{def_team} DST"),
-            avatar: Avatar::TeamLogo(
-                avatars
-                    .get(&defense_id)
-                    .map_or_else(|| SILHOUETTE.to_string(), |media| media.url()),
-            ),
+            avatar: Avatar::new(true, avatars.get(&defense_id)),
             team: Some(def_team.clone()),
             kickoff: team_kickoff(slate, &def_team),
             game: game_line(slate, &def_team),
@@ -694,6 +693,29 @@ pub fn build_picks<'a>(
 }
 
 impl SlotRow {
+    /// A slate player outside any lineup, shown under their position's slot.
+    pub(crate) fn for_player(
+        player: &SalariedPlayer,
+        media: Option<&Media>,
+        slate: &[Game],
+        pick: &PickScore,
+        ownership: Option<f64>,
+    ) -> Self {
+        let team = player.team.as_str();
+        Self {
+            name: player.name.clone(),
+            avatar: Avatar::new(player.position.is_defense(), media),
+            team: Some(team.to_owned()),
+            kickoff: team_kickoff(slate, team),
+            game: game_line(slate, team),
+            salary: Some(i64::from(player.salary)),
+            ownership,
+            injury: player.injury,
+            pregame_projection: player.projected_points,
+            ..Self::scored(RosterSlot::for_position(player.position), None, pick)
+        }
+    }
+
     /// The row's scoring half; the caller fills in who the pick is.
     fn scored(slot: RosterSlot, position: Option<&str>, pick: &PickScore) -> Self {
         let game = pick.game.as_ref();
@@ -886,6 +908,9 @@ pub struct Ownership {
 }
 
 impl Ownership {
+    pub fn pick(&self, id: &PlayerOrDefenseId) -> Option<f64> {
+        self.shares.get(id).copied()
+    }
     pub fn player(&self, id: &NflPlayerId) -> Option<f64> {
         self.shares
             .get(&PlayerOrDefenseId::Player(id.clone()))
@@ -1036,7 +1061,7 @@ mod tests {
     use crate::tests::factories;
     use nfl_data::scoring::{WeekStats, score_defense, score_player};
     use nfl_data::{
-        Game, PlayerWeekStats as NflPlayerWeekStats, ScoreSource, TeamAbbr,
+        DfsPosition, Game, PlayerWeekStats as NflPlayerWeekStats, ScoreSource, TeamAbbr,
         TeamWeekStats as NflTeamWeekStats,
     };
 
@@ -1704,6 +1729,29 @@ mod tests {
         row.live_projection = Some(20.0);
         row.pregame_projection = None;
         assert_eq!(row.projection_tone(), "");
+    }
+
+    #[test]
+    fn for_player_carries_both_projection_and_tone() {
+        let mut player = salaried(Some("00-RB1"), "RB One", DfsPosition::Rb, 5_000, 10.0, 1);
+        player.projected_points = Some(18.4);
+        let pick = PickScore {
+            points: Some(12.34),
+            projected_points: Some(20.0),
+            coverage: Coverage::Complete,
+            score: Default::default(),
+            team: None,
+            opponent: None,
+            stats: None,
+            has_stats: false,
+            game: None,
+            stale: false,
+            minutes_remaining: 0.0,
+            source: Some(ScoreSource::Provisional),
+        };
+        let row = SlotRow::for_player(&player, None, &slate(), &pick, None);
+        assert_eq!(row.projection_str().as_deref(), Some("20.00"));
+        assert_eq!(row.projection_tone(), "over");
     }
 
     #[test]

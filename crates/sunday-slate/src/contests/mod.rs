@@ -1,4 +1,5 @@
 mod handlers;
+mod players;
 pub mod service;
 
 use crate::AppState;
@@ -11,4 +12,9 @@ pub fn router() -> Router<AppState> {
         .route("/contests", get(handlers::index))
         .route("/contests/{id}", get(handlers::show))
         .route("/contests/{id}/events", get(handlers::events))
+        .route("/contests/{id}/players", get(handlers::players))
+        .route(
+            "/contests/{id}/players/events",
+            get(handlers::player_events),
+        )
 }

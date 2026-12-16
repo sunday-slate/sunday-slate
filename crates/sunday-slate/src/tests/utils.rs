@@ -59,6 +59,26 @@ pub fn list_item_containing<'a>(html: &'a str, needle: &str) -> &'a str {
     &html[start..end]
 }
 
+/// The text between `marker` and the next `end`.
+pub fn text_after<'a>(html: &'a str, marker: &str, end: &str) -> &'a str {
+    let start = html
+        .find(marker)
+        .unwrap_or_else(|| panic!("missing {marker:?}"))
+        + marker.len();
+    let rest = &html[start..];
+    let stop = rest
+        .find(end)
+        .unwrap_or_else(|| panic!("unterminated {marker:?}"));
+    &rest[..stop]
+}
+
+/// The points a player card shows.
+pub fn card_points(card: &str) -> String {
+    let whole = text_after(card, r#"class="pick-pts-whole">"#, "</span>");
+    let dec = text_after(card, r#"class="pick-pts-dec">"#, "</span>");
+    format!("{whole}{dec}")
+}
+
 /// Build a URL-encoded form body from key-value pairs.
 /// Percent-encodes keys and values per RFC 3986.
 pub fn form_body(pairs: &[(&str, &str)]) -> String {

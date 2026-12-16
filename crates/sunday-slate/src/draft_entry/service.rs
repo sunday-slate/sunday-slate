@@ -235,7 +235,7 @@ pub async fn pick_page(
         })
         .collect();
 
-    let values: Vec<PlayerOrDefenseId> = visible.iter().map(|player| value_of(player)).collect();
+    let values: Vec<PlayerOrDefenseId> = visible.iter().map(|player| player.pick_id()).collect();
     let avatars = crate::avatars::by_id(&state.db, &values).await?;
 
     let same_player = match draft.get(slot) {
@@ -247,7 +247,7 @@ pub async fn pick_page(
     let choices = visible
         .into_iter()
         .map(|player| {
-            let value = value_of(player);
+            let value = player.pick_id();
             let media = avatars.get(&value);
             let is_picked = match player.id.as_ref() {
                 Some(id) => same_player.as_ref() == Some(id),
@@ -406,14 +406,6 @@ pub async fn save(
             Ok(id)
         })
         .await
-}
-
-/// What a salaried row is, as a slot value.
-fn value_of(player: &SalariedPlayer) -> PlayerOrDefenseId {
-    match player.id.as_ref() {
-        Some(id) => PlayerOrDefenseId::Player(id.clone()),
-        None => PlayerOrDefenseId::Defense(player.team),
-    }
 }
 
 /// The snapshot bucket a roster slot draws from.

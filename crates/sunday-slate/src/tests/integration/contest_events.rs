@@ -14,7 +14,7 @@ use tower::ServiceExt;
 use crate::tests::TestApp;
 use crate::tests::factories::{self, TeamOptions};
 use crate::tests::publish_slate;
-use crate::tests::utils::list_item_containing;
+use crate::tests::utils::{card_points, list_item_containing};
 
 fn week(number: u8) -> nfl_data::SeasonWeek {
     nfl_data::SeasonWeek {
@@ -33,12 +33,6 @@ fn game(id: &str, week: nfl_data::SeasonWeek, kickoff: time::OffsetDateTime) -> 
         home_score: None,
         away_score: None,
     }
-}
-
-fn player(gsis: &str, name: &str, position: &str) -> nfl_data::Player {
-    let mut player = factories::player(gsis, name);
-    player.position = Some(position.into());
-    player
 }
 
 /// Read SSE data frames until the accumulated body contains `needle`.
@@ -82,6 +76,61 @@ async fn login(router: axum::Router, user_id: i64) -> String {
         .to_string()
 }
 
+/// Q1 of `game`: Alpha Runner has 23.00 points and the KC defense a shutout.
+fn box_score(game: &nfl_data::Game, observed_at: time::OffsetDateTime) -> LiveGameSnapshot {
+    let live = NflData::live_game_for_test(game).expect("fixture game has a Tank01 game id");
+    let stats = LivePlayerStats {
+        espn_id: None,
+        name: Some("Alpha Runner".into()),
+        team: Some(TeamAbbr::KC),
+        position: Some("RB".into()),
+        opponent: Some(TeamAbbr::BUF),
+        completions: 0,
+        attempts: 0,
+        passing_tds: 0,
+        passing_interceptions: 0,
+        rushing_attempts: 10,
+        rushing_tds: 0,
+        targets: 0,
+        receptions: 0,
+        receiving_tds: 0,
+        fumbles_lost: 0,
+        two_point_conversions: 0,
+        special_teams_tds: 0,
+        fumble_recovery_tds: 0,
+        passing_yards: 0,
+        rushing_yards: 100,
+        receiving_yards: 0,
+        // Tank01 sees 18 so far and 24 to come: 6 more on top of our 23.
+        fantasy_points: Some(18.0),
+        fantasy_points_projection: Some(24.0),
+    };
+    LiveGameSnapshot {
+        game: live,
+        observed_at,
+        phase: LiveGamePhase::InProgress,
+        period: Some("1".into()),
+        clock: Some("10:00".into()),
+        home_score: Some(7),
+        away_score: Some(0),
+        players: Some(vec![stats]),
+        defenses: Some(vec![nfl_data::LiveTeamStats {
+            team: TeamAbbr::KC,
+            opponent: TeamAbbr::BUF,
+            sacks: 0,
+            interceptions: 0,
+            fumble_recoveries: 0,
+            safeties: 0,
+            touchdowns: 0,
+            blocked_kicks: 0,
+            conversion_returns: 0,
+            points_allowed: Some(0),
+            dst_present: true,
+            team_stats_present: true,
+        }]),
+    }
+}
+
 #[sqlx::test]
 async fn score_region_updates_for_one_slate_and_not_another(pool: sqlx::SqlitePool) {
     let nfl = Arc::new(nfl_data::NflData::in_memory().await.unwrap());
@@ -92,7 +141,7 @@ async fn score_region_updates_for_one_slate_and_not_another(pool: sqlx::SqlitePo
     // The live slate is the current one: the latest week, without official stats.
     let game1 = game("2026_01_BUF_KC", week(1), datetime!(2026-09-13 17:00 UTC));
     let game2 = game("2026_02_BUF_KC", week(2), datetime!(2026-09-13 17:00 UTC));
-    let alpha = player("00-A", "Alpha Runner", "RB");
+    let alpha = factories::player_at("00-A", "Alpha Runner", "RB");
     let other = publish_slate(&app, week(1), std::slice::from_ref(&game1), &[]).await;
     let slate = publish_slate(
         &app,
@@ -139,7 +188,7 @@ async fn score_region_updates_for_one_slate_and_not_another(pool: sqlx::SqlitePo
     )
     .await;
     assert!(first_text.contains("<template data-rankings-snapshot="));
-    assert!(first_text.contains(&format!("data-entry-id=\"{entry_id}\"")));
+    assert!(first_text.contains(&format!("data-ranking-id=\"{entry_id}\"")));
     assert!(!first_text.contains("hx-swap-oob=\"innerHTML:#contest-"));
     assert!(
         first_text.contains(&format!("entry-{}-score", entry_id)),
@@ -165,58 +214,8 @@ async fn score_region_updates_for_one_slate_and_not_another(pool: sqlx::SqlitePo
     )
     .await;
 
-    let live = NflData::live_game_for_test(&game2).expect("fixture game has a Tank01 game id");
     let observed = state.now_eastern();
-    let stats = LivePlayerStats {
-        espn_id: None,
-        name: Some("Alpha Runner".into()),
-        team: Some(TeamAbbr::KC),
-        position: Some("RB".into()),
-        opponent: Some(TeamAbbr::BUF),
-        completions: 0,
-        attempts: 0,
-        passing_tds: 0,
-        passing_interceptions: 0,
-        rushing_attempts: 10,
-        rushing_tds: 0,
-        targets: 0,
-        receptions: 0,
-        receiving_tds: 0,
-        fumbles_lost: 0,
-        two_point_conversions: 0,
-        special_teams_tds: 0,
-        fumble_recovery_tds: 0,
-        passing_yards: 0,
-        rushing_yards: 100,
-        receiving_yards: 0,
-        // Tank01 sees 18 so far and 24 to come: 6 more on top of our 23.
-        fantasy_points: Some(18.0),
-        fantasy_points_projection: Some(24.0),
-    };
-    let snapshot = LiveGameSnapshot {
-        game: live.clone(),
-        observed_at: observed,
-        phase: LiveGamePhase::InProgress,
-        period: Some("1".into()),
-        clock: Some("10:00".into()),
-        home_score: Some(7),
-        away_score: Some(0),
-        players: Some(vec![stats]),
-        defenses: Some(vec![nfl_data::LiveTeamStats {
-            team: TeamAbbr::KC,
-            opponent: TeamAbbr::BUF,
-            sacks: 0,
-            interceptions: 0,
-            fumble_recoveries: 0,
-            safeties: 0,
-            touchdowns: 0,
-            blocked_kicks: 0,
-            conversion_returns: 0,
-            points_allowed: Some(0),
-            dst_present: true,
-            team_stats_present: true,
-        }]),
-    };
+    let snapshot = box_score(&game2, observed);
     state.nfl.apply_live_box_score_for_test(snapshot.clone());
 
     let mut changed_text = String::new();
@@ -230,7 +229,7 @@ async fn score_region_updates_for_one_slate_and_not_another(pool: sqlx::SqlitePo
         .and_then(|(_, rest)| rest.split_once("</template>"))
         .map(|(rankings, _)| rankings)
         .expect("changed event carries the subscribed contest's rankings snapshot");
-    let row = list_item_containing(rankings, &format!("data-entry-id=\"{entry_id}\""));
+    let row = list_item_containing(rankings, &format!("data-ranking-id=\"{entry_id}\""));
     assert!(row.contains("<span data-ranking-points>23.00</span>"));
     assert!(
         row.contains(">29.00</div>"),
@@ -317,4 +316,104 @@ async fn score_region_updates_for_one_slate_and_not_another(pool: sqlx::SqlitePo
     state.nfl.apply_live_box_score_for_test(faster);
     let mut next_text = String::new();
     next_fragment(&mut first_body, &mut next_text, "28.00").await;
+}
+
+#[sqlx::test]
+async fn player_stream_filters_by_position_and_spaces_its_frames(pool: sqlx::SqlitePool) {
+    let nfl = Arc::new(NflData::in_memory().await.unwrap());
+    let now = datetime!(2026-09-13 18:00 UTC);
+    let app = TestApp::from_pool_with_nfl_at(pool.clone(), nfl, now).await;
+    let team = factories::team(&pool, TeamOptions::default()).await;
+    let game = game("2026_01_BUF_KC", week(1), datetime!(2026-09-13 17:00 UTC));
+    let slate = publish_slate(
+        &app,
+        week(1),
+        std::slice::from_ref(&game),
+        &[
+            factories::player_at("00-A", "Alpha Runner", "RB"),
+            factories::player_at("00-B", "Bravo Catcher", "WR"),
+        ],
+    )
+    .await;
+
+    let (session_layer, sessions) = crate::sessions::layer_in_memory().await.unwrap();
+    let mut state = app.state();
+    state.sessions = sessions;
+    let mut snapshot = box_score(&game, state.now_eastern());
+    if let Some(players) = snapshot.players.as_mut() {
+        players.push(LivePlayerStats {
+            name: Some("Bravo Catcher".into()),
+            position: Some("WR".into()),
+            ..players[0].clone()
+        });
+    }
+    state.nfl.apply_live_box_score_for_test(snapshot.clone());
+    let mut rush_for = |yards| {
+        if let Some(players) = snapshot.players.as_mut() {
+            players[0].rushing_yards = yards;
+        }
+        state.nfl.apply_live_box_score_for_test(snapshot.clone());
+    };
+    let router = crate::router::build(state.clone(), session_layer);
+    let cookie = login(router.clone(), team.owner.id).await;
+    let get = |uri: String| {
+        let request = Request::get(uri)
+            .header("cookie", cookie.clone())
+            .body(Body::empty())
+            .unwrap();
+        router.clone().oneshot(request)
+    };
+    let page = async |query: &str| {
+        let page = get(format!("/contests/{}/players{query}", slate.0))
+            .await
+            .expect("players page");
+        let page = page.into_body().collect().await.unwrap().to_bytes();
+        String::from_utf8_lossy(&page).into_owned()
+    };
+    assert!(page("").await.contains("Bravo Catcher"));
+    let page = page("?position=RB").await;
+    let events_url = page
+        .split_once("hx-sse:connect=\"")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .map(|(url, _)| url.replace("&#38;", "&"))
+        .expect("the live page subscribes to its stream");
+    let response = get(events_url).await.expect("SSE response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body = response.into_body();
+    let mut initial = String::new();
+    next_fragment(&mut body, &mut initial, "Alpha Runner").await;
+    assert!(
+        initial.contains(&format!(
+            "<template data-rankings-snapshot=\"contest-{}-players\">",
+            slate.0
+        )),
+        "{initial}"
+    );
+    let points = |html: &str| card_points(list_item_containing(html, "Alpha Runner"));
+    assert_eq!(points(&initial), "13.00");
+    assert!(
+        !initial.contains("Bravo Catcher"),
+        "only the filtered position streams: {initial}"
+    );
+
+    let skip_ten_seconds = || async {
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(10)).await;
+        tokio::time::resume();
+    };
+    for (first, latest, total) in [(150, 170, "20.00"), (180, 190, "22.00")] {
+        rush_for(first);
+        skip_ten_seconds().await;
+        rush_for(latest);
+        let early = tokio::time::timeout(Duration::from_millis(400), body.frame()).await;
+        assert!(early.is_err(), "updates wait 20 seconds after a frame");
+        skip_ten_seconds().await;
+        let mut update = String::new();
+        next_fragment(&mut body, &mut update, "Alpha Runner").await;
+        assert_eq!(
+            points(&update),
+            total,
+            "one frame carries the latest of the waiting scores"
+        );
+    }
 }

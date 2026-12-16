@@ -1,0 +1,96 @@
+{# A tap-to-expand player card. `row` is an `entries::service::SlotRow`; `id`
+   prefixes the ids live updates swap by, and is empty when the list swaps whole. #}
+{% import "draft_entry/info_columns.html" as info %}
+{% import "partials/injury_badge.html" as injuries %}
+
+{% macro part_id(id, part) %}{% if !id.is_empty() %} id="{{ id }}-{{ part }}"{% endif %}{% endmacro %}
+
+{% macro game(id, row) %}
+<div{% call part_id(id, "game") %}{% endcall %} class="mt-1 text-sm text-base-content/70 tabular-nums">
+  {% if let Some(g) = row.game() %}
+    {% call info::matchup(g) %}{% endcall %}
+  {% else %}
+    {{ row.matchup_str() }}
+  {% endif %}
+  {% if let Some(period_clock) = row.period_clock() %}
+  <span class="ml-1 text-[11px] text-base-content/50">{{ period_clock }}</span>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{% macro stats(id, row) %}
+<div{% call part_id(id, "stats") %}{% endcall %} class="mt-0.5 text-[13px] text-base-content/50">{{ row.top_stats() }}</div>
+{% endmacro %}
+
+{% macro status(id, row) %}
+<div{% call part_id(id, "status") %}{% endcall %} class="mt-0.5 text-[11px] font-medium text-base-content/50">{% if row.has_status() %}{{ row.status() }}{% endif %}</div>
+{% endmacro %}
+
+{% macro points(id, row) %}
+<div{% call part_id(id, "points") %}{% endcall %} class="pick-pts {% if row.has_points() %}text-base-content{% else %}text-base-content/50{% endif %}">
+  <span class="pick-pts-text{{ row.score_flash_class() }}"><span class="pick-pts-whole">{{ row.points_whole() }}</span><span class="pick-pts-dec">{{ row.points_dec() }}</span></span>
+  {% let projected = row.projection_str() %}
+  {% let delta = row.score_delta() %}
+  {% if projected.is_some() || !delta.is_empty() %}
+  <span class="pick-pts-meta">
+    {% if let Some(projected) = projected %}<span class="pick-pts-proj {% if row.projection_tone() == "over" %}text-success{% else if row.projection_tone() == "under" %}text-error{% endif %}" title="Projected final">{{ projected }}</span>{% endif %}
+    <span class="pick-pts-delta{{ row.score_flash_class() }}">{{ delta }}</span>
+  </span>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{% macro injury(id, row, oob) %}
+<span{% call part_id(id, "injury") %}{% endcall %} class="entry-score-injury inline-flex shrink-0"{% if oob %} hx-swap-oob="true"{% endif %}>{% if let Some(chip) = row.injury() %}{% call injuries::chip(chip) %}{% endcall %}{% endif %}</span>
+{% endmacro %}
+
+{% macro summary(id, row) %}
+{% call info::pick_media(row) %}{% endcall %}
+<div class="pick-body entry-score-pick-body">
+  <div class="min-w-0">
+    <div class="pick-header entry-score-pick-header">
+      {% call info::pick_name("bg-base-300 text-base-content/70", row.slot, row, None::<String>) %}{% endcall %}
+      {% call injury(id, row, false) %}{% endcall %}
+      <i class="ph ph-caret-down pick-expand-icon ml-1 inline-block text-xs" aria-hidden="true"></i>
+    </div>
+    {% call game(id, row) %}{% endcall %}
+  </div>
+  {% call points(id, row) %}{% endcall %}
+  <div class="entry-score-pick-stats">
+    {% call stats(id, row) %}{% endcall %}
+    {% call status(id, row) %}{% endcall %}
+  </div>
+</div>
+{% endmacro %}
+
+{% macro breakdown(id, row) %}
+<div{% call part_id(id, "breakdown") %}{% endcall %}>
+  {% for line in row.breakdown() %}
+  <div class="score-line"><span>{{ line.label() }}</span><b>{{ line.points_str() }}</b></div>
+  {% endfor %}
+</div>
+{% endmacro %}
+
+{% macro panel(id, row) %}
+<div>
+  <div class="pick-fact-label">Salary</div>
+  <div class="pick-fact">{{ row.salary_str() }}</div>
+</div>
+<div>
+  <div class="pick-fact-label">Drafted</div>
+  <div class="pick-fact">{{ row.ownership_str() }}</div>
+</div>
+<div class="score-breakdown">
+  <div class="pick-fact-label mb-1.5">Score breakdown</div>
+  {% call breakdown(id, row) %}{% endcall %}
+</div>
+{% endmacro %}
+
+{% macro card(id, row) %}
+<details name="pick" class="pick">
+  <summary>
+    {% call summary(id, row) %}{% endcall %}
+  </summary>
+  <div class="pick-panel">{% call panel(id, row) %}{% endcall %}</div>
+</details>
+{% endmacro %}

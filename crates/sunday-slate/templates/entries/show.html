@@ -1,94 +1,6 @@
 {% extends "app.html" %}
-{% import "draft_entry/info_columns.html" as info %}
-{% import "partials/injury_badge.html" as injuries %}
+{% import "partials/player_card.html" as cards %}
 {% import "partials/live_indicator.html" as live %}
-
-{% macro row_game(entry_id, row) %}
-<div id="entry-{{ entry_id }}-{{ row.dom_id() }}-game" class="mt-1 text-sm text-base-content/70 tabular-nums">
-  {% if let Some(g) = row.game() %}
-    {% if g.home_is_pick %}
-      {{ g.away_str() }} @ <b class="font-bold text-base-content">{{ g.home_str() }}</b>
-    {% else %}
-      <b class="font-bold text-base-content">{{ g.away_str() }}</b> @ {{ g.home_str() }}
-    {% endif %}
-  {% else %}
-    {{ row.matchup_str() }}
-  {% endif %}
-  {% if let Some(period_clock) = row.period_clock() %}
-  <span class="ml-1 text-[11px] text-base-content/50">{{ period_clock }}</span>
-  {% endif %}
-</div>
-{% endmacro %}
-
-{% macro row_stats(entry_id, row) %}
-<div id="entry-{{ entry_id }}-{{ row.dom_id() }}-stats" class="mt-0.5 text-[13px] text-base-content/50">{{ row.top_stats() }}</div>
-{% endmacro %}
-
-{% macro row_status(entry_id, row) %}
-<div id="entry-{{ entry_id }}-{{ row.dom_id() }}-status" class="mt-0.5 text-[11px] font-medium text-base-content/50">{% if row.has_status() %}{{ row.status() }}{% endif %}</div>
-{% endmacro %}
-
-{% macro row_points(entry_id, row) %}
-<div id="entry-{{ entry_id }}-{{ row.dom_id() }}-points" class="pick-pts {% if row.has_points() %}text-base-content{% else %}text-base-content/50{% endif %}">
-  <span class="pick-pts-text{{ row.score_flash_class() }}"><span class="pick-pts-whole">{{ row.points_whole() }}</span><span class="pick-pts-dec">{{ row.points_dec() }}</span></span>
-  {% let projected = row.projection_str() %}
-  {% let delta = row.score_delta() %}
-  {% if projected.is_some() || !delta.is_empty() %}
-  <span class="pick-pts-meta">
-    {% if let Some(projected) = projected %}<span class="pick-pts-proj {% if row.projection_tone() == "over" %}text-success{% else if row.projection_tone() == "under" %}text-error{% endif %}" title="Projected final">{{ projected }}</span>{% endif %}
-    <span class="pick-pts-delta{{ row.score_flash_class() }}">{{ delta }}</span>
-  </span>
-  {% endif %}
-</div>
-{% endmacro %}
-
-{% macro row_injury(entry_id, row, oob) %}
-<span id="entry-{{ entry_id }}-{{ row.dom_id() }}-injury" class="entry-score-injury inline-flex shrink-0"{% if oob %} hx-swap-oob="true"{% endif %}>{% if let Some(chip) = row.injury() %}{% call injuries::chip(chip) %}{% endcall %}{% endif %}</span>
-{% endmacro %}
-
-{% macro row_summary(entry_id, row) %}
-{% call info::pick_media(row) %}{% endcall %}
-<div class="pick-body entry-score-pick-body">
-  <div class="min-w-0">
-    <div class="pick-header entry-score-pick-header">
-      {% call info::pick_name("bg-base-300 text-base-content/70", row.slot, row, None::<String>) %}{% endcall %}
-      {% call row_injury(entry_id, row, false) %}{% endcall %}
-      <i class="ph ph-caret-down pick-expand-icon ml-1 inline-block text-xs" aria-hidden="true"></i>
-    </div>
-    {% call row_game(entry_id, row) %}{% endcall %}
-  </div>
-  {% call row_points(entry_id, row) %}{% endcall %}
-  <div class="entry-score-pick-stats">
-    {% call row_stats(entry_id, row) %}{% endcall %}
-    {% call row_status(entry_id, row) %}{% endcall %}
-  </div>
-</div>
-{% endmacro %}
-
-{% macro row_breakdown(entry_id, row) %}
-<div id="entry-{{ entry_id }}-{{ row.dom_id() }}-breakdown">
-  {% for line in row.breakdown() %}
-  <div class="flex justify-between gap-4 py-0.5 text-[13.5px] text-base-content/70 tabular-nums">
-    <span>{{ line.label() }}</span><span class="font-semibold text-base-content">{{ line.points_str() }}</span>
-  </div>
-  {% endfor %}
-</div>
-{% endmacro %}
-
-{% macro row_panel(entry_id, row) %}
-<div>
-  <div class="text-[10.5px] font-semibold uppercase tracking-wide text-base-content/50">Salary</div>
-  <div class="mt-1 text-base font-bold tabular-nums">{{ row.salary_str() }}</div>
-</div>
-<div>
-  <div class="text-[10.5px] font-semibold uppercase tracking-wide text-base-content/50">Drafted</div>
-  <div class="mt-1 text-base font-bold tabular-nums">{{ row.ownership_str() }}</div>
-</div>
-<div class="score-breakdown">
-  <div class="mb-1.5 text-[10.5px] font-semibold uppercase tracking-wide text-base-content/50">Score breakdown</div>
-  {% call row_breakdown(entry_id, row) %}{% endcall %}
-</div>
-{% endmacro %}
 
 {% block live_indicator %}
 {% call live::live_indicator("entry-" ~ entry_id ~ "-live-indicator", page.score.events_url.is_some(), page.score.active && !page.score.delayed && page.score.coverage.is_complete(), page.score.delayed, page.score.coverage.is_complete(), page.score.official, fragment) %}{% endcall %}
@@ -145,23 +57,20 @@
     {% if fragment %}
       {% if let Some(picks) = page.picks %}
       {% for row in picks.rows %}
-      <div hx-swap-oob="outerHTML:#entry-{{ entry_id }}-{{ row.dom_id() }}-game">{% call row_game(entry_id, row) %}{% endcall %}</div>
-      <div hx-swap-oob="outerHTML:#entry-{{ entry_id }}-{{ row.dom_id() }}-stats">{% call row_stats(entry_id, row) %}{% endcall %}</div>
-      {% call row_injury(entry_id, row, true) %}{% endcall %}
-      <div hx-swap-oob="outerHTML:#entry-{{ entry_id }}-{{ row.dom_id() }}-status">{% call row_status(entry_id, row) %}{% endcall %}</div>
-      <div hx-swap-oob="outerHTML:#entry-{{ entry_id }}-{{ row.dom_id() }}-points">{% call row_points(entry_id, row) %}{% endcall %}</div>
-      <div hx-swap-oob="outerHTML:#entry-{{ entry_id }}-{{ row.dom_id() }}-breakdown">{% call row_breakdown(entry_id, row) %}{% endcall %}</div>
+      {% let id = "entry-{}-{}"|format(entry_id, row.dom_id()) %}
+      <div hx-swap-oob="outerHTML:#{{ id }}-game">{% call cards::game(id, row) %}{% endcall %}</div>
+      <div hx-swap-oob="outerHTML:#{{ id }}-stats">{% call cards::stats(id, row) %}{% endcall %}</div>
+      {% call cards::injury(id, row, true) %}{% endcall %}
+      <div hx-swap-oob="outerHTML:#{{ id }}-status">{% call cards::status(id, row) %}{% endcall %}</div>
+      <div hx-swap-oob="outerHTML:#{{ id }}-points">{% call cards::points(id, row) %}{% endcall %}</div>
+      <div hx-swap-oob="outerHTML:#{{ id }}-breakdown">{% call cards::breakdown(id, row) %}{% endcall %}</div>
       {% endfor %}
       {% endif %}
     {% else if let Some(picks) = page.picks %}
     <div class="pick-list">
       {% for row in picks.rows %}
-      <details name="pick" class="pick">
-        <summary>
-          {% call row_summary(entry_id, row) %}{% endcall %}
-        </summary>
-        <div id="entry-{{ entry_id }}-panel-{{ row.dom_id() }}" class="pick-panel">{% call row_panel(entry_id, row) %}{% endcall %}</div>
-      </details>
+      {% let id = "entry-{}-{}"|format(entry_id, row.dom_id()) %}
+      {% call cards::card(id, row) %}{% endcall %}
       {% endfor %}
     </div>
     {% else %}

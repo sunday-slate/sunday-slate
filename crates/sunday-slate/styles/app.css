@@ -136,6 +136,10 @@ details.dropdown:not([open]) > .dropdown-content {
 }
 .pick-panel { display: grid; grid-template-columns: auto auto 1fr;
   gap: 0 28px; padding: 2px 16px 16px; align-items: start; }
+.pick-fact-label { @apply text-[10.5px] font-semibold tracking-wide text-base-content/50 uppercase; }
+.pick-fact { @apply mt-1 text-base font-bold tabular-nums; }
+.score-line { @apply flex justify-between gap-4 py-0.5 text-[13.5px] tabular-nums text-base-content/70; }
+.score-line b { @apply font-semibold text-base-content; }
 
 /* Player page points chart: a column per week, projections as a tick. */
 .points-chart { position: relative; padding-left: 22px; }
