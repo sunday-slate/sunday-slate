@@ -2,6 +2,7 @@ mod assets;
 mod auth;
 mod avatars;
 mod chrome;
+mod compression;
 mod contest_details;
 mod contest_events;
 mod draft_entry;

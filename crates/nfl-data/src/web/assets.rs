@@ -27,12 +27,12 @@ pub(super) async fn serve(
 
 fn asset_response(method: &Method, path: &str, headers: &HeaderMap, bytes: &[u8]) -> Response {
     let digest = Sha256::digest(bytes);
-    let etag = format!("\"{}\"", hex_digest(&digest));
+    let opaque_tag = format!("\"{}\"", hex_digest(&digest));
     let mut response = if headers
         .get_all(header::IF_NONE_MATCH)
         .iter()
         .filter_map(|value| value.to_str().ok())
-        .any(|value| if_none_match(value, &etag))
+        .any(|value| if_none_match(value, &opaque_tag))
     {
         StatusCode::NOT_MODIFIED.into_response()
     } else if method == Method::HEAD {
@@ -60,8 +60,13 @@ fn asset_response(method: &Method, path: &str, headers: &HeaderMap, bytes: &[u8]
     }
     response.headers_mut().insert(
         header::ETAG,
-        HeaderValue::from_str(&etag).expect("quoted hex digest is a valid header"),
+        // Weak: a host that compresses responses serves the same asset as different bytes.
+        HeaderValue::from_str(&format!("W/{opaque_tag}"))
+            .expect("quoted hex digest is a valid header"),
     );
+    response
+        .headers_mut()
+        .insert(header::VARY, HeaderValue::from_static("accept-encoding"));
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));

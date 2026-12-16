@@ -6,6 +6,7 @@ pub mod auth;
 pub mod avatars;
 pub mod background;
 pub mod chrome;
+mod compression;
 mod config;
 pub mod contests;
 pub mod context;

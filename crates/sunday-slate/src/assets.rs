@@ -115,7 +115,8 @@ impl Service<Request<Body>> for StaticAssetService {
         // Dev only: the file can vanish between the read above and the memo
         // probe; hashing the bytes in hand keeps the ETag honest.
         let digest = served_digest(&url_path).unwrap_or_else(|| Sha256::digest(&data).into());
-        let etag = format!("\"{}\"", hex(&digest));
+        // Weak: compression serves the same asset as different bytes.
+        let etag = format!("W/\"{}\"", hex(&digest));
         let cache_control = if url_has_current_version(&req, &digest) {
             IMMUTABLE
         } else {
@@ -128,6 +129,8 @@ impl Service<Request<Body>> for StaticAssetService {
         {
             let resp = Response::builder()
                 .status(StatusCode::NOT_MODIFIED)
+                // Matches the 200; the compression layer leaves a 304 alone.
+                .header(header::VARY, "accept-encoding")
                 .header(
                     header::CACHE_CONTROL,
                     HeaderValue::from_str(cache_control).unwrap(),
@@ -144,6 +147,7 @@ impl Service<Request<Body>> for StaticAssetService {
                 HeaderValue::from_str(mime.as_ref()).unwrap(),
             )
             .header(header::ETAG, HeaderValue::from_str(&etag).unwrap())
+            .header(header::VARY, "accept-encoding")
             .header(
                 header::CACHE_CONTROL,
                 HeaderValue::from_str(cache_control).unwrap(),

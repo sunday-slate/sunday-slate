@@ -44,7 +44,7 @@ thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["serde", "formatting", "parsing", "macros"] }
 tokio = { version = "1.53.1", features = ["full"] }
 tower = "0.5.3"
-tower-http = { version = "0.7.1", features = ["trace", "compression-gzip", "fs", "set-header"] }
+tower-http = { version = "0.7.1", features = ["trace", "compression-br", "compression-gzip", "fs", "set-header"] }
 tower-sessions = { version = "0.15.0", default-features = false, features = ["signed", "axum-core"] }
 tower-sessions-sqlx-store = { git = "https://github.com/maxcountryman/tower-sessions-stores", features = ["sqlite"] }
 tracing = "0.1.44"

@@ -74,7 +74,10 @@ async fn assets_support_get_head_and_conditional_revalidation() {
                 .unwrap(),
             asset_length
         );
-        assert!(etag.starts_with('"') && etag.ends_with('"'));
+        let strong_etag = etag
+            .strip_prefix("W/")
+            .expect("compressible assets carry a weak etag");
+        assert!(strong_etag.starts_with('"') && strong_etag.ends_with('"'));
         assert!(
             response
                 .header("content-type")
@@ -86,7 +89,7 @@ async fn assets_support_get_head_and_conditional_revalidation() {
 
         for tag in [
             etag.clone(),
-            format!("W/{etag}"),
+            strong_etag.to_owned(),
             format!("\"stale\", {etag}"),
             "*".into(),
         ] {
@@ -96,12 +99,13 @@ async fn assets_support_get_head_and_conditional_revalidation() {
                     .add_header("if-none-match", tag.clone())
                     .await;
                 assert_eq!(conditional.header("etag"), etag);
+                assert_eq!(conditional.header("vary"), "accept-encoding");
                 assert_eq!(conditional.header("cache-control"), "no-cache");
                 assert!(conditional.as_bytes().is_empty());
             }
         }
         for method in ["GET", "HEAD"] {
-            for matching_tag in [etag.clone(), format!("W/{etag}")] {
+            for matching_tag in [etag.clone(), strong_etag.to_owned()] {
                 let conditional = server
                     .method(Method::from_bytes(method.as_bytes()).unwrap(), &path)
                     .add_header("if-none-match", "\"stale\"")
