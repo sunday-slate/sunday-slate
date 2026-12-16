@@ -1,0 +1,225 @@
+{% extends "app.html" %}
+{% import "partials/injury_badge.html" as injuries %}
+
+{% block navbar_start %}
+{% if let Some(close) = chrome.close %}
+<a href="{{ close }}" class="btn btn-ghost btn-square -ml-2" aria-label="Back">
+  <i class="ph ph-caret-left text-2xl"></i>
+</a>
+{% endif %}
+{% endblock %}
+
+{% macro game_row(game) %}
+<li class="list-row gap-3{% if game.is_bye() %} py-2{% endif %}">
+  <div class="w-11 shrink-0 whitespace-nowrap pt-0.5 text-xs font-semibold tnum text-base-content/60">{{ game.week_label() }}</div>
+  <div class="list-col-grow min-w-0">
+    <div class="text-sm font-medium{% if game.is_bye() %} text-base-content/60{% endif %}">{{ game.opponent }}</div>
+    {% if game.date.is_some() || game.result.is_some() %}
+    <div class="flex gap-2 text-xs tnum text-base-content/60">
+      {% if let Some(date) = game.date %}<span>{{ date }}</span>{% endif %}
+      {% if let Some(result) = game.result %}<span>{{ result }}</span>{% endif %}
+    </div>
+    {% endif %}
+    {% if !game.stats.is_empty() %}
+    <div class="mt-1 flex flex-wrap gap-x-3 text-xs tnum text-base-content/80">{% for group in game.stats %}<span class="whitespace-nowrap">{{ group }}</span>{% endfor %}</div>
+    {% endif %}
+    {% if game.snaps.is_some() || game.salary.is_some() %}
+    <div class="mt-0.5 flex gap-2 text-xs tnum text-base-content/60">
+      {% if let Some(snaps) = game.snaps %}<span>{{ snaps }}</span>{% endif %}
+      {% if let Some(salary) = game.salary %}<span>{{ salary }}</span>{% endif %}
+    </div>
+    {% endif %}
+  </div>
+  {% if !game.is_bye() %}
+  <div class="text-right">
+    {% if let Some(points) = game.points_str() %}
+    <div class="text-base font-bold tnum">{{ points }}</div>
+    {% else %}
+    <div class="text-xs text-base-content/60">{{ game.absence() }}</div>
+    {% endif %}
+    {% if let Some(projected) = game.projected_str() %}<div class="text-[11px] tnum text-base-content/60">Proj {{ projected }}</div>{% endif %}
+  </div>
+  {% endif %}
+</li>
+{% endmacro %}
+
+{% macro latest_note(note) %}
+{% if let Some(link) = note.link %}
+<a href="{{ link }}" target="_blank" rel="noopener noreferrer" class="card border border-base-300 bg-base-100 hover:bg-base-200">
+{% else %}
+<div class="card border border-base-300 bg-base-100">
+{% endif %}
+  <div class="card-body gap-1 p-4">
+    <div class="flex items-center justify-between text-xs text-base-content/60">
+      <span>RotoWire{% if let Some(date) = note.date %} · {{ date }}{% endif %}</span>
+      {% if note.link.is_some() %}<i class="ph ph-arrow-square-out text-base"></i>{% endif %}
+    </div>
+    <div class="text-sm">{{ note.headline }}</div>
+  </div>
+{% if note.link.is_some() %}</a>{% else %}</div>{% endif %}
+{% endmacro %}
+
+{% block content %}
+<div class="-mx-4 -mt-5 px-4 py-4 text-white" style="background-color: {{ page.color }}">
+  <div class="flex items-center gap-4">
+    <div class="size-20 shrink-0 overflow-hidden rounded-full bg-white/15">
+      <img src="{{ page.avatar_url }}" alt="" class="size-full object-cover object-top">
+    </div>
+    <div class="min-w-0 flex-1">
+      <h1 class="text-2xl font-semibold leading-tight tracking-tight">{{ page.name }}</h1>
+      <div class="mt-0.5 text-sm text-white/85">
+        {% if let Some(position) = page.position %}{{ position }}{% if page.team_name.is_some() %} · {% endif %}{% endif %}{% if let Some(team) = page.team_name %}{{ team }}{% endif %}
+      </div>
+    </div>
+  </div>
+  {% if let Some(draft) = page.draft %}
+  <form method="post" action="{{ draft.action }}" class="mt-3">
+    {% if draft.is_picked %}
+    <button type="submit" class="btn btn-sm w-full border-white/60 bg-transparent text-white shadow-none">
+      <i class="ph ph-minus-circle text-lg"></i>Remove from lineup
+    </button>
+    {% else %}
+    <input type="hidden" name="value" value="{{ draft.value }}">
+    <button type="submit" class="btn btn-sm w-full border-transparent bg-white text-neutral-900 shadow-none">
+      <i class="ph ph-plus-circle text-lg"></i>Add to lineup{% if draft.over_cap %} (over the cap){% endif %}
+    </button>
+    {% endif %}
+  </form>
+  {% endif %}
+</div>
+
+{% if page.injury.chip.is_some() || page.injury.note.is_some() || page.injury.expected_back.is_some() %}
+<div class="-mx-4 border-b border-base-300 bg-base-100 px-4 py-3 text-sm">
+  <div class="flex flex-wrap items-center gap-x-1.5">
+    {% if let Some(chip) = page.injury.chip %}
+    {% call injuries::chip(chip) %}{% endcall %}<span class="font-medium">{{ chip.title }}</span>
+    {% endif %}
+    {% if let Some(date) = page.injury.expected_back %}<span class="text-base-content/60">Expected back {{ date }}</span>{% endif %}
+  </div>
+  {% if let Some(note) = page.injury.note %}<p class="mt-1 text-base-content/80">{{ note }}</p>{% endif %}
+</div>
+{% endif %}
+
+<div class="tabs tabs-border mt-2">
+  <input type="radio" name="player-tab" class="tab flex-1" aria-label="Summary" autocomplete="off" checked>
+  <div class="tab-content pt-4">
+    {% if let Some(outlook) = page.outlook %}
+    <h2 class="mb-2 px-1 text-xs font-semibold uppercase tracking-wide text-base-content/60">{{ page.slate_name }}</h2>
+    <div class="card border border-base-300 bg-base-100">
+      <div class="card-body gap-3 p-4">
+        <div class="flex items-baseline justify-between gap-2">
+          <span class="text-sm font-semibold">{{ outlook.opponent }}</span>
+          <span class="shrink-0 text-xs text-base-content/60">{% if let Some(kickoff) = outlook.pick.kickoff() %}{{ kickoff }}{% endif %}</span>
+        </div>
+        <div class="grid grid-cols-4 gap-2 text-center">
+          <div>
+            <div class="text-base font-bold tnum">{{ outlook.pick.salary_str() }}</div>
+            <div class="text-[11px] text-base-content/60">Salary</div>
+          </div>
+          <div>
+            <div class="text-base font-bold tnum">{{ outlook.pick.projected_str() }}</div>
+            <div class="text-[11px] text-base-content/60">Projected</div>
+          </div>
+          <div>
+            <div class="text-base font-bold tnum">{{ outlook.pick.fppg_str() }}</div>
+            <div class="text-[11px] text-base-content/60">Per game</div>
+          </div>
+          <div>
+            <div class="text-base font-bold tnum">{% if let Some(rank) = outlook.position_rank %}{{ rank }}{% else %}—{% endif %}</div>
+            <div class="text-[11px] text-base-content/60">Season rank</div>
+          </div>
+        </div>
+        {% if outlook.matchup.is_some() || outlook.team_total.is_some() %}
+        <dl class="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1.5 border-t border-base-300 pt-3 text-sm">
+          {% if let Some(matchup) = outlook.matchup %}
+          <dt class="text-base-content/70">{{ matchup.detail }}</dt><dd class="text-right font-semibold">{{ matchup.rank }}</dd>
+          {% endif %}
+          {% if let Some(total) = outlook.team_total %}
+          <dt class="text-base-content/70">{{ total.team }} expected score</dt><dd class="text-right font-semibold tnum">{{ total.points }}</dd>
+          {% endif %}
+        </dl>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+
+    {% if let Some(note) = page.latest %}
+    <h2 class="mt-6 mb-2 px-1 text-xs font-semibold uppercase tracking-wide text-base-content/60">Latest News</h2>
+    {% call latest_note(note) %}{% endcall %}
+    {% endif %}
+
+    {% if let Some(chart) = page.chart %}
+    <h2 class="mt-6 mb-2 px-1 text-xs font-semibold uppercase tracking-wide text-base-content/60">{{ page.season }} points by week</h2>
+    <div class="card border border-base-300 bg-base-100" x-data="{ detail: $el.dataset.latest }" data-latest="{{ chart.latest_detail() }}">
+      <div class="card-body gap-3 p-4">
+        <p class="min-h-8 text-xs tnum text-base-content/80" aria-live="polite" x-text="detail">{{ chart.latest_detail() }}</p>
+        <div class="points-chart">
+          <div class="points-chart-grid" aria-hidden="true">
+            {% for tick in chart.ticks %}<span style="bottom: {{ tick.percent }}%">{{ tick.value }}</span>{% endfor %}
+          </div>
+          <div class="points-chart-columns">
+            {% for column in chart.columns %}
+            <button type="button" class="points-chart-column" aria-label="{{ column.detail }}" data-detail="{{ column.detail }}"
+                    @mouseenter="detail = $el.dataset.detail" @focus="detail = $el.dataset.detail" @click="detail = $el.dataset.detail">
+              <span class="points-chart-plot">
+                {% if let Some(percent) = column.actual_percent %}<span class="points-chart-bar" style="height: {{ percent }}%"></span>{% endif %}
+                {% if let Some(percent) = column.projected_percent %}<span class="points-chart-projection" style="bottom: {{ percent }}%"></span>{% endif %}
+              </span>
+              <span class="points-chart-week">{{ column.label }}</span>
+            </button>
+            {% endfor %}
+          </div>
+        </div>
+        {% if chart.has_projections() %}
+        <div class="flex gap-4 text-xs text-base-content/70">
+          <span class="flex items-center gap-1.5"><span class="size-2.5 rounded-sm bg-primary"></span>Scored</span>
+          <span class="flex items-center gap-1.5"><span class="h-0.5 w-3 bg-base-content"></span>Projected</span>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+
+    {% if !page.games.is_empty() %}
+    <h2 class="mt-6 mb-2 px-1 text-xs font-semibold uppercase tracking-wide text-base-content/60">Last games</h2>
+    <ul class="list list-card">
+      {% for game in page.recent_games() %}{% call game_row(game) %}{% endcall %}{% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+
+  <input type="radio" name="player-tab" class="tab flex-1" aria-label="Game log" autocomplete="off">
+  <div class="tab-content pt-4" data-game-log>
+    {% if page.games.is_empty() %}
+    <p class="px-1 text-sm text-base-content/60">No games yet in {{ page.season }}.</p>
+    {% else %}
+    <ul class="list list-card">
+      {% for game in page.games %}{% call game_row(game) %}{% endcall %}{% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+
+  <input type="radio" name="player-tab" class="tab flex-1" aria-label="News" autocomplete="off">
+  <div class="tab-content pt-4">
+    {% if let Some(note) = page.latest %}{% call latest_note(note) %}{% endcall %}{% endif %}
+    {% if !page.news.is_empty() %}
+    <ul class="list list-card{% if page.latest.is_some() %} mt-4{% endif %}">
+      {% for story in page.news %}
+      <li>
+        <a href="{{ story.link }}" target="_blank" rel="noopener noreferrer" class="list-row gap-3 hover:bg-base-200">
+          <div class="list-col-grow min-w-0">
+            <div class="text-xs text-base-content/60">ESPN · {{ crate::players::service::short_date(*story.published) }}</div>
+            <div class="mt-0.5 text-sm font-medium">{{ story.title }}</div>
+            {% if let Some(description) = story.description %}<div class="mt-0.5 line-clamp-2 text-xs text-base-content/70">{{ description }}</div>{% endif %}
+          </div>
+          <i class="ph ph-arrow-square-out self-center text-base-content/60"></i>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else if page.latest.is_none() %}
+    <p class="px-1 text-sm text-base-content/60">No recent news.</p>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

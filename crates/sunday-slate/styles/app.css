@@ -56,6 +56,15 @@ details.dropdown:not([open]) > .dropdown-content {
   display: grid; grid-template-columns: 62px minmax(0, 1fr); align-items: stretch; }
 .pick-row { display: grid; grid-template-columns: 62px 1fr auto; align-items: stretch; }
 .pick > summary::-webkit-details-marker { display: none; }
+.pick-row--detail { position: relative; isolation: isolate; }
+.pick-row--detail > .pick-shot,
+.pick-row--detail > .pick-body { pointer-events: none; }
+.pick-row-link { position: absolute; inset: 0; z-index: 1; cursor: pointer;
+  -webkit-tap-highlight-color: transparent; }
+.pick-row-link:active { background-color: transparent; }
+.pick-row--detail > .pick-action { position: relative; z-index: 2;
+  display: grid; place-items: center; }
+.pick-name-link:hover { text-decoration: underline; }
 .pick-shot { width: 62px; align-self: stretch; overflow: hidden;
   background: var(--color-base-300); display: grid; place-items: center; }
 .pick-shot img { width: 100%; height: 100%; object-fit: cover; object-position: top center; }
@@ -127,3 +136,22 @@ details.dropdown:not([open]) > .dropdown-content {
 }
 .pick-panel { display: grid; grid-template-columns: auto auto 1fr;
   gap: 0 28px; padding: 2px 16px 16px; align-items: start; }
+
+/* Player page points chart: a column per week, projections as a tick. */
+.points-chart { position: relative; padding-left: 22px; }
+.points-chart-grid { position: absolute; inset: 0 0 18px 0; }
+.points-chart-grid span { position: absolute; left: 0; right: 0; height: 0; line-height: 0;
+  font-size: 10px; color: color-mix(in oklab, var(--color-base-content) 60%, transparent); }
+.points-chart-grid span::after { content: ""; position: absolute; left: 22px; right: 0; top: 0;
+  border-top: 1px solid var(--color-base-300); }
+.points-chart-columns { position: relative; display: flex; }
+.points-chart-column { flex: 1 1 0; min-width: 0; cursor: pointer; }
+.points-chart-plot { position: relative; display: block; height: 120px;
+  border-bottom: 1px solid var(--color-base-content); }
+.points-chart-bar { position: absolute; bottom: 0; left: 50%; translate: -50% 0;
+  width: 60%; max-width: 24px; border-radius: 4px 4px 0 0; background: var(--color-primary); }
+.points-chart-projection { position: absolute; left: 50%; translate: -50% 50%; width: 85%; max-width: 30px;
+  height: 2px; background: var(--color-base-content); box-shadow: 0 0 0 1px var(--color-base-100); }
+.points-chart-week { display: block; height: 18px; padding-top: 4px; text-align: center; font-size: 10px;
+  line-height: 14px; color: color-mix(in oklab, var(--color-base-content) 60%, transparent); }
+.points-chart-column:is(:hover, :focus-visible) .points-chart-plot { background: var(--color-base-200); }

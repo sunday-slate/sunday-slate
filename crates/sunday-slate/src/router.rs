@@ -2,7 +2,7 @@ use crate::assets::StaticAssetService;
 use crate::mail::Mailer;
 use crate::{
     AppState, Db, admin, auth, contests, draft_entry, entries, fantasy_teams, health, home,
-    invites, leagues, mail, rules, sessions, standings,
+    invites, leagues, mail, players, rules, sessions, standings,
 };
 use axum::Router;
 use axum_login::{AuthManagerLayerBuilder, login_required};
@@ -18,6 +18,7 @@ pub fn build(state: AppState, session_layer: sessions::Layer) -> Router {
         .merge(contests::router())
         .merge(entries::router())
         .merge(draft_entry::router())
+        .merge(players::router())
         .merge(leagues::router())
         .merge(fantasy_teams::router())
         .merge(invites::commissioner_router())

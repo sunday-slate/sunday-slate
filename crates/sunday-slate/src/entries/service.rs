@@ -284,6 +284,15 @@ impl PickInfo {
         }
     }
 
+    /// The player page for this pick on `contest`, closing back to `back`;
+    /// `None` for a DST, which has no page.
+    pub fn detail_href(&self, contest: i64, back: &str) -> Option<String> {
+        self.salaried
+            .id
+            .as_ref()
+            .map(|id| crate::players::href(SlateId(contest), id, back))
+    }
+
     /// The pregame projection as `"18.4"`, or `"—"` without one: never 0.
     pub fn projected_str(&self) -> String {
         self.salaried

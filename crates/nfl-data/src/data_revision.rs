@@ -103,6 +103,7 @@ mod tests {
             github_api_base: server.uri(),
             refresh_interval: None,
             tank01: None,
+            espn_api_base: None,
             live_dev_feed_tick: None,
             now_override: None,
         })

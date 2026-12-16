@@ -16,4 +16,6 @@ pub enum NflDataError {
     Migration(#[from] sqlx::migrate::MigrateError),
     #[error("Tank01 configuration failed: {0}")]
     Tank01Configuration(#[from] tank01_data::Tank01ClientError),
+    #[error("ESPN client failed: {0}")]
+    EspnClient(#[source] reqwest::Error),
 }

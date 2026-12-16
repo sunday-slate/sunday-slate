@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use sqlx::{SqliteConnection, SqlitePool};
 
 use crate::error::NflDataError;
@@ -168,6 +170,25 @@ pub(crate) async fn by_gsis(
     row.map(WeeklyRosterEntry::try_from)
         .transpose()
         .map_err(NflDataError::from)
+}
+
+/// The team one player was rostered on in each week of a season.
+pub(crate) async fn season_teams(
+    pool: &SqlitePool,
+    gsis_id: &str,
+    season: Season,
+) -> Result<HashMap<Week, TeamAbbr>, NflDataError> {
+    let rows = sqlx::query!(
+        r#"SELECT week AS "week: Week", team AS "team: TeamAbbr"
+           FROM weekly_roster_entries
+           WHERE gsis_id = ? AND season = ?
+           ORDER BY week, id"#,
+        gsis_id,
+        season
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|row| (row.week, row.team)).collect())
 }
 
 #[cfg(test)]

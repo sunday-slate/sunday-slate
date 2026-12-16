@@ -1,9 +1,11 @@
+mod ranks;
 mod service;
 
 use crate::{PlayerWeekStats as NflPlayerWeekStats, TeamAbbr, TeamWeekStats as NflTeamWeekStats};
 use nfl_model::{NflPlayerId, ProjectedDefenseStats, ProjectedPlayerStats};
 use std::collections::HashMap;
 
+pub use ranks::{MatchupRank, PositionRanks};
 pub use service::{SeasonAverages, season_averages, week_stats};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -93,7 +95,8 @@ fn player_lines(s: &ProjectedPlayerStats) -> Vec<ScoreLine> {
 }
 
 fn total(lines: &[ScoreLine]) -> f64 {
-    lines.iter().map(|l| l.points).sum()
+    // An empty sum is -0.0, which would print its sign.
+    lines.iter().map(|l| l.points).sum::<f64>() + 0.0
 }
 
 /// FanDuel points for one player's week (offense). Rules transcribed from

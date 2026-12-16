@@ -120,6 +120,50 @@ impl TeamAbbr {
             _ => self.as_ref(),
         }
     }
+
+    /// City and nickname, like `"Kansas City Chiefs"`.
+    pub fn full_name(&self) -> &'static str {
+        match self {
+            Self::ARI => "Arizona Cardinals",
+            Self::ATL => "Atlanta Falcons",
+            Self::BAL => "Baltimore Ravens",
+            Self::BUF => "Buffalo Bills",
+            Self::CAR => "Carolina Panthers",
+            Self::CHI => "Chicago Bears",
+            Self::CIN => "Cincinnati Bengals",
+            Self::CLE => "Cleveland Browns",
+            Self::DAL => "Dallas Cowboys",
+            Self::DEN => "Denver Broncos",
+            Self::DET => "Detroit Lions",
+            Self::GB => "Green Bay Packers",
+            Self::HOU => "Houston Texans",
+            Self::IND => "Indianapolis Colts",
+            Self::JAX => "Jacksonville Jaguars",
+            Self::KC => "Kansas City Chiefs",
+            Self::LAC => "Los Angeles Chargers",
+            Self::LA => "Los Angeles Rams",
+            Self::LV => "Las Vegas Raiders",
+            Self::MIA => "Miami Dolphins",
+            Self::MIN => "Minnesota Vikings",
+            Self::NE => "New England Patriots",
+            Self::NO => "New Orleans Saints",
+            Self::NYG => "New York Giants",
+            Self::NYJ => "New York Jets",
+            Self::PHI => "Philadelphia Eagles",
+            Self::PIT => "Pittsburgh Steelers",
+            Self::SEA => "Seattle Seahawks",
+            Self::SF => "San Francisco 49ers",
+            Self::TB => "Tampa Bay Buccaneers",
+            Self::TEN => "Tennessee Titans",
+            Self::WAS => "Washington Commanders",
+        }
+    }
+
+    /// `"Chiefs"`.
+    pub fn nickname(&self) -> &'static str {
+        let name = self.full_name();
+        name.rsplit(' ').next().unwrap_or(name)
+    }
 }
 
 impl Display for TeamAbbr {

@@ -128,6 +128,16 @@ impl NflverseData {
         })
     }
 
+    /// The team a player was rostered on in each week of a season, which
+    /// follows mid-season trades. Weeks off every roster are absent.
+    pub async fn player_season_teams(
+        &self,
+        gsis_id: &str,
+        season: Season,
+    ) -> Result<HashMap<Week, TeamAbbr>, NflverseDataError> {
+        store::weekly_rosters::season_teams(self.inner.store.reader(), gsis_id, season).await
+    }
+
     /// Most recent weekly roster entry for each id, keyed by gsis id. Ids with
     /// no entry are absent from the map rather than an error.
     ///
@@ -235,6 +245,25 @@ impl NflverseData {
         season_week: SeasonWeek,
     ) -> Result<Vec<PlayerWeekStats>, NflverseDataError> {
         store::player_stats::for_week(self.inner.store.reader(), season_week).await
+    }
+
+    /// One player's cached stat lines for a season, ordered by week.
+    pub async fn player_season_stats(
+        &self,
+        gsis_id: &str,
+        season: Season,
+    ) -> Result<Vec<PlayerWeekStats>, NflverseDataError> {
+        store::player_stats::for_player_season(self.inner.store.reader(), gsis_id, season).await
+    }
+
+    /// Stat lines from every player at `position`, in `before`'s season and
+    /// strictly before that week.
+    pub async fn position_stats_before(
+        &self,
+        position: nfl_model::DfsPosition,
+        before: SeasonWeek,
+    ) -> Result<Vec<PlayerWeekStats>, NflverseDataError> {
+        store::player_stats::for_position_before(self.inner.store.reader(), position, before).await
     }
 
     /// All teams' pbp-derived DST lines for one week (sacks, takeaways, TDs,

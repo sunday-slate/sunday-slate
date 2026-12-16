@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT week AS \"week: Week\", team AS \"team: TeamAbbr\"\n           FROM weekly_roster_entries\n           WHERE gsis_id = ? AND season = ?\n           ORDER BY week, id",
+  "describe": {
+    "columns": [
+      {
+        "name": "week: Week",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "weekly_roster_entries",
+            "name": "week"
+          }
+        }
+      },
+      {
+        "name": "team: TeamAbbr",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "weekly_roster_entries",
+            "name": "team"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "21f673943a9da18c53b00562d5cce547469b9593893a12f2e5c5c91d6b3e03e7"
+}

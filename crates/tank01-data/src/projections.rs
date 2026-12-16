@@ -77,31 +77,36 @@ fn parse(value: &Value, season_week: SeasonWeek) -> Result<ProjectionReport, Liv
 
 fn player(row: &Map<String, Value>) -> Option<PlayerProjection> {
     let espn_id = text(row, "playerID")?;
-    let section = |name: &str, key: &str| {
-        row.get(name)
-            .and_then(Value::as_object)
-            .map_or(0.0, |section| number(section, key))
-    };
     Some(PlayerProjection {
         espn_id: EspnPlayerId(espn_id),
         name: text(row, "longName").unwrap_or_default(),
         team: text(row, "team").and_then(|team| tank01_team(&team)),
         position: text(row, "pos"),
-        stats: ProjectedPlayerStats {
-            passing_yards: section("Passing", "passYds"),
-            passing_tds: section("Passing", "passTD"),
-            passing_interceptions: section("Passing", "int"),
-            rushing_yards: section("Rushing", "rushYds"),
-            rushing_tds: section("Rushing", "rushTD"),
-            receptions: section("Receiving", "receptions"),
-            receiving_yards: section("Receiving", "recYds"),
-            receiving_tds: section("Receiving", "recTD"),
-            fumbles_lost: number(row, "fumblesLost"),
-            two_point_conversions: number(row, "twoPointConversion"),
-            special_teams_tds: 0.0,
-            fumble_recovery_tds: 0.0,
-        },
+        stats: player_stats(row),
     })
+}
+
+/// One weekly row's stat line, shared by the league and single-player queries.
+pub(crate) fn player_stats(row: &Map<String, Value>) -> ProjectedPlayerStats {
+    let section = |name: &str, key: &str| {
+        row.get(name)
+            .and_then(Value::as_object)
+            .map_or(0.0, |section| number(section, key))
+    };
+    ProjectedPlayerStats {
+        passing_yards: section("Passing", "passYds"),
+        passing_tds: section("Passing", "passTD"),
+        passing_interceptions: section("Passing", "int"),
+        rushing_yards: section("Rushing", "rushYds"),
+        rushing_tds: section("Rushing", "rushTD"),
+        receptions: section("Receiving", "receptions"),
+        receiving_yards: section("Receiving", "recYds"),
+        receiving_tds: section("Receiving", "recTD"),
+        fumbles_lost: number(row, "fumblesLost"),
+        two_point_conversions: number(row, "twoPointConversion"),
+        special_teams_tds: 0.0,
+        fumble_recovery_tds: 0.0,
+    }
 }
 
 fn defense(row: &Map<String, Value>) -> Option<DefenseProjection> {
@@ -121,7 +126,7 @@ fn defense(row: &Map<String, Value>) -> Option<DefenseProjection> {
     })
 }
 
-fn text(row: &Map<String, Value>, key: &str) -> Option<String> {
+pub(crate) fn text(row: &Map<String, Value>, key: &str) -> Option<String> {
     display_value_opt(row.get(key)?).map(|text| text.trim().to_owned())
 }
 

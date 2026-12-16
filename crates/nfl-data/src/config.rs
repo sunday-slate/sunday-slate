@@ -19,6 +19,9 @@ pub struct NflDataConfig {
     /// Tank01 access for injuries and live scores; `None` disables both,
     /// unless the dev feed replaces live scores.
     pub tank01: Option<crate::Tank01Config>,
+    /// Where player notes and stories come from, usually
+    /// [`ESPN_API_BASE`](crate::ESPN_API_BASE); `None` disables them.
+    pub espn_api_base: Option<String>,
     /// `Some(tick)` replaces Tank01 live scores with a feed that replays
     /// nflverse finals, advancing one step per tick. Development only.
     pub live_dev_feed_tick: Option<Duration>,
@@ -50,6 +53,7 @@ impl Default for NflDataConfig {
             github_api_base: config.github_api_base,
             refresh_interval: None,
             tank01: None,
+            espn_api_base: None,
             live_dev_feed_tick: None,
             now_override: None,
         }
@@ -89,6 +93,7 @@ mod tests {
             github_api_base: "https://api.example.test".into(),
             refresh_interval: Some(std::time::Duration::from_secs(30)),
             tank01: None,
+            espn_api_base: None,
             live_dev_feed_tick: None,
             now_override: None,
         }

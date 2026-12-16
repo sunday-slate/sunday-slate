@@ -35,7 +35,7 @@
     <div class="pick pick-row">
       {% call info::pick_media(n) %}{% endcall %}
       <div class="pick-body">
-        {% call info::pick_header("bg-base-300 text-base-content/70", row.slot, n, false) %}{% endcall %}
+        {% call info::pick_header("bg-base-300 text-base-content/70", row.slot, n, false, n.detail_href(*page.contest_id.0, back.as_str())) %}{% endcall %}
         {% call info::info_columns(n) %}{% endcall %}
       </div>
       <div class="w-1"></div>

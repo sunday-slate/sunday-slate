@@ -16,6 +16,7 @@ mod league_resolution;
 mod mail;
 mod nfl_data_admin;
 mod password_reset;
+mod players;
 mod rules;
 mod smoke;
 mod standings;

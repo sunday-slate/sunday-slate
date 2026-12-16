@@ -140,6 +140,12 @@ pub struct SlotChoice {
     pub over_cap: bool,
 }
 
+/// Where one player stands in one slot, for the player page's button.
+pub struct SlotStatus {
+    pub is_picked: bool,
+    pub over_cap: bool,
+}
+
 pub struct PickPage {
     pub choices: Vec<SlotChoice>,
     pub snapshot: Arc<Snapshot>,
@@ -207,13 +213,7 @@ pub async fn pick_page(
     let ctx = slate_ctx(state, slate_id).await?;
     let draft = get_or_create_draft(state, slate_id, team_id, None).await?;
 
-    // The budget this slot may spend: the cap minus what the *other* slots
-    // hold. Swapping replaces the current occupant, so it doesn't count.
-    let spent_elsewhere: i64 = RosterSlot::iter()
-        .filter(|s| *s != slot)
-        .filter_map(|s| slot_salary(&draft, s, &ctx))
-        .sum();
-    let budget = SALARY_CAP - spent_elsewhere;
+    let budget = slot_budget(&draft, slot, &ctx);
 
     let picked_elsewhere: HashSet<String> = RosterSlot::iter()
         .filter(|s| *s != slot)
@@ -264,6 +264,41 @@ pub async fn pick_page(
         choices,
         snapshot: ctx.snapshot,
     })
+}
+
+/// How `value` stands in `slot`: `None` when the picker would not offer it, no
+/// draft is open, or the slate has locked.
+pub async fn slot_status(
+    state: &AppState,
+    team_id: FantasyTeamId,
+    slate_id: SlateId,
+    slot: RosterSlot,
+    value: &PlayerOrDefenseId,
+) -> Result<Option<SlotStatus>, AppError> {
+    let ctx = slate_ctx(state, slate_id).await?;
+    if ctx.locked() {
+        return Ok(None);
+    }
+    let Some(draft) = draft_store::by_keys(state.db.reader(), slate_id, team_id).await? else {
+        return Ok(None);
+    };
+    if validate_pick(&draft, slot, value, &ctx).is_err() {
+        return Ok(None);
+    }
+    Ok(ctx.salaried_player(value).map(|player| SlotStatus {
+        is_picked: draft.get(slot).as_ref() == Some(value),
+        over_cap: i64::from(player.salary) > slot_budget(&draft, slot, &ctx),
+    }))
+}
+
+/// What `slot` may spend: the cap minus what the *other* slots hold. Swapping
+/// replaces the current occupant, so it doesn't count.
+fn slot_budget(draft: &DraftEntry, slot: RosterSlot, ctx: &SlateCtx) -> i64 {
+    let spent_elsewhere: i64 = RosterSlot::iter()
+        .filter(|s| *s != slot)
+        .filter_map(|s| slot_salary(draft, s, ctx))
+        .sum();
+    SALARY_CAP - spent_elsewhere
 }
 
 /// Place (or replace) a pick in a slot. Rejects an invalid pick (see

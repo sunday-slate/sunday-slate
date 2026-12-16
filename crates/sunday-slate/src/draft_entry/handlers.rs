@@ -17,6 +17,7 @@ use serde::Deserialize;
 use crate::chrome::Chrome;
 use crate::draft_entry::service::{self, EditorPage, SlotChoice};
 use crate::entries::RosterSlot;
+use crate::entries::service::PickInfo;
 use crate::fantasy_teams::{CurrentTeam, FantasyTeamId};
 use crate::web::redirect;
 use crate::{AppError, AppState};
@@ -49,6 +50,19 @@ struct EditorView {
     contest_id: i64,
 }
 
+impl EditorView {
+    /// Where a player page opened from the editor closes to.
+    fn back(&self) -> String {
+        format!("/contests/{}/draft-entry", self.contest_id)
+    }
+
+    /// The player page for a filled slot, with the slot context used by the picker.
+    fn detail_href(&self, info: &PickInfo, slot: &RosterSlot) -> Option<String> {
+        let href = info.detail_href(self.contest_id, &self.back())?;
+        Some(format!("{href}&slot={}", *slot))
+    }
+}
+
 /// The full editor page: cap band, the nine slot rows, save/discard footer.
 pub async fn editor(
     State(state): State<AppState>,
@@ -75,6 +89,24 @@ struct PickView<'a> {
     slot: RosterSlot,
     choices: Vec<SlotChoice>,
     games: &'a [Game],
+}
+
+impl PickView<'_> {
+    /// Where a player page opened from the picker closes to.
+    fn back(&self) -> String {
+        picker_path(self.contest_id, self.slot)
+    }
+
+    /// The candidate's player page, which offers to fill this slot.
+    fn detail_href(&self, info: &PickInfo) -> Option<String> {
+        let href = info.detail_href(self.contest_id, &self.back())?;
+        Some(format!("{href}&slot={}", self.slot))
+    }
+}
+
+/// The picker for one slot; posting a pick to it fills the slot.
+pub fn picker_path(contest_id: i64, slot: RosterSlot) -> String {
+    format!("/contests/{contest_id}/draft-entry/{slot}")
 }
 
 /// The candidate list for one slot, its own page: "Select QB" in the bar and
@@ -162,7 +194,6 @@ pub async fn discard(
 mod tests {
     use super::*;
     use crate::draft_entry::service::EditorSlotRow;
-    use crate::entries::service::PickInfo;
     use crate::entries::{NflPlayerId, RosterSlot};
     use crate::tests::factories;
     use nfl_data::salaried_players::SalariedPlayer;

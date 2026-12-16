@@ -80,6 +80,26 @@ where
         .collect())
 }
 
+/// The ESPN id linked to a GSIS id, when one is known.
+pub(crate) async fn espn_id_for<'e, E>(
+    ex: E,
+    gsis_id: &NflPlayerId,
+) -> Result<Option<String>, NflDataError>
+where
+    E: sqlx::Executor<'e, Database = Sqlite>,
+{
+    let gsis_id = gsis_id.as_ref();
+    let espn_id = sqlx::query_scalar!(
+        r#"SELECT espn_player_id AS "espn_player_id!: String"
+               FROM player_links
+               WHERE gsis_player_id = ? AND espn_player_id IS NOT NULL"#,
+        gsis_id
+    )
+    .fetch_optional(ex)
+    .await?;
+    Ok(espn_id)
+}
+
 /// Every linked GSIS id, deduplicated and sorted.
 pub(crate) async fn gsis_ids<'e, E>(ex: E) -> Result<Vec<String>, NflDataError>
 where

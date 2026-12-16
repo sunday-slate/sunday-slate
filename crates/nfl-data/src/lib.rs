@@ -1,10 +1,13 @@
 mod config;
 mod data_revision;
 mod error;
+mod espn;
 mod identity;
 mod injuries;
 mod live;
 mod nflverse;
+mod on_demand;
+mod player_insights;
 mod polled;
 mod projections;
 pub mod salaried_players;
@@ -29,6 +32,7 @@ use tracing::Instrument;
 pub use config::NflDataConfig;
 pub use data_revision::DataRevision;
 pub use error::NflDataError;
+pub use espn::{ESPN_API_BASE, PlayerNews, RotowireNote};
 pub use identity::PlayerIdentity;
 pub use live::{
     Coverage, GAME_REGULATION_MINUTES, GameClock, LiveSlateSnapshot, PickScore, ScoreSource,
@@ -43,10 +47,11 @@ pub use nfl_model::{
     DfsPosition, Game, Player, PlayerWeekStats, Season, SeasonType, SeasonWeek, TeamAbbr,
     TeamWeekStats, Week, WeeklyRosterEntry, eastern_offset, to_eastern,
 };
+pub use player_insights::{Appearance, PlayerInsights};
 pub(crate) use salaries::SalaryWeekOverview;
 pub use snapshot::{BaseSnapshot, Snapshot};
 pub(crate) use store::PlayerLink;
-pub use tank01_data::Tank01Config;
+pub use tank01_data::{ImpliedTotals, Tank01Config};
 pub use web::AdminConfig;
 pub use web::router as admin_router;
 
@@ -71,6 +76,7 @@ pub struct NflData {
     pub(crate) update_worker: Mutex<Option<JoinHandle<()>>>,
     pub(crate) injuries: injuries::InjuryState,
     pub(crate) projections: projections::ProjectionState,
+    pub(crate) insights: player_insights::InsightState,
 }
 
 impl Drop for NflData {
@@ -109,6 +115,15 @@ impl NflData {
             ),
             None => Default::default(),
         };
+        let insights = player_insights::InsightState::new(
+            tank01.clone(),
+            config
+                .espn_api_base
+                .clone()
+                .map(espn::EspnClient::new)
+                .transpose()
+                .map_err(NflDataError::EspnClient)?,
+        );
         // A real Tank01 key wins, so a stray dev flag never hides live scores.
         let provider = match (tank01, config.live_dev_feed_tick) {
             (Some(client), _) => Some(live::LiveProvider::Tank01(client)),
@@ -150,6 +165,7 @@ impl NflData {
             update_worker: Mutex::new(None),
             injuries,
             projections,
+            insights,
         };
 
         // The initial build reads stored slates, so reconcile them first.
@@ -199,6 +215,7 @@ impl NflData {
             update_worker: Mutex::new(None),
             injuries: injuries::InjuryState::default(),
             projections: projections::ProjectionState::default(),
+            insights: player_insights::InsightState::default(),
         })
     }
 
