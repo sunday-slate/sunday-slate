@@ -61,6 +61,9 @@ SUNDAY_SLATE__TANK01_API_KEY="replace-with-key"
 
 Include only variables needed for the deployment. For SMTP, also provide
 `smtp.host`, `smtp.port`, and `smtp.username` in `settings`.
+Without SMTP, no email leaves the server: password reset and other messages
+are held in memory until restart, and only a signed-in admin can read them at
+`/_dev/mail` to pass links on by hand.
 
 ## Build and verify
 

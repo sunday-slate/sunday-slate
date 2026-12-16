@@ -68,8 +68,9 @@ const ENTITY_ROUTES: &[(&str, Entity)] = &[
 /// this module whenever a new id route is added.
 #[cfg_attr(not(test), allow(dead_code))]
 const AMBIENT_ID_ROUTES: &[&str] = &[
-    // Test/dev-only infrastructure, not compiled or mounted in production.
+    // Test-only infrastructure, not compiled in production.
     "/__test/login/{user_id}",
+    // Admin-only capture mailbox, mounted when SMTP is not configured.
     "/_dev/mail/{idx}",
     "/contests/{id}",
     "/contests/{id}/events",

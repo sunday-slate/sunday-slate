@@ -43,7 +43,7 @@ pub(crate) fn is_admin_path(path: &str) -> bool {
 /// Reject anyone but a signed-in admin before an admin handler runs. Extracting
 /// [`AdminUser`] here returns its rejection — 403 for a non-admin, the login
 /// redirect for an anonymous request — so the subtree needs no per-handler gate.
-async fn require_admin(_: AdminUser, req: Request, next: Next) -> Response {
+pub(crate) async fn require_admin(_: AdminUser, req: Request, next: Next) -> Response {
     next.run(req).await
 }
 

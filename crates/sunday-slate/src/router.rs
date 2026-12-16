@@ -11,7 +11,7 @@ use tower_http::services::ServeDir;
 pub fn build(state: AppState, session_layer: sessions::Layer) -> Router {
     let auth_layer = AuthManagerLayerBuilder::new(state.db.clone(), session_layer).build();
 
-    let protected = Router::new()
+    let mut protected = Router::new()
         .merge(home::router())
         .merge(standings::router())
         .merge(rules::router())
@@ -23,17 +23,17 @@ pub fn build(state: AppState, session_layer: sessions::Layer) -> Router {
         .merge(fantasy_teams::router())
         .merge(invites::commissioner_router())
         .merge(admin::router(state.clone()))
-        .merge(admin::nfl_data_router(state.clone()))
-        .route_layer(login_required!(Db, login_url = "/login"));
+        .merge(admin::nfl_data_router(state.clone()));
 
-    let mut session_routes = protected
+    // Without SMTP, admins read outgoing mail here to relay links by hand.
+    if matches!(state.mailer, Mailer::Capture(_, _)) {
+        protected = protected.merge(mail::capture::router(state.clone()));
+    }
+
+    let session_routes = protected
+        .route_layer(login_required!(Db, login_url = "/login"))
         .merge(auth::router())
         .merge(invites::public_router());
-
-    // Dev-only capture mailbox
-    if matches!(state.mailer, Mailer::Capture(_, _)) {
-        session_routes = session_routes.merge(mail::capture::router());
-    }
 
     // auth_layer must stay last in this list
     let session_routes = session_routes

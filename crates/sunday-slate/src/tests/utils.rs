@@ -26,6 +26,20 @@ pub fn failing_mailer() -> Mailer {
     }
 }
 
+/// Captured mail once a detached send task (e.g. a password reset) has run,
+/// or whatever is there after two seconds.
+pub async fn wait_for_mail(mailer: &Mailer) -> Vec<crate::mail::OutgoingEmail> {
+    let mut emails = mailer.all();
+    for _ in 0..200 {
+        if !emails.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        emails = mailer.all();
+    }
+    emails
+}
+
 /// A value as it appears in rendered HTML.
 ///
 /// Templates escape what they interpolate, so asserting a raw string appears in

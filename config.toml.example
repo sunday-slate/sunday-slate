@@ -45,7 +45,8 @@ season = 2026
 # never commit a token.
 # tank01_api_key = "..."
 
-# SMTP configuration (optional — omit the entire [smtp] section for dev mode).
+# SMTP configuration (optional). Without an [smtp] section, outgoing mail is kept
+# in memory and only signed-in admins can read it at /_dev/mail.
 # Password must be set via SUNDAY_SLATE__SMTP__PASSWORD environment variable (see .env.example).
 # [smtp]
 # host = "smtp.example.com"
