@@ -1,48 +1,45 @@
-//! Dev-only live feed: ramps each slate game's nflverse final line from zero to
-//! the real box score so a personal dev-data projection can render live
-//! feedback without a Tank01 API key, network, or database writes.
+//! Dev-only live provider: ramps each slate game's nflverse final line from
+//! zero to the real box score, so a dev-data projection shows live scoring
+//! through the real coordinator and reducer without a Tank01 API key, network,
+//! or database writes.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
 
-use nfl_data::{
-    EspnPlayerId, Game, LiveGame, LiveGamePhase, LiveGameSnapshot, LivePlayerStats, LiveTeamStats,
+use time::{Date, OffsetDateTime};
+use tokio::sync::Mutex;
+
+use super::{Clock, live_game};
+use crate::{
+    EspnPlayerId, Game, LiveGame, LiveGamePhase, LiveGameSnapshot, LivePlayerStats,
+    LiveScoreProvider, LiveScoreboard, LiveScoreboardGame, LiveTeamStats, NflData, NflDataError,
     ProviderOutcome, ProviderResponse,
 };
-use tank01_data::{PollEvent, PollRequest};
-use time::OffsetDateTime;
 
-use crate::live::identity::LiveIdentityIndex;
-use crate::live::snapshot::live_game;
-use crate::{AppError, AppState};
-use nfl_data::slates::SlateId;
-
-const STARTUP_RECOVERY: ::time::Duration = ::time::Duration::hours(12);
-
-pub(crate) const DEV_TICKS: u64 = 40;
+const DEV_TICKS: u64 = 40;
 /// The net drop, in yards, the corrected field takes at its correction tick.
 /// Sized above one tick of ramp gain so the dip survives into the displayed
 /// points score; the field recovers to its true final line by tick 40.
-pub(crate) const CORRECTION_PASSING_YARDS: i32 = -40;
-pub(crate) const CORRECTION_RUSHING_YARDS: i32 = -20;
-pub(crate) const PASSING_CORRECTION_TICK: u64 = 20;
-pub(crate) const RUSHING_CORRECTION_TICK: u64 = 30;
+const CORRECTION_PASSING_YARDS: i32 = -40;
+const CORRECTION_RUSHING_YARDS: i32 = -20;
+const PASSING_CORRECTION_TICK: u64 = 20;
+const RUSHING_CORRECTION_TICK: u64 = 30;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RampField {
+enum RampField {
     PassingYards,
     RushingYards,
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct RampPlayer {
+struct RampPlayer {
     identity: LivePlayerStats,
     finals: LivePlayerStats,
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct Ramp {
+struct Ramp {
     game: LiveGame,
     players: Vec<RampPlayer>,
     defenses: Vec<LiveTeamStats>,
@@ -52,7 +49,7 @@ pub(crate) struct Ramp {
 }
 
 impl Ramp {
-    pub(crate) fn new(
+    fn new(
         game: LiveGame,
         players: Vec<RampPlayer>,
         defenses: Vec<LiveTeamStats>,
@@ -98,7 +95,7 @@ impl Ramp {
         }
     }
 
-    pub(crate) fn snapshot_at(&self, tick: u64, observed_at: OffsetDateTime) -> LiveGameSnapshot {
+    fn snapshot_at(&self, tick: u64, observed_at: OffsetDateTime) -> LiveGameSnapshot {
         let tick = tick.min(DEV_TICKS);
         let players = self
             .players
@@ -268,7 +265,7 @@ fn identity_of(finals: &LivePlayerStats) -> LivePlayerStats {
 const GAME_LENGTH: ::time::Duration = ::time::Duration::hours(4);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Lane {
+enum Lane {
     NotStarted,
     InFlight,
     EndedBeforeNow,
@@ -287,112 +284,166 @@ fn lane(game: &Game, now: OffsetDateTime) -> Lane {
     }
 }
 
-pub(crate) async fn run(state: AppState) {
-    if let Err(error) = run_inner(&state).await {
-        tracing::error!(error = ?error, "live dev feed failed");
+/// Fixed when polling starts, so every game ramps from the same moment.
+struct Start {
+    now: OffsetDateTime,
+    at: Instant,
+}
+
+#[derive(Clone)]
+pub(super) struct DevFeed {
+    nfl: Weak<NflData>,
+    clock: Clock,
+    tick: Duration,
+    start: Arc<std::sync::OnceLock<Start>>,
+    ramps: Arc<Mutex<HashMap<String, Option<Arc<Ramp>>>>>,
+}
+
+impl DevFeed {
+    pub(super) fn new(nfl: Weak<NflData>, clock: Clock, tick: Duration) -> Self {
+        Self {
+            nfl,
+            clock,
+            tick,
+            start: Arc::default(),
+            ramps: Arc::default(),
+        }
+    }
+
+    fn start(&self) -> &Start {
+        self.start.get_or_init(|| Start {
+            now: self.clock.now(),
+            at: Instant::now(),
+        })
+    }
+
+    /// The ramp step a game shows now, `None` before its kickoff.
+    fn tick_for(&self, game: &Game) -> Option<u64> {
+        let start = self.start();
+        match lane(game, start.now) {
+            Lane::NotStarted => None,
+            Lane::EndedBeforeNow => Some(DEV_TICKS),
+            Lane::InFlight => {
+                let elapsed = start.at.elapsed().as_millis() / self.tick.as_millis().max(1);
+                Some((elapsed as u64).min(DEV_TICKS))
+            }
+        }
+    }
+
+    async fn ramp(&self, game: &Game) -> Option<Arc<Ramp>> {
+        let mut ramps = self.ramps.lock().await;
+        if let Some(ramp) = ramps.get(&game.game_id) {
+            return ramp.clone();
+        }
+        let nfl = self.nfl.upgrade()?;
+        let ramp = match plan_ramp(&nfl, game).await {
+            Ok(ramp) => ramp.map(Arc::new),
+            Err(error) => {
+                tracing::warn!(error = %error, game = %game.game_id, "live dev feed: ramp failed");
+                return None;
+            }
+        };
+        ramps.insert(game.game_id.clone(), ramp.clone());
+        ramp
+    }
+
+    fn games_on(&self, date: Date) -> Vec<Game> {
+        let Some(nfl) = self.nfl.upgrade() else {
+            return Vec::new();
+        };
+        let snapshot = nfl.snapshot();
+        let Some(slate) = snapshot.live_slate() else {
+            return Vec::new();
+        };
+        snapshot
+            .games_for_slate(&slate.id)
+            .iter()
+            .filter(|game| {
+                game.kickoff_eastern()
+                    .is_some_and(|kickoff| kickoff.date() == date)
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn response<T>(&self, outcome: ProviderOutcome<T>) -> ProviderResponse<T> {
+        let now = self.clock.now();
+        ProviderResponse {
+            requested_at: now,
+            received_at: now,
+            elapsed_ms: 0,
+            http_status: Some(200),
+            headers: BTreeMap::new(),
+            raw_body: None,
+            outcome,
+        }
     }
 }
 
-async fn run_inner(state: &AppState) -> Result<(), AppError> {
-    let now = state.now_eastern();
-    let snapshot = state.nfl.snapshot();
-
-    let mut targets: Vec<(SlateId, nfl_data::SeasonWeek, Vec<Game>, Vec<LiveGame>)> = Vec::new();
-    let mut distinct: BTreeMap<String, Game> = BTreeMap::new();
-    for slate in snapshot.slates() {
-        let games = snapshot.games_for_slate(&slate.id);
-        if !slate.locked(now) {
-            continue;
-        }
-        let Some(last) = games.iter().filter_map(Game::kickoff_eastern).max() else {
-            continue;
-        };
-        if last < now - STARTUP_RECOVERY {
-            continue;
-        }
-        let live_games = games.iter().filter_map(live_game).collect::<Vec<_>>();
-        if live_games.is_empty() {
-            continue;
-        }
-        for game in games {
-            distinct
-                .entry(game.game_id.clone())
-                .or_insert_with(|| game.clone());
-        }
-        targets.push((slate.id, slate.season_week, games.to_vec(), live_games));
-    }
-
-    if targets.is_empty() {
-        tracing::info!("live dev feed: no live contests");
-        return Ok(());
-    }
-
-    for (contest, season_week, games, _) in &targets {
-        let mut teams = games
-            .iter()
-            .flat_map(|game| [game.home_team, game.away_team])
-            .collect::<Vec<_>>();
-        teams.sort_by(|a, b| a.as_str().cmp(b.as_str()));
-        teams.dedup_by(|a, b| a == b);
-        let identity = Arc::new(LiveIdentityIndex::build(&state.nfl, *season_week, &teams).await?);
-        state.live.notify(*contest);
-        state.live.rebase_contest(
-            *contest,
-            games.clone(),
-            identity,
-            &[],
-            now,
-            snapshot
-                .slate(contest)
-                .is_some_and(|slate| slate.locked(now)),
-        );
-    }
-
-    let mut ramps = BTreeMap::new();
-    for (game_id, game) in &distinct {
-        if let Some(ramp) = plan_ramp(state, game).await? {
-            ramps.insert(game_id.clone(), (lane(game, now), ramp));
-        }
-    }
-
-    for (contest, _, _, live_games) in &targets {
-        for game in live_games {
-            let Some((Lane::EndedBeforeNow, ramp)) = ramps.get(&game.game_id) else {
+impl LiveScoreProvider for DevFeed {
+    async fn scoreboard(&self, date: Date) -> ProviderResponse<LiveScoreboard> {
+        let mut games = Vec::new();
+        for game in self.games_on(date) {
+            let (Some(live), Some(ramp)) = (live_game(&game), self.ramp(&game).await) else {
                 continue;
             };
-            let event = event(game, ramp.snapshot_at(DEV_TICKS, now), DEV_TICKS);
-            state.live.publish_event(*contest, &event, live_games);
-        }
-    }
-
-    let tick_ms = Duration::from_millis(state.config.live_dev_feed_tick_ms.max(1));
-    let mut shutdown = state.live.shutdown_receiver();
-    for tick in 0..=DEV_TICKS {
-        for (contest, _, _, live_games) in &targets {
-            for game in live_games {
-                let Some((Lane::InFlight, ramp)) = ramps.get(&game.game_id) else {
-                    continue;
-                };
-                let event = event(game, ramp.snapshot_at(tick, now), tick);
-                state.live.publish_event(*contest, &event, live_games);
-            }
-        }
-        tracing::debug!(tick, "live dev feed tick");
-        tokio::select! {
-            _ = tokio::time::sleep(tick_ms) => {}
-            changed = shutdown.changed() => {
-                if changed.is_err() || *shutdown.borrow() {
-                    break;
+            let (phase, period, clock, home_score, away_score) = match self.tick_for(&game) {
+                None => (LiveGamePhase::Scheduled, None, None, None, None),
+                Some(tick) => {
+                    let snapshot = ramp.snapshot_at(tick, self.clock.now());
+                    (
+                        snapshot.phase,
+                        snapshot.period,
+                        snapshot.clock,
+                        snapshot.home_score,
+                        snapshot.away_score,
+                    )
                 }
-            }
+            };
+            games.push(LiveScoreboardGame {
+                tank01_game_id: live.tank01_game_id,
+                phase,
+                period,
+                clock,
+                home_team: game.home_team,
+                away_team: game.away_team,
+                home_score,
+                away_score,
+            });
         }
+        self.response(ProviderOutcome::Value(LiveScoreboard { games }))
     }
 
-    tracing::info!("live dev feed: final snapshot published");
-    Ok(())
+    async fn box_score(
+        &self,
+        game: &LiveGame,
+        _play_by_play: bool,
+    ) -> ProviderResponse<LiveGameSnapshot> {
+        let games = game
+            .kickoff
+            .map(|kickoff| self.games_on(crate::to_eastern(kickoff).date()))
+            .unwrap_or_default();
+        let Some(slate_game) = games
+            .iter()
+            .find(|candidate| candidate.game_id == game.game_id)
+        else {
+            return self.response(ProviderOutcome::Pregame {
+                message: "not on the live slate".into(),
+            });
+        };
+        let (Some(ramp), Some(tick)) = (self.ramp(slate_game).await, self.tick_for(slate_game))
+        else {
+            return self.response(ProviderOutcome::Pregame {
+                message: "no dev ramp".into(),
+            });
+        };
+        let mut snapshot = ramp.snapshot_at(tick, self.clock.now());
+        snapshot.game = game.clone();
+        self.response(ProviderOutcome::Value(snapshot))
+    }
 }
 
-async fn plan_ramp(state: &AppState, game: &Game) -> Result<Option<Ramp>, AppError> {
+async fn plan_ramp(nfl: &NflData, game: &Game) -> Result<Option<Ramp>, NflDataError> {
     let Some(live) = live_game(game) else {
         tracing::warn!(game = %game.game_id, "live dev feed: game has no Tank01 game id");
         return Ok(None);
@@ -403,7 +454,7 @@ async fn plan_ramp(state: &AppState, game: &Game) -> Result<Option<Ramp>, AppErr
 
     let mut rosters = HashMap::new();
     for team in [&home, &away] {
-        for entry in state.nfl.weekly_roster(season_week, team).await? {
+        for entry in nfl.weekly_roster(season_week, team).await? {
             if let Some(gsis_id) = entry.gsis_id.as_deref().filter(|id| !id.is_empty()) {
                 rosters.insert(gsis_id.to_owned(), entry);
             }
@@ -411,7 +462,7 @@ async fn plan_ramp(state: &AppState, game: &Game) -> Result<Option<Ramp>, AppErr
     }
 
     let mut players = Vec::new();
-    for row in state.nfl.player_week_stats(season_week).await? {
+    for row in nfl.player_week_stats(season_week).await? {
         let matches_home = row.team == home && row.opponent.as_ref() == Some(&away);
         let matches_away = row.team == away && row.opponent.as_ref() == Some(&home);
         if !matches_home && !matches_away {
@@ -450,7 +501,7 @@ async fn plan_ramp(state: &AppState, game: &Game) -> Result<Option<Ramp>, AppErr
     }
 
     let mut defenses = Vec::new();
-    for row in state.nfl.team_week_stats(season_week).await? {
+    for row in nfl.team_week_stats(season_week).await? {
         if row.game_id != game.game_id {
             continue;
         }
@@ -494,34 +545,11 @@ async fn plan_ramp(state: &AppState, game: &Game) -> Result<Option<Ramp>, AppErr
     )))
 }
 
-fn event(game: &LiveGame, snapshot: LiveGameSnapshot, tick: u64) -> PollEvent {
-    let now = snapshot.observed_at;
-    PollEvent::BoxScore {
-        sequence: tick,
-        game: game.clone(),
-        request: PollRequest {
-            endpoint: "getNFLBoxScore".into(),
-            query: BTreeMap::from([(String::from("gameID"), game.tank01_game_id.clone())]),
-        },
-        play_by_play: false,
-        changed: true,
-        response: ProviderResponse {
-            requested_at: now,
-            received_at: now,
-            elapsed_ms: 0,
-            http_status: Some(200),
-            headers: BTreeMap::new(),
-            raw_body: None,
-            outcome: ProviderOutcome::Value(snapshot),
-        },
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::factories;
-    use nfl_data::TeamAbbr;
+    use crate::TeamAbbr;
+    use crate::test::factories;
 
     fn finals(
         team: &str,

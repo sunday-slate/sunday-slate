@@ -16,6 +16,51 @@ Not required for Sunday Slate, but useful on gameday. The app considers Nflverse
 Official stats are from nflverse. They're added to the nfl-data Snapshot along with
 scoring.
 
+`nfl.snapshot()` returns one `Snapshot` that pairs the base data (slates,
+salaries, official stats) with the live state of the current slate, if any.
+Callers read scores through it and never choose between official and live
+sources themselves:
+
+- `score_status(slate, now)` and `slate_scores(slate, now)` say whether a
+  slate is upcoming, live, final with official stats, or unavailable.
+- `player_score` and `defense_score` return one pick's points, coverage,
+  game clock, staleness, minutes remaining, and source (official or
+  provisional).
+- `nfl.subscribe()` signals every new publication, base or live.
+
+Official stats win as soon as they exist: the same publication that adds a
+slate's stats stops showing its live state.
+
+### The Current Slate
+
+The current slate is the first slate, in slate order, of the latest salaried
+week that has no official stats. When every slate in that week has stats, it
+is the week's last slate. Slates with an unknown kickoff are skipped. When a
+slate's stats publish, the next slate of the week becomes current, so a
+Thanksgiving slate hands off to the Sunday main slate once its games are
+official.
+
+## Live Scores
+
+With `SUNDAY_SLATE__TANK01_API_KEY` configured, `nfl-data` polls Tank01 for
+the current slate once it has locked, from kickoff until official stats
+arrive. It keeps one Tank01 client for live scores and injuries. Polling
+starts and stops with `start_background_tasks` and `stop_background_tasks`.
+
+Tank01 box scores are matched to players by ESPN id, then by name, team, and
+position. When the base snapshot is rebuilt during a live slate, `nfl-data`
+replays the polled events against the new base, so live scores survive a
+salary upload or nflverse refresh.
+
+For local development, `SUNDAY_SLATE__LIVE_DEV_FEED=true` replaces Tank01
+with a fake provider that replays a played slate's nflverse stats as a
+ramp, one step every `SUNDAY_SLATE__LIVE_DEV_FEED_TICK_MS` (default 3000).
+Because it needs played games, the dev feed follows the latest slate that has
+kicked off by the app's clock, even one with official stats, instead of the
+current slate. Pin the clock during a played slate with `SUNDAY_SLATE_NOW`
+(RFC 3339) to watch it. A configured Tank01 key takes precedence over the
+dev feed.
+
 ## Injury Designations
 
 With `SUNDAY_SLATE__TANK01_API_KEY` configured, `nfl-data` polls Tank01 injuries
@@ -35,7 +80,7 @@ is created and migrated on startup or by `just db-migrate`, and rebuilding the
 nflverse cache never touches it. Back up `fanduel-data.db` and `nfl-data.db`
 alongside `sunday-slate.db`; only the nflverse cache is disposable.
 
-For Rust consumers, `nfl-data` retains canonical read operations and re-exports shared model types, live contracts, and time helpers from `nfl-model`. nflverse synchronization operations and status types remain private to the crate; callers use its lifecycle methods and opaque `DataRevision` instead. Its distinct `NflDataConfig` takes default values from `NflverseDataConfig` so cache settings stay aligned.
+For Rust consumers, `nfl-data` retains canonical read operations and re-exports shared model types, live contracts, and time helpers from `nfl-model`. Its public API has no lineup or roster types: hosts such as Sunday Slate total their own lineups from per-pick scores. nflverse synchronization operations and status types remain private to the crate; callers use its lifecycle methods and opaque `DataRevision` instead. Its distinct `NflDataConfig` takes default values from `NflverseDataConfig` so cache settings stay aligned.
 
 From the workspace root, run:
 

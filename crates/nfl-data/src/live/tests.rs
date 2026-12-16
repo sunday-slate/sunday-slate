@@ -1,0 +1,803 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use nfl_model::NflPlayerId;
+use tank01_data::{PollEvent, PollRequest};
+use time::macros::datetime;
+use time::{Date, OffsetDateTime};
+
+use super::identity::LiveIdentityIndex;
+use super::reducer::SnapshotReducer;
+use super::{Coverage, ScoreSource, ScoreStatus, coordinator, live_game};
+use crate::slates::SlateId;
+use crate::test::factories;
+use crate::{
+    EspnPlayerId, Game, LiveGame, LiveGamePhase, LiveGameSnapshot, LivePlayerStats,
+    LiveProviderError, LiveScoreProvider, LiveScoreboard, LiveScoreboardGame, LiveTeamStats,
+    NflData, Player, PlayerWeekStats, ProviderOutcome, ProviderResponse, Season, SeasonWeek,
+    TeamAbbr, TeamWeekStats, Week,
+};
+
+const SEASON: Season = Season(2026);
+const WEEK_5: SeasonWeek = SeasonWeek {
+    season: SEASON,
+    week: Week(5),
+};
+const KICKOFF: OffsetDateTime = datetime!(2026-10-04 17:00 UTC);
+const DURING: OffsetDateTime = datetime!(2026-10-04 18:00 UTC);
+
+fn kc_rb(gsis: &str, espn: Option<&str>, name: &str) -> Player {
+    Player {
+        espn_id: espn.map(Into::into),
+        position: Some("RB".into()),
+        ..factories::player(gsis, name)
+    }
+}
+
+fn runner_row(espn: Option<&str>, name: &str, rushing_yards: i32) -> LivePlayerStats {
+    LivePlayerStats {
+        espn_id: espn.map(|id| EspnPlayerId(id.into())),
+        name: Some(name.into()),
+        team: Some(TeamAbbr::KC),
+        position: Some("RB".into()),
+        opponent: Some(TeamAbbr::BUF),
+        completions: 0,
+        attempts: 0,
+        passing_tds: 0,
+        passing_interceptions: 0,
+        rushing_attempts: 1,
+        rushing_tds: 0,
+        targets: 0,
+        receptions: 0,
+        receiving_tds: 0,
+        fumbles_lost: 0,
+        two_point_conversions: 0,
+        special_teams_tds: 0,
+        fumble_recovery_tds: 0,
+        passing_yards: 0,
+        rushing_yards,
+        receiving_yards: 0,
+    }
+}
+
+fn kc_defense(interceptions: u32, points_allowed: Option<i32>) -> LiveTeamStats {
+    LiveTeamStats {
+        team: TeamAbbr::KC,
+        opponent: TeamAbbr::BUF,
+        sacks: 0,
+        interceptions,
+        fumble_recoveries: 0,
+        safeties: 0,
+        touchdowns: 0,
+        blocked_kicks: 0,
+        conversion_returns: 0,
+        points_allowed,
+        dst_present: true,
+        team_stats_present: true,
+    }
+}
+
+fn in_progress(
+    game: &LiveGame,
+    observed_at: OffsetDateTime,
+    players: Option<Vec<LivePlayerStats>>,
+    defenses: Option<Vec<LiveTeamStats>>,
+) -> LiveGameSnapshot {
+    LiveGameSnapshot {
+        game: game.clone(),
+        observed_at,
+        phase: LiveGamePhase::InProgress,
+        period: Some("1".into()),
+        clock: Some("10:00".into()),
+        home_score: Some(7),
+        away_score: Some(0),
+        players,
+        defenses,
+    }
+}
+
+fn response<T>(outcome: ProviderOutcome<T>, at: OffsetDateTime) -> ProviderResponse<T> {
+    ProviderResponse {
+        requested_at: at,
+        received_at: at,
+        elapsed_ms: 1,
+        http_status: Some(200),
+        headers: BTreeMap::new(),
+        raw_body: None,
+        outcome,
+    }
+}
+
+fn box_event(
+    game: &LiveGame,
+    outcome: ProviderOutcome<LiveGameSnapshot>,
+    at: OffsetDateTime,
+) -> PollEvent {
+    PollEvent::BoxScore {
+        sequence: 1,
+        game: game.clone(),
+        request: PollRequest {
+            endpoint: "box".into(),
+            query: BTreeMap::new(),
+        },
+        play_by_play: false,
+        changed: true,
+        response: response(outcome, at),
+    }
+}
+
+/// One KC-at-BUF game and a reducer over it, matching against `players`.
+fn reducer(players: &[Player], now: OffsetDateTime) -> (SnapshotReducer, LiveGame) {
+    let game = factories::game_at("live", 1, datetime!(2025-09-07 17:00 UTC));
+    let live = live_game(&game).expect("fixture kickoff");
+    let identity = Arc::new(LiveIdentityIndex::from_sources(players, &[]));
+    (
+        SnapshotReducer::new(SlateId(1), vec![game], identity, now),
+        live,
+    )
+}
+
+fn runner() -> NflPlayerId {
+    NflPlayerId("p1".into())
+}
+
+#[test]
+fn live_defense_keeps_interception_points_while_points_allowed_is_pending() {
+    let now = datetime!(2025-09-07 18:00 UTC);
+    let (mut reducer, game) = reducer(&[], now);
+    for (allowed, points, coverage) in [
+        (Some(7), 10.0, Coverage::Complete),
+        (None, 6.0, Coverage::Partial),
+        (Some(7), 10.0, Coverage::Complete),
+    ] {
+        let snapshot = in_progress(&game, now, None, Some(vec![kc_defense(3, allowed)]));
+        reducer.apply(
+            &box_event(&game, ProviderOutcome::Value(snapshot), now),
+            std::slice::from_ref(&game),
+        );
+        let score = reducer.snapshot().defense_score(&TeamAbbr::KC, now);
+        assert_eq!((score.points, score.coverage), (Some(points), coverage));
+        assert_eq!(score.opponent, Some(TeamAbbr::BUF));
+        assert!(score.has_stats);
+    }
+}
+
+#[test]
+fn omitted_sections_preserve_last_good_data_and_errors_mark_it_stale() {
+    let first_at = datetime!(2025-09-07 18:00 UTC);
+    let (mut reducer, game) = reducer(&[kc_rb("p1", Some("e1"), "A Runner")], first_at);
+    let first = in_progress(
+        &game,
+        first_at,
+        Some(vec![runner_row(Some("e1"), "A Runner", 100)]),
+        Some(vec![kc_defense(0, Some(7))]),
+    );
+    reducer.apply(
+        &box_event(&game, ProviderOutcome::Value(first), first_at),
+        std::slice::from_ref(&game),
+    );
+
+    let second_at = datetime!(2025-09-07 18:00:20 UTC);
+    let second = LiveGameSnapshot {
+        away_score: Some(3),
+        ..in_progress(&game, second_at, None, None)
+    };
+    reducer.apply(
+        &box_event(&game, ProviderOutcome::Value(second), second_at),
+        std::slice::from_ref(&game),
+    );
+    let snapshot = reducer.snapshot();
+    let player = snapshot.player_score(&runner(), second_at);
+    assert_eq!(
+        player.points,
+        Some(13.0),
+        "the omitted player section keeps its rows"
+    );
+    assert!(!player.stale);
+    assert_eq!(
+        snapshot.defense_score(&TeamAbbr::KC, second_at).points,
+        Some(4.0)
+    );
+    assert_eq!(snapshot.scored_games()[0].home_score, Some(7));
+
+    let error_at = datetime!(2025-09-07 18:01 UTC);
+    let error = ProviderOutcome::Error(LiveProviderError::Transport {
+        message: "timeout".into(),
+    });
+    reducer.apply(
+        &box_event(&game, error, error_at),
+        std::slice::from_ref(&game),
+    );
+    let snapshot = reducer.snapshot();
+    let player = snapshot.player_score(&runner(), error_at);
+    assert_eq!(
+        player.points,
+        Some(13.0),
+        "a failure keeps the last good rows"
+    );
+    assert!(player.stale, "and marks them stale");
+    assert!(snapshot.defense_score(&TeamAbbr::KC, error_at).stale);
+    assert!(snapshot.is_delayed(error_at));
+}
+
+#[test]
+fn scheduled_picks_are_zero_but_a_missing_live_defense_is_unavailable() {
+    let scheduled_at = datetime!(2025-09-07 16:00 UTC);
+    let (mut reducer, game) = reducer(&[kc_rb("p1", Some("e1"), "A Runner")], scheduled_at);
+    let scheduled = reducer.snapshot().player_score(&runner(), scheduled_at);
+    assert_eq!(
+        (scheduled.points, scheduled.coverage),
+        (Some(0.0), Coverage::Complete)
+    );
+    assert!(scheduled.is_scheduled());
+
+    let observed_at = datetime!(2025-09-07 18:00 UTC);
+    let live = in_progress(
+        &game,
+        observed_at,
+        Some(vec![runner_row(Some("e1"), "A Runner", 10)]),
+        Some(Vec::new()),
+    );
+    reducer.apply(
+        &box_event(&game, ProviderOutcome::Value(live), observed_at),
+        std::slice::from_ref(&game),
+    );
+    let defense = reducer.snapshot().defense_score(&TeamAbbr::KC, observed_at);
+    assert_eq!(
+        (defense.points, defense.coverage),
+        (None, Coverage::Unavailable)
+    );
+}
+
+#[test]
+fn absent_player_scores_zero_unless_an_unmatched_row_could_be_them() {
+    struct Case {
+        label: &'static str,
+        players: Vec<Player>,
+        row: LivePlayerStats,
+        expected: Option<f64>,
+    }
+    let now = datetime!(2025-09-07 18:00 UTC);
+    // Tank01 omits players without stats, so p1 never has a row of their own here.
+    let row = |espn: Option<&str>, name: &str, position: Option<&str>| LivePlayerStats {
+        position: position.map(Into::into),
+        ..runner_row(espn, name, 10)
+    };
+    let cases = [
+        Case {
+            label: "row with a foreign ESPN ID",
+            players: vec![kc_rb("p1", Some("e1"), "A Runner")],
+            row: row(Some("e9"), "Someone Else", None),
+            expected: Some(0.0),
+        },
+        Case {
+            label: "row without an ESPN ID",
+            players: vec![kc_rb("p1", Some("e1"), "A Runner")],
+            row: row(None, "Someone Else", None),
+            expected: None,
+        },
+        Case {
+            label: "rostered player without an ESPN ID",
+            players: vec![kc_rb("p1", None, "A Runner")],
+            row: row(Some("e9"), "Someone Else", None),
+            expected: None,
+        },
+        Case {
+            label: "row sharing the player's name under a stale ESPN ID",
+            players: vec![kc_rb("p1", Some("e1"), "A Runner")],
+            row: row(Some("e9"), "A. Runner", Some("FB")),
+            expected: None,
+        },
+        Case {
+            label: "ambiguous row naming the player",
+            players: vec![
+                kc_rb("p1", Some("e5"), "A Runner"),
+                kc_rb("p2", Some("e5"), "B Back"),
+            ],
+            row: row(Some("e5"), "Someone Else", None),
+            expected: None,
+        },
+        Case {
+            label: "ambiguous row naming only others",
+            players: vec![
+                kc_rb("p1", Some("e1"), "A Runner"),
+                kc_rb("p2", Some("e5"), "B Back"),
+                kc_rb("p3", Some("e5"), "C Back"),
+            ],
+            row: row(Some("e5"), "Someone Else", None),
+            expected: Some(0.0),
+        },
+        Case {
+            label: "player missing from the identity index",
+            players: vec![kc_rb("p2", Some("e2"), "B Back")],
+            row: row(Some("e2"), "B Back", Some("RB")),
+            expected: None,
+        },
+    ];
+    for case in cases {
+        let (mut reducer, game) = reducer(&case.players, now);
+        let live = in_progress(&game, now, Some(vec![case.row]), None);
+        reducer.apply(
+            &box_event(&game, ProviderOutcome::Value(live), now),
+            std::slice::from_ref(&game),
+        );
+        let score = reducer.snapshot().player_score(&runner(), now);
+        assert_eq!(score.points, case.expected, "{}", case.label);
+        assert_eq!(score.stats, None, "{}: no row of their own", case.label);
+    }
+}
+
+#[test]
+fn delay_tracks_missing_observations_but_not_final_games() {
+    let observed_at = datetime!(2025-09-07 18:00 UTC);
+    let (mut reducer, game) = reducer(&[kc_rb("p1", Some("e1"), "A Runner")], observed_at);
+    let live = in_progress(
+        &game,
+        observed_at,
+        Some(vec![runner_row(Some("e1"), "A Runner", 10)]),
+        Some(vec![kc_defense(0, Some(7))]),
+    );
+    reducer.apply(
+        &box_event(&game, ProviderOutcome::Value(live), observed_at),
+        std::slice::from_ref(&game),
+    );
+    assert!(
+        reducer
+            .snapshot()
+            .is_delayed(observed_at + time::Duration::seconds(1)),
+        "the BUF defense was never observed"
+    );
+
+    reducer.fail(std::slice::from_ref(&game));
+    let mut finished = reducer.snapshot();
+    finished
+        .game_states
+        .values_mut()
+        .for_each(|state| state.phase = LiveGamePhase::Final);
+    assert!(!finished.is_delayed(observed_at + time::Duration::minutes(5)));
+    assert!(finished.all_games_final());
+}
+
+#[test]
+fn a_due_game_without_any_status_is_unavailable() {
+    let now = datetime!(2025-09-07 18:00 UTC);
+    let (reducer, _) = reducer(&[kc_rb("p1", Some("e1"), "A Runner")], now);
+    let score = reducer.snapshot().player_score(&runner(), now);
+    assert_eq!(
+        (score.points, score.coverage),
+        (None, Coverage::Unavailable)
+    );
+    assert_eq!(
+        score.game.map(|game| game.phase),
+        Some(LiveGamePhase::Unknown)
+    );
+}
+
+#[test]
+fn minutes_remaining_follow_phase_and_clock() {
+    let now = datetime!(2025-09-07 18:00 UTC);
+    let (reducer, _) = reducer(&[kc_rb("p1", Some("e1"), "A Runner")], now);
+    let minutes = |phase, period: Option<&str>, clock: Option<&str>, at| {
+        let mut snapshot = reducer.snapshot();
+        let state = snapshot.game_states.get_mut("live").expect("live game");
+        state.phase = phase;
+        state.period = period.map(Into::into);
+        state.clock = clock.map(Into::into);
+        snapshot.player_score(&runner(), at).minutes_remaining
+    };
+    use LiveGamePhase::{Final, InProgress, Scheduled, Unknown};
+    let cases = [
+        (Scheduled, None, None, now, 60.0, "scheduled"),
+        (
+            Unknown,
+            Some("3"),
+            Some("05:00"),
+            now,
+            60.0,
+            "unknown is a data gap",
+        ),
+        (Final, Some("4"), Some("00:00"), now, 0.0, "final"),
+        (
+            InProgress,
+            Some("2"),
+            Some("08:00"),
+            now,
+            38.0,
+            "quarter and clock",
+        ),
+        (
+            InProgress,
+            Some("Q2"),
+            Some("08:00"),
+            now,
+            38.0,
+            "decorated quarter",
+        ),
+        (
+            InProgress,
+            Some("2"),
+            Some("00:00"),
+            now,
+            30.0,
+            "end of the half",
+        ),
+        (InProgress, Some("5"), Some("10:00"), now, 0.0, "overtime"),
+        (InProgress, Some("3"), None, now, 30.0, "missing clock"),
+        (
+            InProgress,
+            Some("1"),
+            Some("99:00"),
+            now,
+            60.0,
+            "clock caps at a quarter",
+        ),
+        (
+            InProgress,
+            None,
+            None,
+            datetime!(2025-09-07 18:30 UTC),
+            30.0,
+            "wall clock",
+        ),
+        (
+            InProgress,
+            None,
+            None,
+            datetime!(2025-09-07 16:50 UTC),
+            60.0,
+            "never overdrains",
+        ),
+    ];
+    for (phase, period, clock, at, expected, label) in cases {
+        assert_eq!(minutes(phase, period, clock, at), expected, "{label}");
+    }
+    let unknown = reducer
+        .snapshot()
+        .player_score(&NflPlayerId("nobody".into()), now);
+    assert_eq!(
+        unknown.minutes_remaining, 60.0,
+        "a pick without a game has it all"
+    );
+}
+
+/// One salaried KC runner on the week 5 main slate, KC at BUF.
+async fn fixture(now: OffsetDateTime) -> NflData {
+    let nfl = NflData::in_memory_at(now).await.expect("in-memory handle");
+    let game = Game {
+        game_id: "2026_05_KC_BUF".into(),
+        season_week: WEEK_5,
+        home_team: TeamAbbr::BUF,
+        away_team: TeamAbbr::KC,
+        ..factories::game_at("", 5, KICKOFF)
+    };
+    let mack = Player {
+        espn_id: Some("ESPN-MACK".into()),
+        ..kc_rb("00-MACK", None, "Mack Runner")
+    };
+    nfl.seed_for_test(&[mack], &[game])
+        .await
+        .expect("seed nflverse");
+    let csv = "\
+Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,Injury Indicator,Injury Details,Tier,,,Roster Position
+9001-1,RB,Mack,Mack Runner,Runner,,0,9000,KC@BUF,KC,BUF,,,,,,RB/FLEX
+";
+    let rows = crate::salaries::parse_fanduel_csv(&nfl.fanduel, WEEK_5, csv.as_bytes())
+        .expect("parse salaries");
+    crate::salaries::save_fanduel_salaries(&nfl.fanduel, &rows)
+        .await
+        .expect("save salaries");
+    crate::store::player_link::save_links(
+        &nfl.store,
+        &[crate::PlayerLink {
+            fd_player_id: 1,
+            gsis_player_id: "00-MACK".into(),
+            espn_player_id: Some("ESPN-MACK".into()),
+        }],
+    )
+    .await
+    .expect("save link");
+    populate(&nfl).await;
+    nfl.rebuild_snapshot().await.expect("rebuild");
+    nfl
+}
+
+async fn populate(nfl: &NflData) {
+    crate::slates::populate_at(
+        &nfl.nflverse,
+        &nfl.store,
+        SEASON,
+        datetime!(2026-09-01 12:00 UTC),
+    )
+    .await
+    .expect("populate slates");
+}
+
+fn slate_id() -> SlateId {
+    SlateId(i64::from(WEEK_5.encode()) * 10 + 1)
+}
+
+fn mack() -> NflPlayerId {
+    NflPlayerId("00-MACK".into())
+}
+
+fn slate_game(nfl: &NflData) -> LiveGame {
+    let snapshot = nfl.snapshot();
+    live_game(&snapshot.games_for_slate(&slate_id())[0]).expect("kickoff")
+}
+
+#[tokio::test]
+async fn a_base_rebuild_during_a_live_slate_publishes_live_state_for_the_new_games() {
+    let nfl = fixture(DURING).await;
+    let game = slate_game(&nfl);
+    nfl.apply_live_box_score_for_test(in_progress(
+        &game,
+        DURING,
+        Some(vec![runner_row(Some("ESPN-MACK"), "Mack Runner", 100)]),
+        None,
+    ));
+    let live = nfl.snapshot();
+    assert_eq!(live.score_status(&slate_id(), DURING), ScoreStatus::Live);
+    assert_eq!(
+        live.player_score(&slate_id(), &mack(), DURING).points,
+        Some(13.0)
+    );
+
+    nfl.rebuild_snapshot().await.expect("rebuild");
+    let rebuilt = nfl.snapshot();
+    assert!(!Arc::ptr_eq(live.base(), rebuilt.base()));
+    assert_eq!(
+        rebuilt.player_score(&slate_id(), &mack(), DURING).points,
+        Some(13.0),
+        "the retained box score replays against the rebuilt base"
+    );
+
+    // A restarted poller numbers its events from 1 again; the newer box score
+    // must still win the replay.
+    nfl.apply_live_box_score_for_test(in_progress(
+        &game,
+        DURING,
+        Some(vec![runner_row(Some("ESPN-MACK"), "Mack Runner", 150)]),
+        None,
+    ));
+    nfl.rebuild_snapshot().await.expect("rebuild");
+    assert_eq!(
+        nfl.snapshot()
+            .player_score(&slate_id(), &mack(), DURING)
+            .points,
+        Some(18.0),
+        "the latest box score replays, whatever its poller sequence"
+    );
+
+    let second = Game {
+        game_id: "2026_05_NYJ_MIA".into(),
+        home_team: TeamAbbr::MIA,
+        away_team: TeamAbbr::NYJ,
+        ..factories::game_at("", 5, KICKOFF)
+    };
+    let second = Game {
+        season_week: WEEK_5,
+        ..second
+    };
+    nfl.seed_for_test(&[], &[second])
+        .await
+        .expect("seed a second game");
+    populate(&nfl).await;
+    nfl.rebuild_snapshot()
+        .await
+        .expect("rebuild with the new game");
+
+    let changed = nfl.snapshot();
+    let games = changed.games_for_slate(&slate_id());
+    assert_eq!(games.len(), 2, "the slate gained a game");
+    let live = changed
+        .live
+        .as_ref()
+        .expect("the live slate survives the rebuild");
+    assert_eq!(live.slate, slate_id());
+    assert_eq!(live.games, games, "live state tracks the rebuilt games");
+    assert!(live.game_states.contains_key("2026_05_NYJ_MIA"));
+    assert_eq!(changed.score_status(&slate_id(), DURING), ScoreStatus::Live);
+}
+
+/// Official week 5 stats for both sides of KC at BUF: Mack runs for 150.
+async fn seed_official_stats(nfl: &NflData) {
+    let team = |team, opponent| TeamWeekStats {
+        season_week: WEEK_5,
+        team,
+        opponent,
+        game_id: "2026_05_KC_BUF".into(),
+        sacks: 0,
+        interceptions: 0,
+        fumble_recoveries: 0,
+        safeties: 0,
+        touchdowns: 0,
+        blocked_kicks: 0,
+        conversion_returns: 0,
+        points_allowed: 0,
+    };
+    let row = PlayerWeekStats {
+        season_week: WEEK_5,
+        gsis_id: "00-MACK".into(),
+        team: TeamAbbr::KC,
+        opponent: Some(TeamAbbr::BUF),
+        completions: 0,
+        attempts: 0,
+        passing_yards: 0,
+        passing_tds: 0,
+        passing_interceptions: 0,
+        rushing_attempts: 1,
+        rushing_yards: 150,
+        rushing_tds: 0,
+        targets: 0,
+        receptions: 0,
+        receiving_yards: 0,
+        receiving_tds: 0,
+        fumbles_lost: 0,
+        two_point_conversions: 0,
+        special_teams_tds: 0,
+        fumble_recovery_tds: 0,
+    };
+    let other_side = PlayerWeekStats {
+        gsis_id: "00-BUF".into(),
+        team: TeamAbbr::BUF,
+        opponent: Some(TeamAbbr::KC),
+        rushing_yards: 0,
+        ..row.clone()
+    };
+    nfl.seed_week_stats_for_test(
+        SEASON,
+        &[row, other_side],
+        &[
+            team(TeamAbbr::KC, TeamAbbr::BUF),
+            team(TeamAbbr::BUF, TeamAbbr::KC),
+        ],
+    )
+    .await
+    .expect("seed official stats");
+}
+
+#[tokio::test]
+async fn official_stats_switch_the_live_slate_in_one_publication() {
+    let nfl = fixture(DURING).await;
+    let game = slate_game(&nfl);
+    nfl.apply_live_box_score_for_test(in_progress(
+        &game,
+        DURING,
+        Some(vec![runner_row(Some("ESPN-MACK"), "Mack Runner", 100)]),
+        None,
+    ));
+    let revisions = nfl.subscribe();
+    seed_official_stats(&nfl).await;
+    nfl.rebuild_snapshot().await.expect("rebuild");
+
+    let official = nfl.snapshot();
+    assert!(
+        revisions.has_changed().unwrap(),
+        "subscribers hear the switch"
+    );
+    assert_eq!(
+        official.score_status(&slate_id(), DURING),
+        ScoreStatus::Official
+    );
+    let score = official.player_score(&slate_id(), &mack(), DURING);
+    assert_eq!(score.points, Some(18.0));
+    assert_eq!(score.source, Some(ScoreSource::Official));
+}
+
+#[derive(Clone)]
+struct OneBoxScore {
+    game: LiveGame,
+    date: Date,
+    box_scores: Arc<AtomicUsize>,
+}
+
+impl OneBoxScore {
+    fn new(nfl: &NflData) -> Self {
+        Self {
+            date: crate::to_eastern(KICKOFF).date(),
+            game: slate_game(nfl),
+            box_scores: Arc::default(),
+        }
+    }
+}
+
+impl LiveScoreProvider for OneBoxScore {
+    async fn scoreboard(&self, date: Date) -> ProviderResponse<LiveScoreboard> {
+        assert_eq!(date, self.date, "one feed per Eastern kickoff date");
+        let games = vec![LiveScoreboardGame {
+            tank01_game_id: self.game.tank01_game_id.clone(),
+            phase: LiveGamePhase::InProgress,
+            period: Some("1".into()),
+            clock: Some("10:00".into()),
+            home_team: self.game.home_team,
+            away_team: self.game.away_team,
+            home_score: Some(0),
+            away_score: Some(7),
+        }];
+        response(ProviderOutcome::Value(LiveScoreboard { games }), DURING)
+    }
+
+    async fn box_score(&self, game: &LiveGame, _: bool) -> ProviderResponse<LiveGameSnapshot> {
+        self.box_scores.fetch_add(1, Ordering::SeqCst);
+        let snapshot = in_progress(
+            game,
+            DURING,
+            Some(vec![runner_row(Some("ESPN-MACK"), "Mack Runner", 100)]),
+            None,
+        );
+        response(ProviderOutcome::Value(snapshot), DURING)
+    }
+}
+
+#[tokio::test]
+async fn the_coordinator_polls_the_live_slate_until_its_official_stats_publish() {
+    let nfl = fixture(DURING).await;
+    let provider = OneBoxScore::new(&nfl);
+    let box_scores = Arc::clone(&provider.box_scores);
+    let task = tokio::spawn(coordinator::run(
+        Arc::clone(&nfl.live.publisher),
+        provider,
+        Some(Duration::from_millis(10)),
+    ));
+
+    let mut revisions = nfl.subscribe();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while nfl
+            .snapshot()
+            .player_score(&slate_id(), &mack(), DURING)
+            .points
+            != Some(13.0)
+        {
+            revisions.changed().await.expect("publisher alive");
+        }
+    })
+    .await
+    .expect("the box score reaches the published snapshot");
+    let snapshot = nfl.snapshot();
+    assert_eq!(
+        snapshot.scored_games(&slate_id(), DURING)[0].home_score,
+        Some(7)
+    );
+    assert!(snapshot.slate_scores(&slate_id(), DURING).active);
+
+    seed_official_stats(&nfl).await;
+    nfl.rebuild_snapshot().await.expect("rebuild");
+    // Give the coordinator time to see the rebuild and drop its feeds.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let stopped_at = box_scores.load(Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        box_scores.load(Ordering::SeqCst),
+        stopped_at,
+        "polling stops once the slate is official"
+    );
+    assert_eq!(
+        nfl.snapshot().score_status(&slate_id(), DURING),
+        ScoreStatus::Official
+    );
+
+    task.abort();
+}
+
+#[tokio::test]
+async fn the_coordinator_leaves_an_upcoming_slate_alone() {
+    let before = datetime!(2026-10-04 16:00 UTC);
+    let nfl = fixture(before).await;
+    let task = tokio::spawn(coordinator::run(
+        Arc::clone(&nfl.live.publisher),
+        OneBoxScore::new(&nfl),
+        Some(Duration::from_millis(10)),
+    ));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        nfl.snapshot().live.is_none(),
+        "nothing starts before kickoff"
+    );
+    assert_eq!(
+        nfl.snapshot().score_status(&slate_id(), before),
+        ScoreStatus::Upcoming
+    );
+    task.abort();
+}

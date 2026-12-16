@@ -1,42 +1,37 @@
+//! Matches Tank01 box-score rows to GSIS ids: by ESPN id first, then by
+//! normalized name, team and position.
+
 use std::collections::{BTreeSet, HashMap};
 
-use nfl_data::{
-    EspnPlayerId, NflData, NflDataError, Player, SeasonWeek, TeamAbbr, WeeklyRosterEntry,
-};
+use nfl_model::NflPlayerId;
 
-use crate::entries::NflPlayerId;
-use crate::player_identity::{canonical_team, normalize_name};
+use crate::{EspnPlayerId, NflData, NflDataError, Player, SeasonWeek, TeamAbbr, WeeklyRosterEntry};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum IdentityMatch {
+pub(crate) enum IdentityMatch {
     Matched(NflPlayerId),
     Unresolved,
     Ambiguous(BTreeSet<NflPlayerId>),
 }
 
 #[derive(Debug, Clone)]
-pub struct IdentityRecord {
-    pub gsis_id: NflPlayerId,
-    pub name: String,
-    pub team: Option<TeamAbbr>,
-    pub position: Option<String>,
-    pub espn_ids: BTreeSet<String>,
-    pub normalized_names: BTreeSet<String>,
+pub(crate) struct IdentityRecord {
+    pub(crate) gsis_id: NflPlayerId,
+    pub(crate) team: Option<TeamAbbr>,
+    pub(crate) position: Option<String>,
+    pub(crate) espn_ids: BTreeSet<String>,
+    pub(crate) normalized_names: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct LiveIdentityIndex {
+pub(crate) struct LiveIdentityIndex {
     by_espn: HashMap<String, BTreeSet<NflPlayerId>>,
     by_name: HashMap<(String, String, String), BTreeSet<NflPlayerId>>,
     by_gsis: HashMap<NflPlayerId, IdentityRecord>,
 }
 
 impl LiveIdentityIndex {
-    pub fn empty() -> Self {
-        Self::default()
-    }
-
-    pub fn from_sources(players: &[Player], rosters: &[WeeklyRosterEntry]) -> Self {
+    pub(crate) fn from_sources(players: &[Player], rosters: &[WeeklyRosterEntry]) -> Self {
         let mut facts = HashMap::<NflPlayerId, IdentityFacts>::new();
         for player in players {
             let gsis_id = NflPlayerId(player.gsis_id.clone());
@@ -54,9 +49,7 @@ impl LiveIdentityIndex {
             facts.add_name(&roster.full_name);
             facts.add_espn(roster.espn_id.as_deref());
             facts.weekly = true;
-            facts
-                .weekly_teams
-                .insert(canonical_team(&roster.team).as_str().to_owned());
+            facts.weekly_teams.insert(roster.team.as_str().to_owned());
             if let Some(position) = roster.position.as_deref() {
                 facts.weekly_positions.insert(normalize_position(position));
             }
@@ -77,11 +70,10 @@ impl LiveIdentityIndex {
             };
             let record = IdentityRecord {
                 gsis_id: gsis_id.clone(),
-                name: facts.names.values().next().cloned().unwrap_or_default(),
                 team: team.and_then(|team| team.parse().ok()),
                 position,
                 espn_ids: facts.espn_ids,
-                normalized_names: facts.names.keys().cloned().collect(),
+                normalized_names: facts.names,
             };
             for espn_id in &record.espn_ids {
                 index
@@ -108,7 +100,7 @@ impl LiveIdentityIndex {
         index
     }
 
-    pub async fn build(
+    pub(crate) async fn build(
         nfl: &NflData,
         season_week: SeasonWeek,
         teams: &[TeamAbbr],
@@ -125,7 +117,7 @@ impl LiveIdentityIndex {
         Ok(Self::from_sources(&players, &rosters))
     }
 
-    pub fn resolve(
+    pub(crate) fn resolve(
         &self,
         espn_id: Option<&EspnPlayerId>,
         name: Option<&str>,
@@ -150,15 +142,16 @@ impl LiveIdentityIndex {
         }
     }
 
-    pub fn record(&self, gsis_id: &NflPlayerId) -> Option<&IdentityRecord> {
+    pub(crate) fn record(&self, gsis_id: &NflPlayerId) -> Option<&IdentityRecord> {
         self.by_gsis.get(gsis_id)
     }
 
-    pub fn scheduled_team(&self, gsis_id: &NflPlayerId) -> Option<&TeamAbbr> {
+    pub(crate) fn scheduled_team(&self, gsis_id: &NflPlayerId) -> Option<&TeamAbbr> {
         self.record(gsis_id).and_then(|record| record.team.as_ref())
     }
 
-    pub fn position(&self, gsis_id: &NflPlayerId) -> Option<&str> {
+    #[cfg(test)]
+    fn position(&self, gsis_id: &NflPlayerId) -> Option<&str> {
         self.record(gsis_id)
             .and_then(|record| record.position.as_deref())
     }
@@ -166,7 +159,7 @@ impl LiveIdentityIndex {
 
 #[derive(Default)]
 struct IdentityFacts {
-    names: std::collections::BTreeMap<String, String>,
+    names: BTreeSet<String>,
     espn_ids: BTreeSet<String>,
     global_teams: BTreeSet<String>,
     global_positions: BTreeSet<String>,
@@ -179,9 +172,7 @@ impl IdentityFacts {
     fn add_name(&mut self, name: &str) {
         let normalized = normalize_name(name);
         if !normalized.is_empty() {
-            self.names
-                .entry(normalized)
-                .or_insert_with(|| name.to_owned());
+            self.names.insert(normalized);
         }
     }
 
@@ -193,8 +184,7 @@ impl IdentityFacts {
 
     fn add_global_team(&mut self, team: Option<&TeamAbbr>) {
         if let Some(team) = team {
-            self.global_teams
-                .insert(canonical_team(team).as_str().to_owned());
+            self.global_teams.insert(team.as_str().to_owned());
         }
     }
 
@@ -217,10 +207,20 @@ fn normalize_position(position: &str) -> String {
     position.trim().to_ascii_uppercase()
 }
 
+pub(crate) fn normalize_name(name: &str) -> String {
+    name.to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == ' ')
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nfl_data::{Season, TeamAbbr, Week};
+    use crate::{Season, Week};
     fn player(gsis: &str, espn: Option<&str>, name: &str, team: &str, position: &str) -> Player {
         Player {
             gsis_id: gsis.into(),

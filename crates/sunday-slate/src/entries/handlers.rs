@@ -68,17 +68,19 @@ pub async fn events(
     Path(id): Path<i64>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, AppError> {
     let entry_id = EntryId(id);
-    let shutdown = state.live.shutdown_receiver();
-    if *shutdown.borrow() {
+    let shutdown = state.shutdown.subscribe();
+    if state.shutdown.is_triggered() {
         return Err(AppError::NotFound);
     }
     let entry = store::by_id(state.db.reader(), entry_id)
         .await?
         .ok_or(AppError::NotFound)?;
-    if !state.live.enabled() {
+    if !state.nfl.live_enabled() {
         return Err(AppError::NotFound);
     }
-    let revisions = state.live.subscribe(entry.slate_id);
+    let revisions = state.nfl.subscribe();
+    let seen = state.nfl.snapshot();
+    let slate_id = entry.slate_id;
 
     let view = service::page(&state, &user, entry_id).await?;
     let EntryView::Scored(mut page) = view else {
@@ -89,11 +91,13 @@ pub async fn events(
     }
     let mut previous_scores = HashMap::new();
     service::update_score_directions(&mut page, &mut previous_scores);
-    let initial = Event::default().data(render_fragment(page, entry_id.0)?);
+    let initial = Some(render_fragment(page, entry_id.0)?);
 
     let stream = stream::unfold(
         (
-            Some(initial),
+            initial,
+            String::new(),
+            seen,
             revisions,
             shutdown,
             state,
@@ -103,8 +107,10 @@ pub async fn events(
             false,
             previous_scores,
         ),
-        |(
+        move |(
             initial,
+            last_sent,
+            mut seen,
             mut revisions,
             mut shutdown,
             state,
@@ -114,14 +120,16 @@ pub async fn events(
             mut official_sent,
             mut previous_scores,
         )| async move {
-            if let Some(event) = initial {
+            if let Some(data) = initial {
                 if *shutdown.borrow() {
                     return None;
                 }
                 return Some((
-                    Ok(event),
+                    Ok(Event::default().data(data.clone())),
                     (
                         None,
+                        data,
+                        seen,
                         revisions,
                         shutdown,
                         state,
@@ -148,6 +156,11 @@ pub async fn events(
                             if result.is_err() || *shutdown.borrow() {
                                 return None;
                             }
+                            let latest = state.nfl.snapshot();
+                            if latest.same_scores(&seen, &slate_id) {
+                                continue;
+                            }
+                            seen = latest;
                             let view = match service::page(&state, &user, entry_id).await {
                                 Ok(view) => view,
                                 Err(error) => {
@@ -182,6 +195,11 @@ pub async fn events(
                         if result.is_err() || *shutdown.borrow() {
                             return None;
                         }
+                        let latest = state.nfl.snapshot();
+                        if latest.same_scores(&seen, &slate_id) {
+                            continue;
+                        }
+                        seen = latest;
                         let view = match service::page(&state, &user, entry_id).await {
                             Ok(view) => view,
                             Err(error) => {
@@ -222,11 +240,17 @@ pub async fn events(
                         if *shutdown.borrow() {
                             return None;
                         }
+                        // Revisions are global across slates, so most leave this page unchanged.
+                        if data == last_sent {
+                            continue;
+                        }
                         official_sent = is_official;
                         return Some((
-                            Ok(Event::default().data(data)),
+                            Ok(Event::default().data(data.clone())),
                             (
                                 None,
+                                data,
+                                seen,
                                 revisions,
                                 shutdown,
                                 state,

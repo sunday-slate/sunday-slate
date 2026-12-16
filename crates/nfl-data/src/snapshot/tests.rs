@@ -2,6 +2,7 @@
 
 use crate::salaries;
 use sqlx::{AssertSqlSafe, Error as SqlxError};
+use std::collections::HashSet;
 use std::slice;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -12,7 +13,7 @@ use time::OffsetDateTime;
 use time::macros::datetime;
 use utils::background::RunnerState;
 
-use super::{SalariedPlayers, Snapshot, select_current_slate_id};
+use super::{BaseSnapshot, SalariedPlayers, select_current_slate_id, select_live_slate_id};
 use crate::salaried_players::{SalariedPlayer, SalariedPlayersBySlot, WeeklyStats};
 use crate::scoring::{score_defense, score_player};
 use crate::slates::{self, Slate, SlateId};
@@ -338,7 +339,7 @@ async fn build_uses_the_configured_seasons_salaried_slates() {
             .is_some()
     );
 
-    let snapshot = Snapshot::build(&nfl).await.expect("build");
+    let snapshot = BaseSnapshot::build(&nfl).await.expect("build");
     let main_id = main_slate_id(SEASON);
 
     assert_eq!(
@@ -417,7 +418,7 @@ async fn games_for_slate_does_not_require_salaries() {
 #[tokio::test]
 async fn games_for_slate_is_empty_for_absent_slates() {
     let nfl = in_memory_fixture().await;
-    let snapshot = Snapshot::build(&nfl).await.expect("build");
+    let snapshot = BaseSnapshot::build(&nfl).await.expect("build");
 
     assert!(
         snapshot.games_for_slate(&main_slate_id(SEASON)).len() == 1,
@@ -434,7 +435,7 @@ async fn games_for_slate_is_empty_for_absent_slates() {
         "a stored slate outside the configured season has no games"
     );
     assert!(!snapshot.stats_available(&SlateId(-1)));
-    assert!(!Snapshot::default().stats_available(&main_slate_id(SEASON)));
+    assert!(!BaseSnapshot::default().stats_available(&main_slate_id(SEASON)));
 }
 
 #[tokio::test]
@@ -637,7 +638,7 @@ async fn player_attachments_distinguish_missing_and_zero_rows() {
     )
     .await
     .expect("seed stats");
-    let snapshot = Snapshot::build(&nfl).await.expect("build");
+    let snapshot = BaseSnapshot::build(&nfl).await.expect("build");
     let main_id = main_slate_id(SEASON);
     let attachment = |id: &str| {
         snapshot
@@ -674,7 +675,7 @@ async fn availability_requires_both_team_rows_but_not_every_player() {
     nfl.seed_week_stats_for_test(SEASON, &players, slice::from_ref(&row))
         .await
         .expect("seed one side");
-    let snapshot = Snapshot::build(&nfl).await.expect("build");
+    let snapshot = BaseSnapshot::build(&nfl).await.expect("build");
     assert!(!snapshot.stats_available(&main_id));
     let scored = snapshot
         .defense(&main_id, &TeamAbbr::KC)
@@ -695,7 +696,7 @@ async fn availability_requires_both_team_rows_but_not_every_player() {
     nfl.seed_week_stats_for_test(SEASON, &players, &[row, buf_week_stats(5)])
         .await
         .expect("seed both sides");
-    let snapshot = Snapshot::build(&nfl).await.expect("build");
+    let snapshot = BaseSnapshot::build(&nfl).await.expect("build");
     assert!(snapshot.stats_available(&main_id));
     assert!(
         snapshot
@@ -785,7 +786,7 @@ async fn availability_rejects_wrong_game_and_season_independently() {
         .await
         .expect("seed previous season with matching game IDs");
     assert!(
-        !Snapshot::build(&nfl)
+        !BaseSnapshot::build(&nfl)
             .await
             .unwrap()
             .stats_available(&main_id)
@@ -801,7 +802,7 @@ async fn availability_rejects_wrong_game_and_season_independently() {
             .await
             .unwrap();
         assert_eq!(
-            Snapshot::build(&nfl)
+            BaseSnapshot::build(&nfl)
                 .await
                 .unwrap()
                 .stats_available(&main_id),
@@ -820,10 +821,6 @@ async fn same_week_slates_become_available_independently() {
         season: SEASON,
         week: Week(13),
     };
-    // Midnight Eastern is 05:00 UTC here.
-    const THANKSGIVING_BUILD: OffsetDateTime = datetime!(2026-11-27 04:59 UTC);
-    const FRIDAY_BUILD: OffsetDateTime = datetime!(2026-11-27 05:00 UTC);
-    const FINISHED_BUILD: OffsetDateTime = datetime!(2026-11-30 05:00 UTC);
 
     let nfl = NflData::in_memory().await.expect("in-memory handle");
     let mut games = seeded_games();
@@ -891,7 +888,7 @@ async fn same_week_slates_become_available_independently() {
         .await
         .expect("populate slates");
 
-    let snapshot = Snapshot::build_at(&nfl, THANKSGIVING_BUILD)
+    let snapshot = BaseSnapshot::build(&nfl)
         .await
         .expect("build before week 12 salaries");
     assert_eq!(
@@ -955,9 +952,7 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
         .await
         .expect("seed both box scores but only the Sunday player stats");
 
-    let thursday = Snapshot::build_at(&nfl, THANKSGIVING_BUILD)
-        .await
-        .expect("thanksgiving build");
+    let thursday = BaseSnapshot::build(&nfl).await.expect("thanksgiving build");
     assert!(thursday.stats_available(&main_id));
     assert!(!thursday.stats_available(&thanksgiving_id));
     assert_eq!(
@@ -971,7 +966,7 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
     assert_eq!(
         thursday.current_slate().map(|slate| slate.id),
         Some(thanksgiving_id),
-        "Thursday Eastern selects Thanksgiving"
+        "the first slate without official stats is current"
     );
     assert!(
         thursday.slate(&week_5_id).is_some(),
@@ -1009,48 +1004,35 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
         "an earlier week is not annotated"
     );
 
-    let friday = Snapshot::build_at(&nfl, FRIDAY_BUILD)
-        .await
-        .expect("friday build");
-    assert_eq!(
-        friday.current_slate().map(|slate| slate.id),
-        Some(main_id),
-        "Friday Eastern selects the main slate"
-    );
-    assert_eq!(
-        thursday.current_slate().map(|slate| slate.id),
-        Some(thanksgiving_id),
-        "an earlier snapshot keeps the selection it published"
-    );
-
-    let finished = Snapshot::build_at(&nfl, FINISHED_BUILD)
-        .await
-        .expect("finished build");
-    assert_eq!(
-        finished.current_slate().map(|slate| slate.id),
-        Some(main_id),
-        "the latest week's last slate stays current after it finishes"
-    );
-
     nfl.seed_week_stats_for_test(SEASON, &players[..3], &teams)
         .await
         .expect("seed only one side of the Thanksgiving player stats");
-    let partial = Snapshot::build_at(&nfl, THANKSGIVING_BUILD).await.unwrap();
+    let partial = BaseSnapshot::build(&nfl).await.unwrap();
     assert!(partial.stats_available(&main_id));
     assert!(!partial.stats_available(&thanksgiving_id));
+    assert_eq!(
+        partial.current_slate().map(|slate| slate.id),
+        Some(thanksgiving_id),
+        "a slate stays current until its official stats publish"
+    );
 
     nfl.seed_week_stats_for_test(SEASON, &players, &teams)
         .await
         .expect("seed player stats for both games");
-    let scored = Snapshot::build_at(&nfl, THANKSGIVING_BUILD)
+    let scored = BaseSnapshot::build(&nfl)
         .await
         .expect("thanksgiving build with stats");
     assert!(scored.stats_available(&main_id));
     assert!(scored.stats_available(&thanksgiving_id));
     assert_eq!(
         scored.current_slate().map(|slate| slate.id),
+        Some(main_id),
+        "once every slate has official stats the week's last slate is current"
+    );
+    assert_eq!(
+        thursday.current_slate().map(|slate| slate.id),
         Some(thanksgiving_id),
-        "scores do not move the selection"
+        "an earlier snapshot keeps the selection it published"
     );
 }
 
@@ -1059,7 +1041,7 @@ async fn availability_and_scores_move_together_only_on_rebuild() {
     let nfl = in_memory_fixture().await;
     let main_id = main_slate_id(SEASON);
     let mack_id = NflPlayerId("00-MACK".into());
-    let scored = |snapshot: &Snapshot| {
+    let scored = |snapshot: &BaseSnapshot| {
         snapshot
             .player(&main_id, &mack_id)
             .and_then(|player| player.scored_stats.as_ref())
@@ -1153,16 +1135,49 @@ fn salaried(
 
 #[test]
 fn default_snapshot_has_no_current_week_or_current_slate() {
-    let snapshot = Snapshot::default();
+    let snapshot = BaseSnapshot::default();
     assert_eq!(snapshot.current_week_slates().count(), 0);
     assert!(snapshot.current_slate().is_none());
 }
 
 #[test]
+fn the_dev_feed_follows_the_latest_slate_kicked_off_by_its_clock() {
+    let at = |id, kickoff| Slate {
+        kickoff: Some(kickoff),
+        ..accessor_slate(id, "Week")
+    };
+    let slates = std::collections::BTreeMap::from([
+        (SlateId(1), at(1, datetime!(2026-10-04 17:00 UTC))),
+        (SlateId(2), at(2, datetime!(2026-10-08 00:15 UTC))),
+        (SlateId(3), at(3, datetime!(2026-10-11 17:00 UTC))),
+    ]);
+    let current = Some(SlateId(3));
+
+    assert_eq!(
+        select_live_slate_id(&slates, current, None),
+        current,
+        "production polls the current slate"
+    );
+    assert_eq!(
+        select_live_slate_id(&slates, current, Some(datetime!(2026-10-08 01:00 UTC))),
+        Some(SlateId(2)),
+        "the dev feed replays the latest kicked-off slate, not the unplayed current one"
+    );
+    assert_eq!(
+        select_live_slate_id(&slates, current, Some(datetime!(2026-10-01 12:00 UTC))),
+        None,
+        "nothing has kicked off yet"
+    );
+}
+
+#[test]
 fn current_slate_selection_scans_the_latest_week_in_id_order() {
-    let unfinished = datetime!(2026-10-04 16:00 UTC);
-    let finished = datetime!(2026-10-05 04:00 UTC);
-    let select = |slates: &[Slate], now| select_current_slate_id(slates.iter(), now);
+    let none = HashSet::new();
+    let first_scored = HashSet::from([SlateId(1)]);
+    let both_scored = HashSet::from([SlateId(1), SlateId(2)]);
+    let select = |slates: &[Slate], scored: &HashSet<SlateId>| {
+        select_current_slate_id(slates.iter(), scored)
+    };
     let unknown = |id| Slate {
         kickoff: None,
         ..accessor_slate(id, "Unknown")
@@ -1170,41 +1185,50 @@ fn current_slate_selection_scans_the_latest_week_in_id_order() {
     let known = |id| accessor_slate(id, "Week 5");
 
     assert_eq!(
-        select_current_slate_id(std::iter::empty(), unfinished),
+        select_current_slate_id(std::iter::empty(), &none),
         None,
         "an empty index has no current slate"
     );
 
-    assert_eq!(select(&[unknown(1)], unfinished), Some(SlateId(1)));
+    assert_eq!(select(&[unknown(1)], &none), Some(SlateId(1)));
 
     assert_eq!(
-        select(&[unknown(1), unknown(2)], unfinished),
+        select(&[unknown(1), unknown(2)], &none),
         Some(SlateId(2)),
         "two unknown kickoffs keep the greater id"
     );
 
     assert_eq!(
-        select(&[unknown(1), known(2)], unfinished),
+        select(&[unknown(1), known(2)], &none),
         Some(SlateId(2)),
         "an earlier unknown does not displace a known slate"
     );
 
     assert_eq!(
-        select(&[known(1), unknown(2)], unfinished),
+        select(&[known(1), unknown(2)], &none),
         Some(SlateId(1)),
         "a later unknown does not displace a known slate"
     );
-    assert_eq!(select(&[known(1), unknown(2)], finished), Some(SlateId(1)));
+    assert_eq!(
+        select(&[known(1), unknown(2)], &first_scored),
+        Some(SlateId(1)),
+        "an unknown kickoff never takes over"
+    );
 
     assert_eq!(
-        select(&[known(1), known(2)], unfinished),
+        select(&[known(1), known(2)], &none),
         Some(SlateId(1)),
-        "equal kickoffs select the smaller id while unfinished"
+        "the first slate without official stats is current"
     );
     assert_eq!(
-        select(&[known(1), known(2)], finished),
+        select(&[known(1), known(2)], &first_scored),
         Some(SlateId(2)),
-        "once all known slates finish the last id stays current"
+        "official stats hand the week to the next slate"
+    );
+    assert_eq!(
+        select(&[known(1), known(2)], &both_scored),
+        Some(SlateId(2)),
+        "once every slate has official stats the last id stays current"
     );
 }
 
@@ -1241,7 +1265,7 @@ fn players_for_slate_is_player_only_and_position_independent() {
         DfsPositionSlotType::Position(DfsPosition::Dst),
         vec![kc_dst],
     );
-    let mut snapshot = Snapshot::default();
+    let mut snapshot = BaseSnapshot::default();
     snapshot
         .slates
         .insert(slate_id, accessor_slate(slate_id.0, "Week 5"));
@@ -1349,7 +1373,7 @@ async fn latest_populated_week_uses_persisted_espn_links_for_injuries() {
         injury_entry(Some("ESPN-ZACK"), "Zack Back", InjuryDesignation::Doubtful),
         injury_entry(None, "Gamma Catch", InjuryDesignation::Questionable),
     ]));
-    let snapshot = Snapshot::build(&nfl).await.expect("build");
+    let snapshot = BaseSnapshot::build(&nfl).await.expect("build");
     assert_eq!(
         snapshot
             .player(&current, &NflPlayerId("00-MACK".into()))
@@ -1430,7 +1454,7 @@ async fn conflicting_designations_leave_the_player_unset() {
         ],
     ] {
         nfl.retain_injury_report_for_test(injury_report(entries));
-        let snapshot = Snapshot::build(&nfl).await.expect("build");
+        let snapshot = BaseSnapshot::build(&nfl).await.expect("build");
         assert_eq!(
             snapshot.player(&current, &mack).unwrap().injury,
             None,
@@ -1442,7 +1466,7 @@ async fn conflicting_designations_leave_the_player_unset() {
         row(InjuryDesignation::Out),
         row(InjuryDesignation::Out),
     ]));
-    let snapshot = Snapshot::build(&nfl).await.expect("build");
+    let snapshot = BaseSnapshot::build(&nfl).await.expect("build");
     assert_eq!(
         snapshot.player(&current, &mack).unwrap().injury,
         Some(InjuryDesignation::Out),

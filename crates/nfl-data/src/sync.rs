@@ -8,7 +8,7 @@ use nflverse_data::{Dataset, SyncEvent};
 use tracing::Instrument;
 
 use crate::slates::{self, Slate, SlateId};
-use crate::snapshot::Snapshot;
+use crate::snapshot::BaseSnapshot;
 use crate::store;
 use crate::store::player_link;
 use crate::{NflData, NflDataError, Season};
@@ -45,6 +45,7 @@ impl NflData {
         self.start_update_worker();
         self.start_injury_worker();
         self.start_injury_polling();
+        self.start_live_polling();
     }
 
     /// Stop future automatic task triggers without cancelling an active
@@ -53,6 +54,7 @@ impl NflData {
     pub fn stop_background_tasks(&self) {
         self.nflverse.stop_scheduler();
         self.stop_injury_polling();
+        self.stop_live_polling();
     }
 
     /// Spawn the notification task; the receiver is taken on the first call, so
@@ -216,7 +218,7 @@ impl NflData {
     /// [`Self::rebuild_snapshot`] with the publication lock already held.
     pub(crate) async fn build_and_publish(&self) -> Result<(), NflDataError> {
         let started = Instant::now();
-        let snapshot = match Snapshot::build(self).await {
+        let snapshot = match BaseSnapshot::build(self).await {
             Ok(snapshot) => snapshot,
             Err(error) => {
                 tracing::error!(
@@ -227,7 +229,7 @@ impl NflData {
                 return Err(error);
             }
         };
-        self.snapshot.store(Arc::new(snapshot));
+        self.live.publisher.publish_base(snapshot);
         self.espn_fill_publish_pending
             .store(false, Ordering::Relaxed);
         tracing::info!(

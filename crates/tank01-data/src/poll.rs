@@ -142,6 +142,7 @@ pub struct SlatePoller<P> {
     provider: Arc<P>,
     slate: LiveSlate,
     sink: EventSink,
+    poll_interval: Duration,
 }
 
 impl<P> SlatePoller<P>
@@ -158,7 +159,15 @@ where
             provider: Arc::new(provider),
             slate,
             sink: EventSink::new(sender),
+            poll_interval: POLL_INTERVAL,
         })
+    }
+
+    /// Replaces the Tank01 cadence, for providers that are not rate limited.
+    /// A zero interval becomes 1ms, since Tokio intervals panic on zero.
+    pub fn with_poll_interval(mut self, poll_interval: Duration) -> Self {
+        self.poll_interval = poll_interval.max(Duration::from_millis(1));
+        self
     }
 
     pub async fn run(self) -> Result<(), PollerError> {
@@ -166,6 +175,7 @@ where
             provider,
             slate,
             sink,
+            poll_interval,
         } = self;
         if sink.is_closed() {
             return Err(PollerError::SinkClosed);
@@ -177,10 +187,10 @@ where
             update_senders.push(updates);
             let provider = Arc::clone(&provider);
             let sink = sink.clone();
-            runners.spawn(run_game(provider, game, receiver, sink));
+            runners.spawn(run_game(provider, game, receiver, sink, poll_interval));
         }
 
-        let mut scoreboard_interval = time::interval(POLL_INTERVAL);
+        let mut scoreboard_interval = time::interval(poll_interval);
         scoreboard_interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let _ = scoreboard_interval.tick().await;
 
@@ -328,6 +338,7 @@ async fn run_game<P>(
     game: LiveGame,
     mut updates: mpsc::UnboundedReceiver<ScoreboardUpdate>,
     sink: EventSink,
+    cadence: Duration,
 ) -> Result<(), PollerError>
 where
     P: LiveScoreProvider + 'static,
@@ -399,8 +410,7 @@ where
             match updates.recv().await {
                 Some(update) if update.phase == LiveGamePhase::InProgress => {
                     active = true;
-                    let mut interval =
-                        time::interval_at(time::Instant::now() + POLL_INTERVAL, POLL_INTERVAL);
+                    let mut interval = time::interval_at(time::Instant::now() + cadence, cadence);
                     interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
                     let result = request_box(
                         &provider,

@@ -103,6 +103,8 @@ mod tests {
             github_api_base: server.uri(),
             refresh_interval: None,
             tank01: None,
+            live_dev_feed_tick: None,
+            now_override: None,
         })
         .await
         .unwrap();

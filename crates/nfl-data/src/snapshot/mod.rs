@@ -1,3 +1,4 @@
+use crate::live::identity::LiveIdentityIndex;
 use crate::salaried_players::{self, SalariedPlayer, SalariedPlayersBySlot};
 use crate::slates::{self, Slate, SlateId};
 use crate::store::player_link;
@@ -7,6 +8,12 @@ use nfl_model::{
 };
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
+use time::OffsetDateTime;
+
+mod scores;
+
+pub use scores::Snapshot;
 
 #[cfg(test)]
 mod tests;
@@ -110,10 +117,28 @@ async fn annotate_injuries(
     Ok(())
 }
 
-// Input is ordered by SlateId.
+/// Live polling follows the current slate. The dev feed replays played games,
+/// so it follows the latest slate kicked off by its (usually pinned) clock.
+fn select_live_slate_id(
+    slates: &BTreeMap<SlateId, Slate>,
+    current: Option<SlateId>,
+    dev_now: Option<OffsetDateTime>,
+) -> Option<SlateId> {
+    let Some(now) = dev_now else {
+        return current;
+    };
+    slates
+        .values()
+        .filter(|slate| slate.kickoff.is_some_and(|kickoff| kickoff <= now))
+        .max_by_key(|slate| (slate.kickoff, slate.id))
+        .map(|slate| slate.id)
+}
+
+// Input is ordered by SlateId. A slate stays current until its official stats
+// publish, so the hand-off to the next slate happens only on a rebuild.
 fn select_current_slate_id<'a>(
     slates: impl Iterator<Item = &'a Slate>,
-    now: time::OffsetDateTime,
+    stats_available: &HashSet<SlateId>,
 ) -> Option<SlateId> {
     let mut last_known = None;
     let mut greatest = None;
@@ -123,31 +148,32 @@ fn select_current_slate_id<'a>(
             continue;
         }
         last_known = Some(slate.id);
-        if !slate.finished(now) {
+        if !stats_available.contains(&slate.id) {
             return Some(slate.id);
         }
     }
     last_known.or(greatest)
 }
 
+/// Everything a rebuild publishes: slates, games, salaried players, official
+/// stats, injuries, and the live identity index for the current slate.
 #[derive(Debug, Default)]
-pub struct Snapshot {
+pub struct BaseSnapshot {
     slates: BTreeMap<SlateId, Slate>,
     current_week_slate_ids: Vec<SlateId>,
     current_slate_id: Option<SlateId>,
     games: HashMap<SlateId, Vec<Game>>,
     salaried_players: HashMap<SlateId, SalariedPlayers>,
     stats_available: HashSet<SlateId>,
+    /// The slate live polling targets; see [`select_live_slate_id`].
+    live_slate_id: Option<SlateId>,
+    live_identity: Option<Arc<LiveIdentityIndex>>,
 }
 
-impl Snapshot {
+impl BaseSnapshot {
     /// Build from the handle: the configured season's stored slates, then the
     /// salaried players that resolve for them.
     pub(crate) async fn build(nfl: &NflData) -> Result<Self, NflDataError> {
-        Self::build_at(nfl, time::OffsetDateTime::now_utc()).await
-    }
-
-    async fn build_at(nfl: &NflData, now: time::OffsetDateTime) -> Result<Self, NflDataError> {
         let all_slates: Vec<Slate> = slates::all(nfl).await?.into_iter().collect();
 
         // Every stored slate's games, resolved at build time; independent of
@@ -198,8 +224,26 @@ impl Snapshot {
             current_week_slate_ids
                 .iter()
                 .filter_map(|slate_id| slates.get(slate_id)),
-            now,
+            &stats_available,
         );
+
+        let live_slate_id = select_live_slate_id(&slates, current_slate_id, nfl.dev_live_now());
+        let live_identity = match live_slate_id.and_then(|id| slates.get(&id)) {
+            Some(slate) if nfl.live_enabled() => {
+                let mut teams = games
+                    .get(&slate.id)
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|game| [game.home_team, game.away_team])
+                    .collect::<Vec<_>>();
+                teams.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+                teams.dedup();
+                Some(Arc::new(
+                    LiveIdentityIndex::build(nfl, slate.season_week, &teams).await?,
+                ))
+            }
+            _ => None,
+        };
 
         Ok(Self {
             slates,
@@ -208,7 +252,19 @@ impl Snapshot {
             games,
             salaried_players: salaried,
             stats_available,
+            live_slate_id,
+            live_identity,
         })
+    }
+
+    pub(crate) fn live_slate(&self) -> Option<&Slate> {
+        self.live_slate_id
+            .as_ref()
+            .and_then(|slate_id| self.slates.get(slate_id))
+    }
+
+    pub(crate) fn live_identity(&self) -> Option<Arc<LiveIdentityIndex>> {
+        self.live_identity.clone()
     }
 
     /// Player and team stats cover both sides of every slate game in this publication.
@@ -229,7 +285,8 @@ impl Snapshot {
             .filter_map(|slate_id| self.slates.get(slate_id))
     }
 
-    /// Current slate, fixed at build time.
+    /// The first slate in the latest salaried week without official stats, or
+    /// that week's last slate once all have them. Fixed at build time.
     pub fn current_slate(&self) -> Option<&Slate> {
         self.current_slate_id
             .as_ref()

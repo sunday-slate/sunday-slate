@@ -2,16 +2,15 @@ use anyhow::Context;
 use axum::Router;
 use std::sync::Arc;
 use std::time::Duration;
-use tank01_data::{Tank01Client, Tank01Config};
 use tower_sessions::ExpiredDeletion;
 
 use crate::mail::Mailer;
 use crate::sessions;
+use crate::state::Shutdown;
 use crate::{AppState, Config, Db};
 pub struct App {
     pub router: Router,
     state: AppState,
-    tank01: Option<Tank01Client>,
 }
 
 impl App {
@@ -21,12 +20,6 @@ impl App {
     }
 
     pub async fn build_with_mailer(config: Config, mailer: Mailer) -> anyhow::Result<Self> {
-        let tank01 = config
-            .tank01_api_key
-            .clone()
-            .map(|key| Tank01Client::new(Tank01Config::new(key)))
-            .transpose()
-            .context("creating the Tank01 client")?;
         let db = Db::open(&config.database_url)
             .await
             .context("opening the application database")?;
@@ -48,15 +41,20 @@ impl App {
                 season: nfl_model::Season(config.season),
                 github_token: config.nflverse_github_token.clone(),
                 refresh_interval: config.nflverse_sync_interval(),
-                tank01: config.tank01_api_key.clone().map(Tank01Config::new),
+                tank01: config
+                    .tank01_api_key
+                    .clone()
+                    .map(nfl_data::Tank01Config::new),
+                live_dev_feed_tick: config
+                    .live_dev_feed
+                    .then(|| Duration::from_millis(config.live_dev_feed_tick_ms.max(1))),
+                now_override: config.now_override,
                 ..Default::default()
             })
             .await
             .context("connecting the NFL data store")?,
         );
         let avatar_runner = Arc::new(crate::avatars::AvatarFetchRunner::new());
-        let live_enabled = config.tank01_api_key.is_some() || config.live_dev_feed;
-        let live = Arc::new(crate::live::LiveContestHub::new(live_enabled));
 
         let state = AppState {
             db,
@@ -65,39 +63,32 @@ impl App {
             mailer,
             nfl,
             avatar_runner,
-            live,
+            shutdown: Shutdown::default(),
         };
 
         Ok(Self {
             state: state.clone(),
             router: crate::router::build(state, session_layer),
-            tank01,
         })
     }
 
     pub async fn serve(self, bind_addr: &str) -> anyhow::Result<()> {
-        let App {
-            router,
-            state,
-            tank01,
-        } = self;
+        let App { router, state } = self;
         let listener = tokio::net::TcpListener::bind(bind_addr).await?;
         tracing::info!("listening on http://{bind_addr}");
 
-        let coordinator_state = state.clone();
         let deletion_task = tokio::task::spawn({
             let state = state.clone();
             async move {
                 let _exit = TaskExitGuard {
                     task: "session_sweeper",
                 };
-                let live = state.live.clone();
                 match state
                     .sessions
                     .continuously_delete_expired(Duration::from_secs(3600))
                     .await
                 {
-                    Ok(()) if shutdown_signaled(&live) => {
+                    Ok(()) if state.shutdown.is_triggered() => {
                         tracing::info!("session sweeper stopped during shutdown")
                     }
                     Ok(()) => tracing::warn!("session sweeper returned unexpectedly"),
@@ -107,32 +98,17 @@ impl App {
                 }
             }
         });
-        let live_task = match tank01 {
-            Some(tank01) => Some(spawn_supervised(
-                "live_coordinator",
-                state.live.clone(),
-                crate::live::run_coordinator(coordinator_state.clone(), tank01),
-            )),
-            None if coordinator_state.config.live_dev_feed => Some(spawn_supervised(
-                "live_dev_feed",
-                state.live.clone(),
-                crate::live::dev_feed::run(coordinator_state.clone()),
-            )),
-            None => None,
-        };
-        let coordinator_task = Arc::new(tokio::sync::Mutex::new(live_task));
         state.nfl.start_background_tasks();
         let serve_result = axum::serve(listener, router)
             .with_graceful_shutdown(wait_for_shutdown_signal(
                 deletion_task.abort_handle(),
-                state.live.clone(),
-                Arc::clone(&coordinator_task),
+                state.shutdown.clone(),
                 state.nfl.clone(),
             ))
             .await;
 
         if serve_result.is_err() {
-            state.live.shutdown();
+            state.shutdown.trigger();
             deletion_task.abort();
             state.nfl.stop_background_tasks();
         }
@@ -143,25 +119,10 @@ impl App {
             Err(e) if e.is_cancelled() => tracing::info!("session sweeper aborted on shutdown"),
             Err(e) => return Err(e.into()),
         }
-        if let Some(task) = coordinator_task.lock().await.take() {
-            match task.await {
-                Ok(()) => {}
-                Err(e) if e.is_cancelled() => {
-                    tracing::info!("live coordinator aborted on shutdown")
-                }
-                Err(e) => return Err(e.into()),
-            }
-        }
-
         serve_result?;
         tracing::info!("shutdown complete");
         Ok(())
     }
-}
-
-/// Whether the live hub has broadcast shutdown.
-fn shutdown_signaled(live: &crate::live::LiveContestHub) -> bool {
-    *live.shutdown_receiver().borrow()
 }
 
 /// Logs a panic escaping a supervised task while it unwinds.
@@ -177,30 +138,9 @@ impl Drop for TaskExitGuard {
     }
 }
 
-/// Spawn a long-lived task, logging panics and unexpected returns.
-fn spawn_supervised<F>(
-    task: &'static str,
-    live: Arc<crate::live::LiveContestHub>,
-    future: F,
-) -> tokio::task::JoinHandle<()>
-where
-    F: Future<Output = ()> + Send + 'static,
-{
-    tokio::task::spawn(async move {
-        let _exit = TaskExitGuard { task };
-        future.await;
-        if shutdown_signaled(&live) {
-            tracing::info!(task, "background task stopped during shutdown");
-        } else {
-            tracing::warn!(task, "background task returned unexpectedly");
-        }
-    })
-}
-
 async fn wait_for_shutdown_signal(
     abort_handle: tokio::task::AbortHandle,
-    live: Arc<crate::live::LiveContestHub>,
-    coordinator_task: Arc<tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>>,
+    shutdown: Shutdown,
     nfl: Arc<nfl_data::NflData>,
 ) {
     let ctrl_c = async {
@@ -230,19 +170,9 @@ async fn wait_for_shutdown_signal(
     }
 
     tracing::info!("shutdown signal received, draining");
-    live.shutdown();
+    shutdown.trigger();
     abort_handle.abort();
     nfl.stop_background_tasks();
-    if let Some(task) = coordinator_task.lock().await.take() {
-        match task.await {
-            Ok(()) => {}
-            Err(error) if error.is_cancelled() => {
-                tracing::info!("live coordinator aborted on shutdown")
-            }
-            // A non-cancelled JoinError is a panic, already logged while unwinding.
-            Err(_) => {}
-        }
-    }
 }
 
 #[cfg(test)]

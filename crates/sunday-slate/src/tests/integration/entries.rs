@@ -1,14 +1,13 @@
 //! Entry details page: one entry's scored lineup, with access rules.
 
 use crate::entries::Lineup;
-use crate::live;
 use crate::standings::service as standings_service;
 use http::StatusCode;
 use nfl_data::{
     Game, PlayerWeekStats as NflPlayerWeekStats, Season, TeamAbbr,
     TeamWeekStats as NflTeamWeekStats,
 };
-use nfl_data::{Player, SeasonWeek, Week, slates::SlateId};
+use nfl_data::{Player, ScoreStatus, SeasonWeek, Week, slates::SlateId};
 use sqlx::SqlitePool;
 
 use std::{slice, sync::Arc};
@@ -978,7 +977,6 @@ async fn stored_results_reach_every_surface(pool: SqlitePool) {
 
 #[sqlx::test]
 async fn held_snapshot_keeps_its_results_across_record_changes(pool: SqlitePool) {
-    use crate::live::ContestScores;
     use crate::scoring::service as scoring_service;
 
     let (app, _mock) = app_at(&pool, KICKOFF).await;
@@ -1102,20 +1100,20 @@ async fn held_snapshot_keeps_its_results_across_record_changes(pool: SqlitePool)
         Arc::ptr_eq(&published, &app.nfl.snapshot()),
         "the unpublished change leaves availability alone"
     );
-    assert!(matches!(
-        live::load_contest_scores(&app.state(), slate)
-            .await
-            .unwrap(),
-        ContestScores::Official(_)
-    ));
+    assert_eq!(
+        app.nfl
+            .snapshot()
+            .score_status(&slate, app.state().now_eastern()),
+        ScoreStatus::Official
+    );
 
     upload_slate(&app, week1(), &[scheduled_game()], &stored_lineup_players()).await;
-    assert!(matches!(
-        live::load_contest_scores(&app.state(), slate)
-            .await
-            .unwrap(),
-        ContestScores::Unavailable
-    ));
+    assert_eq!(
+        app.nfl
+            .snapshot()
+            .score_status(&slate, app.state().now_eastern()),
+        ScoreStatus::Unavailable
+    );
     let list = app.get("/contests").await.text();
     let row = contest_list_row(&list, slate);
     assert!(
@@ -1131,12 +1129,12 @@ async fn held_snapshot_keeps_its_results_across_record_changes(pool: SqlitePool)
 
     seed_stored_results(&app, 150, 1, 200, 0, true).await;
     upload_slate(&app, week1(), &[scheduled_game()], &stored_lineup_players()).await;
-    assert!(matches!(
-        live::load_contest_scores(&app.state(), slate)
-            .await
-            .unwrap(),
-        ContestScores::Official(_)
-    ));
+    assert_eq!(
+        app.nfl
+            .snapshot()
+            .score_status(&slate, app.state().now_eastern()),
+        ScoreStatus::Official
+    );
     assert_stored_surfaces(
         &app,
         slate,

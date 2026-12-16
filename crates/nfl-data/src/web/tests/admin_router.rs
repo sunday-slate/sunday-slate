@@ -37,6 +37,8 @@ async fn server() -> (TestServer, MockServer) {
         github_api_base: upstream.uri(),
         refresh_interval: None,
         tank01: None,
+        live_dev_feed_tick: None,
+        now_override: None,
     })
     .await
     .unwrap();
@@ -96,6 +98,8 @@ async fn nflverse_setup_errors_are_generic_500_responses() {
         github_api_base: upstream.uri(),
         refresh_interval: None,
         tank01: None,
+        live_dev_feed_tick: None,
+        now_override: None,
     })
     .await
     .unwrap();
@@ -174,6 +178,8 @@ async fn nflverse_post_and_scheduled_refresh_are_single_flight() {
             github_api_base: upstream.uri(),
             refresh_interval: Some(interval),
             tank01: None,
+            live_dev_feed_tick: None,
+            now_override: None,
         })
         .await
         .unwrap(),

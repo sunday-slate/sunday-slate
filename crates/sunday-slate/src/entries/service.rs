@@ -5,18 +5,17 @@ use crate::injuries::{self, InjuryChip};
 use crate::{assets, avatars};
 #[cfg(test)]
 use nfl_data::DfsPosition;
-use nfl_data::Snapshot;
 use std::collections::HashMap;
 #[cfg(test)]
 use std::sync::Arc;
 #[cfg(test)]
 use time::macros::datetime;
 
-use nfl_data::salaried_players::{SalariedPlayer, WeeklyStats};
+use nfl_data::salaried_players::SalariedPlayer;
 use nfl_data::slates::SlateId;
 use nfl_data::{
-    Game, InjuryDesignation, LiveGamePhase, PlayerIdentity, PlayerWeekStats as NflPlayerWeekStats,
-    TeamAbbr,
+    Game, InjuryDesignation, LiveGamePhase, PickScore, PlayerIdentity,
+    PlayerWeekStats as NflPlayerWeekStats, SlateScores, TeamAbbr,
 };
 
 use crate::avatars::Avatars;
@@ -26,12 +25,11 @@ use crate::entries::store;
 use crate::entries::{Lineup, NflPlayerId, PlayerOrDefenseId, RosterSlot};
 use crate::fantasy_teams as fantasy_teams_module;
 use crate::fantasy_teams::store as fantasy_teams;
-use crate::live::{self, ContestScores, Coverage, LiveContestSnapshot};
+use crate::live::{self, Coverage};
 use crate::media::Media;
 use crate::scoring;
-use crate::scoring::service as scoring_service;
 use crate::{AppError, AppState, User};
-use nfl_data::scoring::{self as nfl_scoring, Score, ScoreLine, WeekStats};
+use nfl_data::scoring::{Score, ScoreLine};
 use time::OffsetDateTime;
 
 /// Which lineup page a viewer gets.
@@ -88,46 +86,16 @@ pub struct ScoreMeta {
     pub official: bool,
 }
 
-fn score_meta(
-    source: &ContestScores,
-    lineup: &Lineup,
-    entry_id: EntryId,
-    now: OffsetDateTime,
-    stream_eligible: bool,
-) -> ScoreMeta {
-    match source {
-        ContestScores::Official(_) => ScoreMeta {
-            coverage: Coverage::Complete,
-            events_url: None,
-            active: false,
-            delayed: false,
-            official: true,
-        },
-        ContestScores::Provisional(snapshot) => {
-            let total = live::score_live_lineup(lineup, snapshot, now);
-            let delayed = snapshot.is_delayed(now);
-            ScoreMeta {
-                coverage: total.coverage,
-                events_url: stream_eligible.then(|| format!("/entries/{}/events", entry_id.0)),
-                active: snapshot.has_active_game(),
-                delayed,
-                official: false,
-            }
+impl ScoreMeta {
+    /// The page's scoring state; `coverage` is the entry's own.
+    fn new(scores: SlateScores, coverage: Coverage, events_url: Option<String>) -> Self {
+        Self {
+            coverage,
+            events_url,
+            active: scores.active,
+            delayed: scores.delayed,
+            official: scores.status == nfl_data::ScoreStatus::Official,
         }
-        ContestScores::Upcoming => ScoreMeta {
-            coverage: Coverage::Unavailable,
-            events_url: None,
-            active: false,
-            delayed: false,
-            official: false,
-        },
-        ContestScores::Unavailable => ScoreMeta {
-            coverage: Coverage::Unavailable,
-            events_url: stream_eligible.then(|| format!("/entries/{}/events", entry_id.0)),
-            active: false,
-            delayed: true,
-            official: false,
-        },
     }
 }
 /// The nine scored lineup rows and their total.
@@ -590,103 +558,32 @@ fn top_stats_line(slot: RosterSlot, position: Option<&str>, stats: &NflPlayerWee
     parts.join(", ")
 }
 
-#[derive(Clone, Copy)]
-pub enum PickStats<'a> {
-    Raw(&'a WeekStats),
-    Stored {
-        snapshot: &'a Snapshot,
-        slate_id: SlateId,
-    },
-}
-
-#[derive(Default)]
-struct PickFacts {
-    team: Option<TeamAbbr>,
-    opponent: Option<TeamAbbr>,
-    top_stats: String,
-    score: Score,
-    // Distinguish a missing DST attachment from one with an empty scoring line.
-    present: bool,
-}
-
-fn player_facts(
-    stats: PickStats<'_>,
-    slot: RosterSlot,
-    id: &NflPlayerId,
-    position: Option<&str>,
-) -> PickFacts {
-    match stats {
-        PickStats::Raw(week) => match week.players.get(id) {
-            Some(row) => PickFacts {
-                team: Some(row.team),
-                opponent: row.opponent,
-                top_stats: top_stats_line(slot, position, row),
-                score: nfl_scoring::score_player(row),
-                present: true,
-            },
-            None => PickFacts::default(),
-        },
-        PickStats::Stored { snapshot, slate_id } => {
-            let value = PlayerOrDefenseId::Player(id.clone());
-            match stored_week(snapshot, slate_id, &value) {
-                Some((WeeklyStats::Player(row), score)) => PickFacts {
-                    team: Some(row.team),
-                    opponent: row.opponent,
-                    top_stats: top_stats_line(slot, position, row),
-                    score: score.clone(),
-                    present: true,
-                },
-                _ => PickFacts::default(),
-            }
+/// The collapsed row's headline: "Awaiting stats" without points, blank
+/// before kickoff, otherwise the pick's box score.
+fn pick_top_stats(slot: RosterSlot, position: Option<&str>, pick: &PickScore) -> String {
+    if pick.points.is_none() {
+        "Awaiting stats".into()
+    } else if pick.is_scheduled() {
+        String::new()
+    } else if slot == RosterSlot::Def {
+        if pick.has_stats {
+            or_dash(pick.score.stat_line())
+        } else {
+            String::new()
         }
+    } else {
+        pick.stats
+            .as_ref()
+            .map(|stats| top_stats_line(slot, position, stats))
+            .unwrap_or_default()
     }
 }
 
-fn defense_facts(stats: PickStats<'_>, team: TeamAbbr) -> PickFacts {
-    match stats {
-        PickStats::Raw(week) => match week.defenses.get(&team) {
-            Some(row) => PickFacts {
-                team: Some(row.team),
-                opponent: Some(row.opponent),
-                top_stats: String::new(),
-                score: nfl_scoring::score_defense(row),
-                present: true,
-            },
-            None => PickFacts::default(),
-        },
-        PickStats::Stored { snapshot, slate_id } => {
-            let value = PlayerOrDefenseId::Defense(team);
-            match stored_week(snapshot, slate_id, &value) {
-                Some((WeeklyStats::Defense(row), score)) => PickFacts {
-                    team: Some(row.team),
-                    opponent: Some(row.opponent),
-                    top_stats: String::new(),
-                    score: score.clone(),
-                    present: true,
-                },
-                _ => PickFacts::default(),
-            }
-        }
-    }
-}
-
-fn stored_week<'a>(
-    snapshot: &'a Snapshot,
-    slate_id: SlateId,
-    value: &PlayerOrDefenseId,
-) -> Option<(&'a WeeklyStats, &'a Score)> {
-    let scored = snapshot
-        .salaried_player(&slate_id, value)?
-        .scored_stats
-        .as_ref()?;
-    Some((&scored.stats, &scored.score))
-}
-
-#[allow(clippy::too_many_arguments)]
+/// One row per roster slot from the slot's score, defense last.
 pub fn build_picks<'a>(
     lineup: &Lineup,
     names: &HashMap<NflPlayerId, PlayerIdentity>,
-    stats: PickStats<'_>,
+    scores: &[(RosterSlot, PickScore)],
     slate: &[Game],
     salaried: impl Fn(&PlayerOrDefenseId) -> Option<&'a SalariedPlayer>,
     ownership: &Ownership,
@@ -695,10 +592,10 @@ pub fn build_picks<'a>(
     let mut rows: Vec<SlotRow> = lineup
         .player_slots()
         .into_iter()
-        .map(|(slot, id)| {
+        .zip(scores)
+        .map(|((slot, id), (_, pick))| {
             let known = names.get(id);
-            let facts = player_facts(stats, slot, id, known.and_then(|k| k.position.as_deref()));
-            let team = facts
+            let team = pick
                 .team
                 .map(|team| team.as_str().to_owned())
                 .or_else(|| known.and_then(|k| k.team.as_ref().map(|t| t.as_str().to_owned())));
@@ -707,126 +604,73 @@ pub fn build_picks<'a>(
                 Some(media) => Avatar::Headshot(media.url()),
                 None => Avatar::Silhouette,
             };
-            let points = Some(facts.score.total);
             let row = salaried(&value);
             SlotRow {
-                slot: slot.position_label(),
-                dom_id: slot.dom_id(),
                 name: known.map_or_else(|| id.as_ref().to_string(), |k| k.name.clone()),
                 avatar,
                 team: team.clone(),
                 kickoff: team.as_deref().and_then(|team| team_kickoff(slate, team)),
-                opponent: facts.opponent.map(|opponent| opponent.as_str().to_owned()),
                 game: team.as_deref().and_then(|t| game_line(slate, t)),
-                top_stats: facts.top_stats,
-                score: facts.score,
-                points,
-                score_direction: None,
-                score_delta: None,
-                coverage: Coverage::Complete,
-                phase: None,
-                period: None,
-                clock: None,
-                stale: false,
                 salary: row.map(|row| i64::from(row.salary)),
                 ownership: ownership.player(id),
                 injury: row.and_then(|row| row.injury),
+                ..SlotRow::scored(slot, known.and_then(|k| k.position.as_deref()), pick)
             }
         })
         .collect();
 
-    let facts = defense_facts(stats, lineup.def);
     let def_team = lineup.def.as_str().to_owned();
     let defense_id = PlayerOrDefenseId::Defense(lineup.def);
-    let top_stats = if facts.present {
-        or_dash(facts.score.stat_line())
-    } else {
-        String::new()
-    };
-    let points = Some(facts.score.total);
     let row = salaried(&defense_id);
-    rows.push(SlotRow {
-        slot: RosterSlot::Def.position_label(),
-        dom_id: RosterSlot::Def.dom_id(),
-        name: format!("{def_team} DST"),
-        avatar: Avatar::TeamLogo(
-            avatars
-                .get(&defense_id)
-                .map_or_else(|| SILHOUETTE.to_string(), |media| media.url()),
-        ),
-        team: Some(def_team.clone()),
-        kickoff: team_kickoff(slate, &def_team),
-        opponent: facts.opponent.map(|opponent| opponent.as_str().to_owned()),
-        game: game_line(slate, &def_team),
-        top_stats,
-        score: facts.score,
-        points,
-        score_direction: None,
-        score_delta: None,
-        coverage: Coverage::Complete,
-        phase: None,
-        period: None,
-        clock: None,
-        stale: false,
-        salary: row.map(|row| i64::from(row.salary)),
-        ownership: ownership.defense(&lineup.def),
-        injury: row.and_then(|row| row.injury),
-    });
+    if let Some((_, pick)) = scores.last() {
+        rows.push(SlotRow {
+            name: format!("{def_team} DST"),
+            avatar: Avatar::TeamLogo(
+                avatars
+                    .get(&defense_id)
+                    .map_or_else(|| SILHOUETTE.to_string(), |media| media.url()),
+            ),
+            team: Some(def_team.clone()),
+            kickoff: team_kickoff(slate, &def_team),
+            game: game_line(slate, &def_team),
+            salary: row.map(|row| i64::from(row.salary)),
+            ownership: ownership.defense(&lineup.def),
+            injury: row.and_then(|row| row.injury),
+            ..SlotRow::scored(RosterSlot::Def, None, pick)
+        });
+    }
 
-    let total = Some(rows.iter().map(|r| r.points.unwrap_or_default()).sum());
+    let total = live::sum_picks(scores.iter().map(|(_, pick)| pick)).points;
     Picks { rows, total }
 }
 
-pub(crate) fn apply_live_snapshot(
-    picks: &mut Picks,
-    lineup: &Lineup,
-    snapshot: &LiveContestSnapshot,
-    now: OffsetDateTime,
-) {
-    for ((slot, _), row) in lineup.player_slots().into_iter().zip(picks.rows.iter_mut()) {
-        apply_live_row(row, slot, lineup, snapshot, now);
-    }
-    if let Some(row) = picks.rows.last_mut() {
-        apply_live_row(row, RosterSlot::Def, lineup, snapshot, now);
-    }
-    picks.total = live::score_live_lineup(lineup, snapshot, now).points;
-}
-
-fn apply_live_row(
-    row: &mut SlotRow,
-    slot: RosterSlot,
-    lineup: &Lineup,
-    snapshot: &LiveContestSnapshot,
-    now: OffsetDateTime,
-) {
-    let status = live::score_live_slot(lineup, slot, snapshot, now);
-    row.points = if status.phase == Some(LiveGamePhase::Scheduled) {
-        None
-    } else {
-        status.total.points
-    };
-    row.coverage = status.total.coverage;
-    row.phase = status.phase;
-    row.period = status.period;
-    row.clock = status.clock;
-    row.stale = status.stale;
-    if status.total.points.is_none() {
-        row.score = Score::default();
-        row.top_stats = "Awaiting stats".into();
-    } else if status.phase == Some(LiveGamePhase::Scheduled) {
-        row.score = Score::default();
-        row.top_stats = String::new();
-    } else if slot == RosterSlot::Def
-        && row.coverage == Coverage::Partial
-        && let Some(stats) = snapshot.game_for_team(&lineup.def).and_then(|state| {
-            state
-                .defenses
-                .get(&crate::player_identity::canonical_team(&lineup.def))
-        })
-    {
-        row.opponent = Some(stats.opponent.as_str().to_owned());
-        row.score = nfl_scoring::score_live_defense(stats);
-        row.top_stats = or_dash(row.score.stat_line());
+impl SlotRow {
+    /// The row's scoring half; the caller fills in who the pick is.
+    fn scored(slot: RosterSlot, position: Option<&str>, pick: &PickScore) -> Self {
+        let game = pick.game.as_ref();
+        Self {
+            slot: slot.position_label(),
+            dom_id: slot.dom_id(),
+            name: String::new(),
+            avatar: Avatar::Silhouette,
+            team: None,
+            kickoff: None,
+            opponent: pick.opponent.map(|opponent| opponent.as_str().to_owned()),
+            game: None,
+            top_stats: pick_top_stats(slot, position, pick),
+            score: pick.score.clone(),
+            points: pick.points.filter(|_| !pick.is_scheduled()),
+            score_direction: None,
+            score_delta: None,
+            coverage: pick.coverage,
+            phase: game.map(|game| game.phase),
+            period: game.and_then(|game| game.period.clone()),
+            clock: game.and_then(|game| game.clock.clone()),
+            stale: pick.stale,
+            salary: None,
+            ownership: None,
+            injury: None,
+        }
     }
 }
 
@@ -864,22 +708,6 @@ fn score_direction(previous: f64, current: f64) -> Option<ScoreDirection> {
     } else {
         Some(ScoreDirection::Decrease)
     }
-}
-
-fn clear_live_scores(picks: &mut Picks) {
-    for row in &mut picks.rows {
-        row.score = Score::default();
-        row.points = None;
-        row.score_direction = None;
-        row.score_delta = None;
-        row.coverage = Coverage::Unavailable;
-        row.phase = None;
-        row.period = None;
-        row.clock = None;
-        row.stale = false;
-        row.top_stats = "Awaiting stats".into();
-    }
-    picks.total = None;
 }
 
 /// The owner's pre-kickoff lineup review: the scored page's skeleton carrying
@@ -1050,7 +878,6 @@ pub async fn page(state: &AppState, viewer: &User, id: EntryId) -> Result<EntryV
     let slate = snapshot_ref
         .slate(&entry.slate_id)
         .ok_or(AppError::NotFound)?;
-    let games = snapshot_ref.games_for_slate(&entry.slate_id);
     let contest_name = slate.name.clone();
     let now = state.now();
 
@@ -1084,30 +911,8 @@ pub async fn page(state: &AppState, viewer: &User, id: EntryId) -> Result<EntryV
 
     let (picks, rank, score) = if kicked_off {
         let ids = entry.lineup.player_ids().map(Clone::clone);
-        let source = live::load_contest_scores(state, entry.slate_id).await?;
-        let stream_eligible = live::stream_eligible(state, entry.slate_id, &source).await?;
-        let unsynced = WeekStats::default();
-        // Keep official scores, games, and salaries on the same publication.
-        let (stats, display_slate, roster) = match &source {
-            ContestScores::Official(official) => (
-                PickStats::Stored {
-                    snapshot: official,
-                    slate_id: entry.slate_id,
-                },
-                official.games_for_slate(&entry.slate_id).to_vec(),
-                official.as_ref(),
-            ),
-            ContestScores::Provisional(snapshot) => (
-                PickStats::Raw(&snapshot.stats),
-                snapshot.scored_games(),
-                snapshot_ref.as_ref(),
-            ),
-            ContestScores::Upcoming | ContestScores::Unavailable => (
-                PickStats::Raw(&unsynced),
-                games.to_vec(),
-                snapshot_ref.as_ref(),
-            ),
-        };
+        let scores = snapshot_ref.slate_scores(&entry.slate_id, now);
+        let stream_eligible = live::stream_eligible(state, &snapshot_ref, entry.slate_id);
         let names = state.nfl.identify(&ids).await?;
         let values: Vec<PlayerOrDefenseId> = entry
             .lineup
@@ -1119,46 +924,30 @@ pub async fn page(state: &AppState, viewer: &User, id: EntryId) -> Result<EntryV
         let contest_entries = store::by_contest(reader, entry.slate_id, entry.league_id).await?;
 
         let ownership = compute_ownership(contest_entries.iter().map(|e| &e.lineup));
+        let rank = contests::rank_entries(
+            &contest_entries,
+            &snapshot_ref,
+            entry.slate_id,
+            scores.status,
+            now,
+        )
+        .into_iter()
+        .find(|row| row.id == id)
+        .and_then(|row| row.rank);
 
-        let rank = match &source {
-            ContestScores::Official(official) => {
-                contests::rank_contest_entries(contests::entrants(&contest_entries, |lineup| {
-                    Some(scoring_service::lineup_total(
-                        lineup,
-                        official,
-                        entry.slate_id,
-                    ))
-                }))
-                .into_iter()
-                .find(|row| row.id == id)
-                .and_then(|row| row.rank)
-            }
-            ContestScores::Provisional(snapshot) => {
-                contests::rank_live_entries(&contest_entries, snapshot, now)
-                    .into_iter()
-                    .find(|row| row.id == id)
-                    .and_then(|row| row.rank)
-            }
-            ContestScores::Upcoming | ContestScores::Unavailable => None,
-        };
-
-        let mut picks = build_picks(
+        let pick_scores = live::lineup_picks(&snapshot_ref, entry.slate_id, &entry.lineup, now);
+        let picks = build_picks(
             &entry.lineup,
             &names,
-            stats,
-            &display_slate,
-            |value| roster.salaried_player(&entry.slate_id, value),
+            &pick_scores,
+            &snapshot_ref.scored_games(&entry.slate_id, now),
+            |value| snapshot_ref.salaried_player(&entry.slate_id, value),
             &ownership,
             &avatars,
         );
-        match &source {
-            ContestScores::Provisional(snapshot) => {
-                apply_live_snapshot(&mut picks, &entry.lineup, snapshot, now);
-            }
-            ContestScores::Unavailable => clear_live_scores(&mut picks),
-            ContestScores::Official(_) | ContestScores::Upcoming => {}
-        }
-        let score = score_meta(&source, &entry.lineup, id, now, stream_eligible);
+        let coverage = live::sum_picks(pick_scores.iter().map(|(_, pick)| pick)).coverage;
+        let events_url = stream_eligible.then(|| format!("/entries/{}/events", id.0));
+        let score = ScoreMeta::new(scores, coverage, events_url);
         (Some(picks), rank, score)
     } else {
         (
@@ -1190,8 +979,10 @@ pub async fn page(state: &AppState, viewer: &User, id: EntryId) -> Result<EntryV
 mod tests {
     use super::*;
     use crate::tests::factories;
+    use nfl_data::scoring::{WeekStats, score_defense, score_player};
     use nfl_data::{
-        Game, PlayerWeekStats as NflPlayerWeekStats, TeamAbbr, TeamWeekStats as NflTeamWeekStats,
+        Game, PlayerWeekStats as NflPlayerWeekStats, ScoreSource, TeamAbbr,
+        TeamWeekStats as NflTeamWeekStats,
     };
 
     fn lineup() -> Lineup {
@@ -1256,6 +1047,61 @@ mod tests {
         }]
     }
 
+    /// Official per-pick scores, as the snapshot reports them once stats publish.
+    fn official_picks(lineup: &Lineup, stats: &WeekStats) -> Vec<(RosterSlot, PickScore)> {
+        let official = |points: f64| PickScore {
+            points: Some(points),
+            coverage: Coverage::Complete,
+            score: Default::default(),
+            team: None,
+            opponent: None,
+            stats: None,
+            has_stats: false,
+            game: None,
+            stale: false,
+            minutes_remaining: 0.0,
+            source: Some(ScoreSource::Official),
+        };
+        let mut picks: Vec<_> = lineup
+            .player_slots()
+            .into_iter()
+            .map(|(slot, id)| {
+                let pick = match stats.players.get(id) {
+                    Some(row) => {
+                        let score = score_player(row);
+                        let points = score.total;
+                        PickScore {
+                            score,
+                            team: Some(row.team),
+                            opponent: row.opponent,
+                            stats: Some(row.clone()),
+                            has_stats: true,
+                            ..official(points)
+                        }
+                    }
+                    None => official(0.0),
+                };
+                (slot, pick)
+            })
+            .collect();
+        let defense = match stats.defenses.get(&lineup.def) {
+            Some(row) => {
+                let score = score_defense(row);
+                let points = score.total;
+                PickScore {
+                    score,
+                    team: Some(row.team),
+                    opponent: Some(row.opponent),
+                    has_stats: true,
+                    ..official(points)
+                }
+            }
+            None => official(0.0),
+        };
+        picks.push((RosterSlot::Def, defense));
+        picks
+    }
+
     /// The default page inputs, with each part overridable by a test.
     struct Fixture {
         names: HashMap<NflPlayerId, PlayerIdentity>,
@@ -1282,7 +1128,7 @@ mod tests {
             build_picks(
                 &lineup(),
                 &self.names,
-                PickStats::Raw(&self.stats),
+                &official_picks(&lineup(), &self.stats),
                 &slate(),
                 |_| None,
                 &self.ownership,

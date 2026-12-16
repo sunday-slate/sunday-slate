@@ -1,405 +1,94 @@
-use crate::{AppError, AppState};
-use nfl_data::{LiveGame, Snapshot};
-use std::collections::HashMap;
-use time::OffsetDateTime;
-#[cfg(test)]
-use time::macros::datetime;
-mod coordinator;
-pub(crate) mod dev_feed;
-pub mod identity;
-mod snapshot;
+//! Lineup scores summed over `nfl-data`'s per-pick scores, whatever their
+//! source, and the gate for live score streams.
 
-use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
-
-use nfl_data::{Game, LiveGamePhase, TeamAbbr};
-use tokio::sync::watch;
-
-use crate::live::identity::LiveIdentityIndex;
-use crate::live::snapshot::SnapshotReducer;
-use nfl_data::scoring::WeekStats;
 use nfl_data::slates::SlateId;
+use nfl_data::{GAME_REGULATION_MINUTES, PickScore, ScoreStatus, Snapshot};
+use time::OffsetDateTime;
 
-pub(crate) use coordinator::run_coordinator;
-pub use snapshot::{
-    LINEUP_REGULATION_MINUTES, LiveGameState, lineup_minutes_remaining, live_game,
-    score_live_lineup, score_live_slot, tank01_game_id,
-};
+use crate::AppState;
+use crate::entries::{Lineup, RosterSlot};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Coverage {
-    Complete,
-    Partial,
-    #[default]
-    Unavailable,
-}
+pub use nfl_data::Coverage;
 
-impl Coverage {
-    pub fn is_complete(self) -> bool {
-        self == Self::Complete
-    }
-}
+/// Full mark for one entry's meter: DEF counts and duplicate-game picks each
+/// count their game's minutes (9 slots × 60 regulation minutes).
+pub const LINEUP_REGULATION_MINUTES: f64 = 9.0 * GAME_REGULATION_MINUTES;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct LiveTotal {
+pub struct LineupScore {
     pub points: Option<f64>,
     pub coverage: Coverage,
+    pub minutes_remaining: f64,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct LiveSlotStatus {
-    pub total: LiveTotal,
-    pub phase: Option<LiveGamePhase>,
-    pub period: Option<String>,
-    pub clock: Option<String>,
-    pub stale: bool,
+/// One pick per roster slot, in roster order with the defense last.
+pub fn lineup_picks(
+    snapshot: &Snapshot,
+    slate: SlateId,
+    lineup: &Lineup,
+    now: OffsetDateTime,
+) -> Vec<(RosterSlot, PickScore)> {
+    let mut picks = lineup
+        .player_slots()
+        .into_iter()
+        .map(|(slot, id)| (slot, snapshot.player_score(&slate, id, now)))
+        .collect::<Vec<_>>();
+    picks.push((
+        RosterSlot::Def,
+        snapshot.defense_score(&slate, &lineup.def, now),
+    ));
+    picks
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LiveError {
-    Feed,
-    Identity,
+pub fn score_lineup(
+    snapshot: &Snapshot,
+    slate: SlateId,
+    lineup: &Lineup,
+    now: OffsetDateTime,
+) -> LineupScore {
+    sum_picks(
+        lineup_picks(snapshot, slate, lineup, now)
+            .iter()
+            .map(|(_, pick)| pick),
+    )
 }
 
-#[derive(Debug, Clone)]
-pub struct LiveContestSnapshot {
-    pub contest: SlateId,
-    pub games: Vec<Game>,
-    pub stats: WeekStats,
-    pub game_states: HashMap<String, LiveGameState>,
-    pub identity: Arc<LiveIdentityIndex>,
-    pub identity_outcomes: BTreeMap<String, identity::IdentityMatch>,
-    pub latest_error: Option<LiveError>,
-    pub revision: u64,
-}
-
-impl LiveContestSnapshot {
-    pub fn phase(&self) -> Option<LiveGamePhase> {
-        self.game_states
-            .values()
-            .map(|state| state.phase)
-            .max_by_key(|phase| match phase {
-                LiveGamePhase::Scheduled => 0,
-                LiveGamePhase::Unknown => 1,
-                LiveGamePhase::InProgress => 2,
-                LiveGamePhase::Final => 3,
-            })
-    }
-
-    pub fn score(&self, team: &TeamAbbr) -> Option<i32> {
-        self.game_states.values().find_map(|state| {
-            if state.game.home_team == *team {
-                state.home_score
-            } else if state.game.away_team == *team {
-                state.away_score
-            } else {
-                None
-            }
-        })
-    }
-}
-
-struct ContestRegistration {
-    games: Vec<Game>,
-    identity: Arc<LiveIdentityIndex>,
-    locked_at: Option<OffsetDateTime>,
-}
-
-struct HubState {
-    snapshots: HashMap<SlateId, Arc<LiveContestSnapshot>>,
-    reducers: HashMap<SlateId, SnapshotReducer>,
-    registrations: HashMap<SlateId, ContestRegistration>,
-    senders: HashMap<SlateId, watch::Sender<u64>>,
-    revisions: HashMap<SlateId, u64>,
-}
-
-struct HubInner {
-    enabled: bool,
-    state: Mutex<HubState>,
-    shutdown: watch::Sender<bool>,
-}
-
-#[derive(Clone)]
-pub struct LiveContestHub {
-    inner: Arc<HubInner>,
-}
-
-impl LiveContestHub {
-    pub fn new(enabled: bool) -> Self {
-        let (shutdown, _) = watch::channel(false);
-        Self {
-            inner: Arc::new(HubInner {
-                enabled,
-                state: Mutex::new(HubState {
-                    snapshots: HashMap::new(),
-                    reducers: HashMap::new(),
-                    registrations: HashMap::new(),
-                    senders: HashMap::new(),
-                    revisions: HashMap::new(),
-                }),
-                shutdown,
-            }),
+/// A total with a gap is partial; with nothing yet observed it is unknown.
+/// Scheduled picks add a known zero but observe nothing.
+pub fn sum_picks<'a>(picks: impl IntoIterator<Item = &'a PickScore>) -> LineupScore {
+    let mut points = 0.0;
+    let mut incomplete = false;
+    let mut observed = 0;
+    let mut minutes = 0.0;
+    for pick in picks {
+        points += pick.points.unwrap_or_default();
+        incomplete |= pick.coverage != Coverage::Complete;
+        if pick.points.is_some() && !pick.is_scheduled() {
+            observed += 1;
         }
+        minutes += pick.minutes_remaining;
     }
-
-    pub fn enabled(&self) -> bool {
-        self.inner.enabled
-    }
-
-    pub fn snapshot(&self, id: SlateId) -> Option<Arc<LiveContestSnapshot>> {
-        self.inner
-            .state
-            .lock()
-            .expect("live hub mutex poisoned")
-            .snapshots
-            .get(&id)
-            .cloned()
-    }
-
-    pub fn subscribe(&self, id: SlateId) -> watch::Receiver<u64> {
-        let mut state = self.inner.state.lock().expect("live hub mutex poisoned");
-        let revision = *state.revisions.entry(id).or_insert(0);
-        state
-            .senders
-            .entry(id)
-            .or_insert_with(|| watch::channel(revision).0)
-            .subscribe()
-    }
-
-    pub(crate) fn shutdown_receiver(&self) -> watch::Receiver<bool> {
-        self.inner.shutdown.subscribe()
-    }
-
-    pub fn shutdown(&self) {
-        self.inner.shutdown.send_replace(true);
-    }
-
-    pub(crate) fn rebase_contest(
-        &self,
-        id: SlateId,
-        games: Vec<Game>,
-        identity: Arc<LiveIdentityIndex>,
-        feeds: &[coordinator::FeedReplay],
-        now: OffsetDateTime,
-        locked: bool,
-    ) {
-        if !self.enabled() {
-            return;
-        }
-        let mut state = self.inner.state.lock().expect("live hub mutex poisoned");
-        let locked_at = state
-            .registrations
-            .get(&id)
-            .and_then(|registration| registration.locked_at)
-            .or_else(|| locked.then_some(now));
-        let unchanged = state.registrations.get(&id).is_some_and(|registration| {
-            registration.games == games && Arc::ptr_eq(&registration.identity, &identity)
-        });
-        if unchanged && feeds.is_empty() {
-            if let Some(registration) = state.registrations.get_mut(&id) {
-                registration.locked_at = locked_at;
-            }
-            let revision = *state.revisions.entry(id).or_insert(0);
-            state
-                .senders
-                .entry(id)
-                .or_insert_with(|| watch::channel(revision).0);
-            return;
-        }
-
-        let mut reducer = SnapshotReducer::new(id, games.clone(), identity.clone(), now);
-        for feed in feeds {
-            for event in feed.events() {
-                reducer.apply(&event, &feed.slate.games);
-            }
-            if feed.is_failed() {
-                reducer.fail(&feed.slate.games);
-            }
-        }
-        let mut snapshot = reducer.snapshot();
-        let changed = state.snapshots.get(&id).is_none_or(|current| {
-            current.games != snapshot.games
-                || current.stats.players != snapshot.stats.players
-                || current.stats.defenses != snapshot.stats.defenses
-                || current.game_states != snapshot.game_states
-                || current.identity_outcomes != snapshot.identity_outcomes
-                || current.latest_error != snapshot.latest_error
-                || !Arc::ptr_eq(&current.identity, &snapshot.identity)
-        });
-        state.registrations.insert(
-            id,
-            ContestRegistration {
-                games,
-                identity,
-                locked_at,
-            },
-        );
-        state.reducers.insert(id, reducer);
-        if !changed {
-            return;
-        }
-        let revision = next_revision(&mut state, id);
-        snapshot.revision = revision;
-        state.snapshots.insert(id, Arc::new(snapshot));
-        state
-            .senders
-            .entry(id)
-            .or_insert_with(|| watch::channel(revision).0)
-            .send_replace(revision);
-    }
-
-    pub(crate) fn publish_event(
-        &self,
-        id: SlateId,
-        event: &tank01_data::PollEvent,
-        feed_games: &[LiveGame],
-    ) {
-        let mut state = self.inner.state.lock().expect("live hub mutex poisoned");
-        let mut snapshot = {
-            let Some(reducer) = state.reducers.get_mut(&id) else {
-                return;
-            };
-            if !reducer.accepts_event(event) {
-                return;
-            }
-            reducer.apply(event, feed_games)
-        };
-        let revision = next_revision(&mut state, id);
-        snapshot.revision = revision;
-        state.snapshots.insert(id, Arc::new(snapshot));
-        if let Some(sender) = state.senders.get(&id) {
-            sender.send_replace(revision);
-        }
-    }
-
-    pub(crate) fn publish_feed_failure(&self, id: SlateId, feed_games: &[LiveGame]) {
-        let mut state = self.inner.state.lock().expect("live hub mutex poisoned");
-        let mut snapshot = {
-            let Some(reducer) = state.reducers.get_mut(&id) else {
-                return;
-            };
-            reducer.fail(feed_games);
-            reducer.snapshot()
-        };
-        let revision = next_revision(&mut state, id);
-        snapshot.revision = revision;
-        state.snapshots.insert(id, Arc::new(snapshot));
-        if let Some(sender) = state.senders.get(&id) {
-            sender.send_replace(revision);
-        }
-    }
-
-    pub(crate) fn notify(&self, id: SlateId) {
-        let mut state = self.inner.state.lock().expect("live hub mutex poisoned");
-        let revision = next_revision(&mut state, id);
-        state
-            .senders
-            .entry(id)
-            .or_insert_with(|| watch::channel(revision).0)
-            .send_replace(revision);
-    }
-}
-
-fn next_revision(state: &mut HubState, id: SlateId) -> u64 {
-    let revision = state.revisions.entry(id).or_insert(0);
-    *revision = revision.saturating_add(1);
-    *revision
-}
-
-#[derive(Debug, Clone)]
-pub enum ContestScores {
-    Upcoming,
-    Official(Arc<Snapshot>),
-    Provisional(Arc<LiveContestSnapshot>),
-    Unavailable,
-}
-
-pub async fn load_contest_scores(
-    state: &AppState,
-    contest: SlateId,
-) -> Result<ContestScores, AppError> {
-    let snapshot = state.nfl.snapshot();
-    let Some(slate) = snapshot.slate(&contest) else {
-        return Ok(ContestScores::Unavailable);
+    let (points, coverage) = match (incomplete, observed) {
+        (true, 0) => (None, Coverage::Unavailable),
+        (true, _) => (Some(points), Coverage::Partial),
+        (false, _) => (Some(points), Coverage::Complete),
     };
-    let games = snapshot.games_for_slate(&contest);
-    if !slate.locked(state.now()) {
-        if games.iter().any(|game| game.kickoff.is_none()) {
-            return Ok(ContestScores::Unavailable);
-        }
-        return Ok(ContestScores::Upcoming);
+    LineupScore {
+        points,
+        coverage,
+        minutes_remaining: f64::clamp(minutes, 0.0, LINEUP_REGULATION_MINUTES),
     }
-
-    if state.config.live_dev_feed
-        && let Some(snapshot) = state.live.snapshot(contest)
-    {
-        return Ok(ContestScores::Provisional(snapshot));
-    }
-
-    if snapshot.stats_available(&contest) {
-        return Ok(ContestScores::Official(snapshot));
-    }
-    Ok(state
-        .live
-        .snapshot(contest)
-        .map(ContestScores::Provisional)
-        .unwrap_or(ContestScores::Unavailable))
 }
 
-pub(crate) async fn stream_eligible(
-    state: &AppState,
-    contest: SlateId,
-    source: &ContestScores,
-) -> Result<bool, AppError> {
-    if !state.live.enabled() || matches!(source, ContestScores::Official(_)) {
-        return Ok(false);
-    }
-    let snapshot = state.nfl.snapshot();
-    let Some(slate) = snapshot.slate(&contest) else {
-        return Ok(false);
-    };
-    Ok(slate.locked(state.now()))
+/// Whether a page for `contest` should open a live score stream.
+pub(crate) fn stream_eligible(state: &AppState, snapshot: &Snapshot, contest: SlateId) -> bool {
+    let now = state.now();
+    state.nfl.live_enabled()
+        && snapshot.score_status(&contest, now) != ScoreStatus::Official
+        && snapshot
+            .slate(&contest)
+            .is_some_and(|slate| slate.locked(now))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::tests::factories;
-
-    /// Registrations and revisions are keyed by SlateId: publishing one
-    /// slate's snapshot leaves another slate's subscriber untouched.
-    #[test]
-    fn hub_snapshots_and_revisions_are_isolated_by_slate_id() {
-        let hub = LiveContestHub::new(true);
-        let one = SlateId(20260011);
-        let two = SlateId(20260021);
-        let game = factories::game_at("2026_01_BUF_KC", 1, datetime!(2026-09-13 17:00 UTC));
-        let identity = Arc::new(LiveIdentityIndex::from_sources(&[], &[]));
-
-        let one_revisions = hub.subscribe(one);
-        let two_revisions = hub.subscribe(two);
-        hub.rebase_contest(
-            one,
-            vec![game],
-            identity,
-            &[],
-            datetime!(2026-09-13 18:00 UTC),
-            true,
-        );
-
-        assert!(hub.snapshot(one).is_some(), "the published slate registers");
-        assert!(hub.snapshot(two).is_none(), "the other slate is untouched");
-        assert!(one_revisions.has_changed().unwrap());
-        assert!(
-            !two_revisions.has_changed().unwrap(),
-            "subscriber isolation"
-        );
-
-        hub.notify(one);
-        assert!(one_revisions.has_changed().unwrap());
-        assert!(
-            !two_revisions.has_changed().unwrap(),
-            "a revision for one slate never wakes another"
-        );
-    }
-}
+mod tests;
