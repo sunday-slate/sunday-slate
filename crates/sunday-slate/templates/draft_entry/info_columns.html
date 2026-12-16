@@ -24,7 +24,7 @@
 </div>
 {% endmacro %}
 
-{# Two info lines: game over kickoff, then FPPG and GP. #}
+{# Two info lines: game over kickoff, then projection, FPPG and GP. #}
 {% macro info_columns(info) %}
 <div class="mt-1 flex items-end gap-4">
   <div class="min-w-0 flex-1">
@@ -39,6 +39,10 @@
     <div class="truncate text-[11px] text-base-content/50">
       {% if let Some(kickoff) = info.kickoff() %}{{ kickoff }}{% else %}—{% endif %}
     </div>
+  </div>
+  <div class="text-right">
+    <div class="text-sm tabular-nums text-base-content/80">{{ info.projected_str() }}</div>
+    <div class="text-[11px] text-base-content/50">Proj</div>
   </div>
   <div class="text-right">
     <div class="text-sm tabular-nums text-base-content/80">{{ info.fppg_str() }}</div>

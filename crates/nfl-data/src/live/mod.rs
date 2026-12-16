@@ -81,6 +81,10 @@ pub struct GameClock {
 pub struct PickScore {
     /// `None` while the pick's points cannot be known.
     pub points: Option<f64>,
+    /// The pick's projected final points: the pregame projection before its
+    /// game, its points once the game is final, and in between its points so
+    /// far plus an estimate of the rest. `None` without any of these.
+    pub projected_points: Option<f64>,
     pub coverage: Coverage,
     /// The scoring breakdown behind `points`; empty without a box score.
     pub score: Score,
@@ -99,9 +103,10 @@ pub struct PickScore {
 }
 
 impl PickScore {
-    pub(crate) fn unavailable() -> Self {
+    pub(crate) fn unavailable(projected_points: Option<f64>) -> Self {
         Self {
             points: None,
+            projected_points,
             coverage: Coverage::Unavailable,
             score: Score::default(),
             team: None,

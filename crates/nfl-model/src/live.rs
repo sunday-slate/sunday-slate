@@ -86,6 +86,10 @@ pub struct LivePlayerStats {
     pub passing_yards: i32,
     pub rushing_yards: i32,
     pub receiving_yards: i32,
+    /// The provider's own fantasy points so far, without yardage bonuses.
+    pub fantasy_points: Option<f64>,
+    /// The provider's projected final fantasy points, on the same scoring.
+    pub fantasy_points_projection: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

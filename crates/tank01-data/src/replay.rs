@@ -14,6 +14,7 @@ use crate::{
     capture::{
         CaptureError, LineEnvelope, Manifest, SCHEMA_VERSION, game_file_name, read_manifest,
     },
+    client::LIVE_PROJECTION_QUERY,
     normalize,
     poll::{
         EVERY_FIFTH_PLAY_BY_PLAY, FINAL_FOLLOWUP_INTERVAL_SECONDS, FINAL_FOLLOWUPS,
@@ -116,13 +117,14 @@ impl Replay {
                     changed,
                     ..
                 } => {
-                    validate_request(
-                        stored,
-                        request,
-                        "getNFLBoxScore",
-                        box_score_query(game, *play_by_play),
-                        &mut mismatches,
-                    );
+                    let mut expected = box_score_query(game, *play_by_play);
+                    // Captures from before live projections lack those parameters.
+                    if !request.query.contains_key("liveProjections") {
+                        expected.retain(|key, _| {
+                            !LIVE_PROJECTION_QUERY.iter().any(|(param, _)| param == key)
+                        });
+                    }
+                    validate_request(stored, request, "getNFLBoxScore", expected, &mut mismatches);
                     match game_by_tank01_id.get(game.tank01_game_id.as_str()) {
                         Some(manifest_game) => {
                             if manifest_game.game_id != game.game_id {

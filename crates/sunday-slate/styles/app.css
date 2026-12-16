@@ -102,25 +102,28 @@ details.dropdown:not([open]) > .dropdown-content {
 }
 .pick-pts-whole { font-size: 24px; }
 .pick-pts-dec { font-size: 14px; }
+.pick-pts-meta { position: relative; display: block; margin-top: 4px;
+  font-size: 12px; font-weight: 600; line-height: 1.2; }
+.pick-pts-proj { display: block; }
 @keyframes score-delta {
   0%, 65% { color: var(--score-flash-color); opacity: 1; }
   100% { color: inherit; opacity: 0; }
 }
-.pick-pts-delta { display: block; min-height: 14px; font-size: 12px; text-align: right; }
+@keyframes proj-return {
+  0%, 65% { opacity: 0; }
+  100% { opacity: 1; }
+}
+.pick-pts-delta { display: block; font-size: 12px; line-height: 1.2; text-align: right; }
+.pick-pts-meta:has(.pick-pts-proj) .pick-pts-delta { position: absolute; top: 0; right: 0; }
+.pick-pts-meta:has(.pick-pts-proj):has(.pick-pts-delta:not(:empty)) .pick-pts-proj {
+  animation: proj-return 1500ms ease-out; }
 .pick-pts-delta.score-flash-increase,
-.pick-pts-delta.score-flash-decrease { animation: score-delta 700ms ease-out forwards; }
+.pick-pts-delta.score-flash-decrease { animation: score-delta 1500ms ease-out forwards; }
 @media (prefers-reduced-motion: reduce) {
   .pick-pts-delta.score-flash-increase,
   .pick-pts-delta.score-flash-decrease { animation: none; }
+  .pick-pts-meta:has(.pick-pts-proj):has(.pick-pts-delta:not(:empty)) .pick-pts-proj {
+    opacity: 0; animation: none; }
 }
 .pick-panel { display: grid; grid-template-columns: auto auto 1fr;
   gap: 0 28px; padding: 2px 16px 16px; align-items: start; }
-
-/* Contest-entry "minutes remaining" fill bar, re-rendered per SSE frame. */
-.minutes-meter { width: 1.5rem; height: 3px; border-radius: 9999px;
-  background: var(--color-base-300); overflow: hidden; }
-.minutes-meter-fill { height: 100%; border-radius: inherit;
-  background: var(--color-success); transition: width 400ms ease; }
-.minutes-meter--warn .minutes-meter-fill { background: var(--color-warning); }
-.minutes-meter--low  .minutes-meter-fill { background: var(--color-error); }
-@media (prefers-reduced-motion: reduce) { .minutes-meter-fill { transition: none; } }

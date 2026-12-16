@@ -7,6 +7,8 @@ use nfl_model::{
 use serde_json::{Map, Value};
 use time::{Date, OffsetDateTime};
 
+use crate::projections::as_number;
+
 const PLAYER_ID_KEYS: &[&str] = &["playerID", "playerId", "espnID", "espnId", "espn_id", "id"];
 const PLAYER_NAME_KEYS: &[&str] = &["longName", "fullName", "playerName", "name"];
 const PLAYER_TEAM_KEYS: &[&str] = &["team", "teamAbv", "teamAbbr", "teamName", "abbreviation"];
@@ -842,6 +844,10 @@ fn normalize_player(
             Some(&["yards", "yds"]),
             "receiving_yards",
         )?,
+        fantasy_points: object.get("fantasyPoints").and_then(as_number),
+        fantasy_points_projection: object
+            .get("fantasyPoints_liveProjection")
+            .and_then(as_number),
     })
 }
 
@@ -1578,6 +1584,11 @@ fn team_label_for_game(value: &str, game: &LiveGame) -> TeamAbbr {
     }
 }
 
+/// A Tank01 team code (`WSH`, `LAR`, ...) as our team.
+pub(crate) fn tank01_team(value: &str) -> Option<TeamAbbr> {
+    canonical_team(value)?.parse().ok()
+}
+
 fn canonical_team(value: &str) -> Option<&'static str> {
     let normalized = normalize_key(value).to_ascii_uppercase();
     match normalized.as_str() {
@@ -1665,7 +1676,7 @@ fn display_value(value: &Value) -> Result<String, NormalizeError> {
     }
 }
 
-fn display_value_opt(value: &Value) -> Option<String> {
+pub(crate) fn display_value_opt(value: &Value) -> Option<String> {
     display_value(value)
         .ok()
         .filter(|value| !value.trim().is_empty())
@@ -2185,6 +2196,50 @@ mod tests {
         assert_eq!(defense.opponent, TeamAbbr::SF);
         assert_eq!(defense.interceptions, 1);
     }
+    #[test]
+    fn normalizes_tank01_fantasy_points_and_live_projections() {
+        let game = LiveGame {
+            game_id: "2026_15_ATL_CLE".into(),
+            tank01_game_id: "20261213_ATL@CLE".into(),
+            season_week: nfl_model::SeasonWeek {
+                season: Season(2026),
+                week: Week(15),
+            },
+            kickoff: Some(datetime!(2026-12-13 13:00:00 -05:00)),
+            home_team: TeamAbbr::CLE,
+            away_team: TeamAbbr::ATL,
+        };
+        let player = |snapshot: &LiveGameSnapshot, espn_id: &str| {
+            snapshot
+                .players
+                .iter()
+                .flatten()
+                .find(|player| player.espn_id == Some(EspnPlayerId(espn_id.into())))
+                .cloned()
+                .expect("player row")
+        };
+        for line in include_str!("../tests/fixtures/tank01_box_projection_bodies.ndjson").lines() {
+            let record: Value = serde_json::from_str(line).unwrap();
+            let snapshot =
+                normalize_box_score(&record["body"], &game, datetime!(2026-12-13 21:00 UTC))
+                    .unwrap();
+            match record["kind"].as_str().unwrap() {
+                "final" => {
+                    assert_eq!(snapshot.phase, LiveGamePhase::Final);
+                    let london = player(&snapshot, "4426502");
+                    assert_eq!(london.receiving_yards, 126);
+                    assert_eq!(london.fantasy_points, Some(22.6));
+                    assert_eq!(
+                        london.fantasy_points_projection,
+                        Some(22.6),
+                        "a final game projects its actual points"
+                    );
+                }
+                kind => panic!("unexpected fixture kind {kind}"),
+            }
+        }
+    }
+
     #[test]
     fn normalizes_trimmed_synthetic_tank01_capture() {
         let mut game = game();

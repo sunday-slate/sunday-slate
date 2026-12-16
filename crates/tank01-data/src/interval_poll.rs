@@ -1,7 +1,9 @@
-use std::sync::Mutex;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use nfl_model::{InjuryReport, ProviderOutcome, ProviderResponse};
+use nfl_model::{InjuryReport, ProjectionReport, ProviderOutcome, ProviderResponse, SeasonWeek};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
@@ -10,15 +12,66 @@ use tracing::Instrument;
 use crate::client::Tank01Client;
 
 const INJURY_POLL_INTERVAL: Duration = Duration::from_secs(300);
+const PROJECTION_POLL_INTERVAL: Duration = Duration::from_secs(30 * 60);
 
-pub struct InjuryPoller {
-    client: Tank01Client,
-    reports: mpsc::UnboundedSender<ProviderResponse<InjuryReport>>,
+type Fetch<T> = Arc<
+    dyn Fn() -> Pin<Box<dyn Future<Output = Option<ProviderResponse<T>>> + Send>> + Send + Sync,
+>;
+
+/// Polls one Tank01 endpoint on a fixed interval while enabled, sending each
+/// response to a channel.
+pub struct IntervalPoller<T> {
+    job: &'static str,
+    interval: Duration,
+    fetch: Fetch<T>,
+    reports: mpsc::UnboundedSender<ProviderResponse<T>>,
     enabled: watch::Sender<bool>,
     worker: Mutex<Option<JoinHandle<()>>>,
 }
 
-impl Drop for InjuryPoller {
+pub type InjuryPoller = IntervalPoller<InjuryReport>;
+pub type ProjectionPoller = IntervalPoller<ProjectionReport>;
+
+impl InjuryPoller {
+    /// Polls current injuries every five minutes. Does not spawn until [`Self::start`].
+    pub fn new(
+        client: Tank01Client,
+        reports: mpsc::UnboundedSender<ProviderResponse<InjuryReport>>,
+    ) -> Self {
+        IntervalPoller::with_fetch(
+            "tank01_injuries",
+            INJURY_POLL_INTERVAL,
+            reports,
+            move || {
+                let client = client.clone();
+                async move { Some(client.current_injuries().await) }
+            },
+        )
+    }
+}
+
+impl ProjectionPoller {
+    /// Polls the week `week` names every 30 minutes, and skips a tick while it
+    /// names none. Does not spawn until [`Self::start`].
+    pub fn new(
+        client: Tank01Client,
+        week: watch::Receiver<Option<SeasonWeek>>,
+        reports: mpsc::UnboundedSender<ProviderResponse<ProjectionReport>>,
+    ) -> Self {
+        IntervalPoller::with_fetch(
+            "tank01_projections",
+            PROJECTION_POLL_INTERVAL,
+            reports,
+            move || {
+                let client = client.clone();
+                let week = *week.borrow();
+                async move { Some(client.weekly_projections(week?).await) }
+            },
+        )
+    }
+}
+
+impl<T> Drop for IntervalPoller<T> {
     fn drop(&mut self) {
         if let Some(worker) = self
             .worker
@@ -31,15 +84,22 @@ impl Drop for InjuryPoller {
     }
 }
 
-impl InjuryPoller {
-    /// Does not spawn until [`Self::start`].
-    pub fn new(
-        client: Tank01Client,
-        reports: mpsc::UnboundedSender<ProviderResponse<InjuryReport>>,
-    ) -> Self {
+impl<T: Send + 'static> IntervalPoller<T> {
+    fn with_fetch<F, Fut>(
+        job: &'static str,
+        interval: Duration,
+        reports: mpsc::UnboundedSender<ProviderResponse<T>>,
+        fetch: F,
+    ) -> Self
+    where
+        F: Fn() -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Option<ProviderResponse<T>>> + Send + 'static,
+    {
         let (enabled, _) = watch::channel(false);
         Self {
-            client,
+            job,
+            interval,
+            fetch: Arc::new(move || Box::pin(fetch())),
             reports,
             enabled,
             worker: Mutex::new(None),
@@ -70,6 +130,11 @@ impl InjuryPoller {
         !was_enabled
     }
 
+    /// Fetch now and restart the interval, if polling is enabled.
+    pub fn poll_now(&self) {
+        self.enabled.send_if_modified(|enabled| *enabled);
+    }
+
     /// Disable future triggers. An active request and its send finish, and the
     /// worker stays alive for a later start.
     pub fn stop(&self) -> bool {
@@ -81,10 +146,12 @@ impl InjuryPoller {
     }
 
     fn spawn_worker(&self) -> JoinHandle<()> {
-        let client = self.client.clone();
+        let job = self.job;
+        let period = self.interval;
+        let fetch = Arc::clone(&self.fetch);
         let reports = self.reports.clone();
         let mut enabled = self.enabled.subscribe();
-        let span = tracing::info_span!(parent: None, "tank01_injury_poller");
+        let span = tracing::info_span!(parent: None, "tank01_poller", job);
         tokio::spawn(
             async move {
                 let mut interval: Option<tokio::time::Interval> = None;
@@ -103,7 +170,7 @@ impl InjuryPoller {
                     }
 
                     let tick = interval.get_or_insert_with(|| {
-                        let mut interval = tokio::time::interval(INJURY_POLL_INTERVAL);
+                        let mut interval = tokio::time::interval(period);
                         interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
                         interval
                     });
@@ -125,41 +192,36 @@ impl InjuryPoller {
 
                     // Stop must not cancel an in-flight fetch.
                     let response = async {
-                        tracing::info!("tank01 injury poll started");
-                        let response = client.current_injuries().await;
+                        let response = fetch().await?;
                         match &response.outcome {
-                            ProviderOutcome::Value(report) => tracing::info!(
+                            ProviderOutcome::Value(_) => tracing::info!(
                                 outcome = "value",
                                 duration_ms = response.elapsed_ms,
                                 http_status = ?response.http_status,
-                                entries = report.entries.len(),
-                                report_date = ?report.report_date,
-                                "tank01 injury poll completed"
+                                "tank01 poll completed"
                             ),
                             ProviderOutcome::Pregame { message } => tracing::info!(
                                 outcome = "pregame",
                                 duration_ms = response.elapsed_ms,
                                 http_status = ?response.http_status,
-                                entries = 0,
                                 message = %message,
-                                "tank01 injury poll completed"
+                                "tank01 poll completed"
                             ),
                             ProviderOutcome::Error(error) => tracing::warn!(
                                 outcome = "error",
                                 duration_ms = response.elapsed_ms,
                                 http_status = ?response.http_status,
                                 error = %error,
-                                "tank01 injury poll failed"
+                                "tank01 poll failed"
                             ),
                         }
-                        response
+                        Some(response)
                     }
-                    .instrument(tracing::info_span!(
-                        "background_job",
-                        job = "tank01_injuries"
-                    ))
+                    .instrument(tracing::info_span!("background_job", job))
                     .await;
-                    if reports.send(response).is_err() {
+                    if let Some(response) = response
+                        && reports.send(response).is_err()
+                    {
                         return;
                     }
                 }
@@ -183,6 +245,7 @@ mod tests {
 
     use super::*;
     use crate::config::Tank01Config;
+    use nfl_model::{Season, Week};
 
     fn client(server: &MockServer) -> Tank01Client {
         Tank01Client::new(
@@ -237,9 +300,9 @@ mod tests {
     }
 
     // Keep paused time from auto-advancing to a client timeout while HTTP I/O runs.
-    async fn response(
-        reports: &mut mpsc::UnboundedReceiver<ProviderResponse<InjuryReport>>,
-    ) -> ProviderResponse<InjuryReport> {
+    async fn response<T>(
+        reports: &mut mpsc::UnboundedReceiver<ProviderResponse<T>>,
+    ) -> ProviderResponse<T> {
         for _ in 0..200_000 {
             match reports.try_recv() {
                 Ok(response) => return response,
@@ -250,7 +313,7 @@ mod tests {
         panic!("no injury response");
     }
 
-    async fn assert_silent(reports: &mut mpsc::UnboundedReceiver<ProviderResponse<InjuryReport>>) {
+    async fn assert_silent<T>(reports: &mut mpsc::UnboundedReceiver<ProviderResponse<T>>) {
         spin(5_000).await;
         assert!(
             matches!(
@@ -421,5 +484,34 @@ mod tests {
         tokio::time::advance(Duration::from_secs(300)).await;
         assert_silent(&mut reports).await;
         assert_eq!(request_count(&count), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn projections_poll_the_watched_week_at_once_and_skip_without_one() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/getNFLProjections"))
+            .and(wiremock::matchers::query_param("week", "16"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "body": {"playerProjections": {}, "teamDefenseProjections": {}}
+            })))
+            .mount(&server)
+            .await;
+        let (week, weeks) = watch::channel(None);
+        let (sender, mut reports) = mpsc::unbounded_channel();
+        let poller = ProjectionPoller::new(client(&server), weeks, sender);
+
+        assert!(poller.start());
+        assert_silent(&mut reports).await;
+        assert_eq!(server.received_requests().await.unwrap().len(), 0);
+
+        week.send_replace(SeasonWeek::new(Season(2026), Week(16)));
+        poller.poll_now();
+        let report = response(&mut reports).await;
+        assert!(matches!(
+            report.outcome,
+            ProviderOutcome::Value(ProjectionReport { season_week, .. })
+                if season_week.week == Week(16)
+        ));
     }
 }

@@ -1,7 +1,7 @@
 mod service;
 
 use crate::{PlayerWeekStats as NflPlayerWeekStats, TeamAbbr, TeamWeekStats as NflTeamWeekStats};
-use nfl_model::NflPlayerId;
+use nfl_model::{NflPlayerId, ProjectedDefenseStats, ProjectedPlayerStats};
 use std::collections::HashMap;
 
 pub use service::{SeasonAverages, season_averages, week_stats};
@@ -69,27 +69,37 @@ fn threshold(stat: &'static str, points: f64) -> ScoreLine {
     }
 }
 
-/// FanDuel points for one player's week (offense). Rules transcribed from
-/// fanduel-scraper/RECON.md.
-pub fn score_player(s: &NflPlayerWeekStats) -> Score {
+/// The per-stat lines every player score shares; yardage bonuses come on top.
+fn player_lines(s: &ProjectedPlayerStats) -> Vec<ScoreLine> {
     let mut lines = Vec::new();
     let mut push = |stat, qty: f64, per: f64| {
         if qty != 0.0 {
             lines.push(line(stat, qty, qty * per));
         }
     };
-    push("PaY", s.passing_yards as f64, 0.04);
-    push("PaTD", s.passing_tds as f64, 4.0);
-    push("I", s.passing_interceptions as f64, -1.0);
-    push("RuY", s.rushing_yards as f64, 0.1);
-    push("RuTD", s.rushing_tds as f64, 6.0);
-    push("Re", s.receptions as f64, 0.5);
-    push("ReY", s.receiving_yards as f64, 0.1);
-    push("ReTD", s.receiving_tds as f64, 6.0);
-    push("FU/L", s.fumbles_lost as f64, -2.0);
-    push("2PC", s.two_point_conversions as f64, 2.0);
-    push("KR/PR TD", s.special_teams_tds as f64, 6.0);
-    push("FU/TD", s.fumble_recovery_tds as f64, 6.0);
+    push("PaY", s.passing_yards, 0.04);
+    push("PaTD", s.passing_tds, 4.0);
+    push("I", s.passing_interceptions, -1.0);
+    push("RuY", s.rushing_yards, 0.1);
+    push("RuTD", s.rushing_tds, 6.0);
+    push("Re", s.receptions, 0.5);
+    push("ReY", s.receiving_yards, 0.1);
+    push("ReTD", s.receiving_tds, 6.0);
+    push("FU/L", s.fumbles_lost, -2.0);
+    push("2PC", s.two_point_conversions, 2.0);
+    push("KR/PR TD", s.special_teams_tds, 6.0);
+    push("FU/TD", s.fumble_recovery_tds, 6.0);
+    lines
+}
+
+fn total(lines: &[ScoreLine]) -> f64 {
+    lines.iter().map(|l| l.points).sum()
+}
+
+/// FanDuel points for one player's week (offense). Rules transcribed from
+/// fanduel-scraper/RECON.md.
+pub fn score_player(s: &NflPlayerWeekStats) -> Score {
+    let mut lines = player_lines(&s.into());
     if s.passing_yards >= 300 {
         lines.push(threshold("300+ PaY Gm", 3.0));
     }
@@ -99,8 +109,14 @@ pub fn score_player(s: &NflPlayerWeekStats) -> Score {
     if s.receiving_yards >= 100 {
         lines.push(threshold("100+ ReY Gm", 3.0));
     }
-    let total = lines.iter().map(|l| l.points).sum();
+    let total = total(&lines);
     Score { total, lines }
+}
+
+/// FanDuel points for a projected stat line. Averages crossing a yardage
+/// threshold earn no bonus: the bonus would land on every such projection.
+pub fn score_projected_player(s: &ProjectedPlayerStats) -> f64 {
+    total(&player_lines(s))
 }
 
 /// FanDuel points-allowed tier from the defense's points-allowed count.
@@ -117,70 +133,44 @@ fn points_allowed_points(pa: i32) -> f64 {
     }
 }
 
-struct DefenseCounts {
-    sacks: u32,
-    interceptions: u32,
-    fumble_recoveries: u32,
-    touchdowns: u32,
-    safeties: u32,
-    blocked_kicks: u32,
-    conversion_returns: u32,
-}
-
 /// FanDuel points for one team defense's week. All inputs are pbp-derived, so
 /// every FanDuel DST category is covered.
 pub fn score_defense(t: &NflTeamWeekStats) -> Score {
-    defense_score(
-        DefenseCounts {
-            sacks: t.sacks,
-            interceptions: t.interceptions,
-            fumble_recoveries: t.fumble_recoveries,
-            touchdowns: t.touchdowns,
-            safeties: t.safeties,
-            blocked_kicks: t.blocked_kicks,
-            conversion_returns: t.conversion_returns,
-        },
-        Some(t.points_allowed),
-    )
+    defense_score(&t.into())
 }
 
 /// Score observed live DST events without awarding a tier for unknown points allowed.
 pub fn score_live_defense(t: &nfl_model::live::LiveTeamStats) -> Score {
-    defense_score(
-        DefenseCounts {
-            sacks: t.sacks,
-            interceptions: t.interceptions,
-            fumble_recoveries: t.fumble_recoveries,
-            touchdowns: t.touchdowns,
-            safeties: t.safeties,
-            blocked_kicks: t.blocked_kicks,
-            conversion_returns: t.conversion_returns,
-        },
-        t.points_allowed,
-    )
+    defense_score(&t.into())
 }
 
-fn defense_score(counts: DefenseCounts, points_allowed: Option<i32>) -> Score {
+/// FanDuel points for a projected defense line. Projected points allowed is
+/// an average, so it takes the tier of its nearest whole score.
+pub fn score_projected_defense(t: &ProjectedDefenseStats) -> f64 {
+    defense_score(t).total
+}
+
+fn defense_score(counts: &ProjectedDefenseStats) -> Score {
     let mut lines = Vec::new();
     let mut push = |stat, qty: f64, per: f64| {
         if qty != 0.0 {
             lines.push(line(stat, qty, qty * per));
         }
     };
-    push("S", counts.sacks as f64, 1.0);
-    push("I", counts.interceptions as f64, 2.0);
-    push("FR", counts.fumble_recoveries as f64, 2.0);
-    push("TD", counts.touchdowns as f64, 6.0);
-    push("DE/SF", counts.safeties as f64, 2.0);
-    push("DE/B", counts.blocked_kicks as f64, 2.0);
-    push("DE/XPR", counts.conversion_returns as f64, 2.0);
-    if let Some(pa) = points_allowed {
-        let pts = points_allowed_points(pa);
+    push("S", counts.sacks, 1.0);
+    push("I", counts.interceptions, 2.0);
+    push("FR", counts.fumble_recoveries, 2.0);
+    push("TD", counts.touchdowns, 6.0);
+    push("DE/SF", counts.safeties, 2.0);
+    push("DE/B", counts.blocked_kicks, 2.0);
+    push("DE/XPR", counts.conversion_returns, 2.0);
+    if let Some(pa) = counts.points_allowed {
+        let pts = points_allowed_points(pa.round() as i32);
         if pts != 0.0 {
-            lines.push(line("DE/PA", pa as f64, pts));
+            lines.push(line("DE/PA", pa, pts));
         }
     }
-    let total = lines.iter().map(|l| l.points).sum();
+    let total = total(&lines);
     Score { total, lines }
 }
 
@@ -321,6 +311,31 @@ mod tests {
         assert!((score_defense(&t).total - 4.0).abs() < 1e-9);
         t.points_allowed = 0;
         assert!((score_defense(&t).total - 10.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn projected_lines_score_fractional_stats_without_yardage_bonuses() {
+        // Tank01's week 15 Ja'Marr Chase line.
+        let chase = ProjectedPlayerStats {
+            receptions: 7.8,
+            receiving_yards: 102.0,
+            receiving_tds: 0.7,
+            rushing_yards: 0.6,
+            ..Default::default()
+        };
+        assert!((score_projected_player(&chase) - 18.36).abs() < 1e-9);
+
+        let defense = ProjectedDefenseStats {
+            sacks: 2.6,
+            interceptions: 0.5,
+            fumble_recoveries: 0.4,
+            touchdowns: 0.1,
+            blocked_kicks: 0.1,
+            points_allowed: Some(20.6),
+            ..Default::default()
+        };
+        // 2.6 + 1.0 + 0.8 + 0.6 + 0.2, and 20.6 allowed takes the 21-27 tier.
+        assert!((score_projected_defense(&defense) - 5.2).abs() < 1e-9);
     }
 
     #[test]

@@ -5,6 +5,8 @@ mod identity;
 mod injuries;
 mod live;
 mod nflverse;
+mod polled;
+mod projections;
 pub mod salaried_players;
 mod salaries;
 pub mod scoring;
@@ -59,14 +61,16 @@ pub struct NflData {
     pub(crate) season: Season,
     /// Serializes slate reconciliation, builds, and publication.
     pub(crate) publication: tokio::sync::Mutex<()>,
-    /// A committed fill needs publication. Access under `publication` after initialization.
-    pub(crate) espn_fill_publish_pending: std::sync::atomic::AtomicBool,
+    /// A committed ESPN id fill or projection update needs publication. Access
+    /// under `publication` after initialization.
+    pub(crate) publish_pending: std::sync::atomic::AtomicBool,
     /// Receive end of the nflverse source's sync events, taken once by
     /// [`Self::start_background_tasks`].
     pub(crate) sync_events: Mutex<Option<mpsc::UnboundedReceiver<SyncEvent>>>,
     /// The notification task; aborted on drop.
     pub(crate) update_worker: Mutex<Option<JoinHandle<()>>>,
     pub(crate) injuries: injuries::InjuryState,
+    pub(crate) projections: projections::ProjectionState,
 }
 
 impl Drop for NflData {
@@ -81,7 +85,8 @@ impl Drop for NflData {
             // clones and would outlive the handle.
             worker.abort();
         }
-        self.injuries.shutdown();
+        self.injuries.feed.shutdown();
+        self.projections.feed.shutdown();
         self.live.shutdown();
     }
 }
@@ -97,9 +102,12 @@ impl NflData {
             .clone()
             .map(tank01_data::Tank01Client::new)
             .transpose()?;
-        let injuries = match tank01.clone() {
-            Some(client) => injuries::InjuryState::configured(client),
-            None => injuries::InjuryState::default(),
+        let (injuries, projections) = match tank01.clone() {
+            Some(client) => (
+                injuries::InjuryState::configured(client.clone()),
+                projections::ProjectionState::configured(client),
+            ),
+            None => Default::default(),
         };
         // A real Tank01 key wins, so a stray dev flag never hides live scores.
         let provider = match (tank01, config.live_dev_feed_tick) {
@@ -137,10 +145,11 @@ impl NflData {
             live,
             clock,
             publication: tokio::sync::Mutex::new(()),
-            espn_fill_publish_pending: std::sync::atomic::AtomicBool::new(false),
+            publish_pending: std::sync::atomic::AtomicBool::new(false),
             sync_events: Mutex::new(Some(sync_events_receiver)),
             update_worker: Mutex::new(None),
             injuries,
+            projections,
         };
 
         // The initial build reads stored slates, so reconcile them first.
@@ -185,10 +194,11 @@ impl NflData {
             live: live::LiveState::new(live::Publisher::new(clock, false), None, true),
             clock,
             publication: tokio::sync::Mutex::new(()),
-            espn_fill_publish_pending: std::sync::atomic::AtomicBool::new(false),
+            publish_pending: std::sync::atomic::AtomicBool::new(false),
             sync_events: Mutex::new(None),
             update_worker: Mutex::new(None),
             injuries: injuries::InjuryState::default(),
+            projections: projections::ProjectionState::default(),
         })
     }
 

@@ -22,17 +22,6 @@
 </div>
 {% endmacro %}
 
-{% macro entry_minutes_meter(row) %}
-<div class="mt-0.5 flex items-center gap-1">
-  <div class="minutes-meter minutes-meter--{{ row.minutes_band() }}" title="Minutes remaining">
-    <div class="minutes-meter-fill" style="width: {{ row.minutes_pct() }}%;"></div>
-  </div>
-  {% if let Some(minutes) = row.minutes_str() %}
-  <span class="shrink-0 text-[9px] tnum text-base-content/50">{{ minutes }}m</span>
-  {% endif %}
-</div>
-{% endmacro %}
-
 {% block live_indicator %}
 {% call live::live_indicator("contest-" ~ contest_id ~ "-live-indicator", score.events_url.is_some(), score.active && !score.delayed && score.coverage.is_complete(), score.delayed, score.coverage.is_complete(), score.official, fragment) %}{% endcall %}
 {% endblock %}
@@ -77,7 +66,7 @@
         {% call identity(row) %}{% endcall %}
         <div id="contest-{{ contest_id }}-entry-{{ row.id.0 }}-score" class="flex flex-col items-end self-center">
           {% call entry_score(row) %}{% endcall %}
-          {% if row.minutes_remaining.is_some() %}{% call entry_minutes_meter(row) %}{% endcall %}{% endif %}
+          {% if let Some(projected) = row.projected_str() %}<div class="mt-0.5 text-[11px] font-semibold tnum {% if row.projected_tone() == "over" %}text-success{% else if row.projected_tone() == "under" %}text-error{% endif %}" title="Projected final">{{ projected }}</div>{% endif %}
         </div>
       </a>
       {% endif %}

@@ -1129,6 +1129,7 @@ fn salaried(
         games_played: 0,
         fppg: 0.0,
         injury: None,
+        projected_points: None,
         scored_stats: None,
     }
 }

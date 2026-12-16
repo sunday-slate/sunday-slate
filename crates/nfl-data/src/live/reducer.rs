@@ -31,6 +31,8 @@ pub(crate) struct LiveGameState {
     pub(crate) away_score: Option<i32>,
     pub(crate) status_observed: bool,
     pub(crate) players: HashMap<NflPlayerId, PlayerWeekStats>,
+    /// Tank01's rest-of-game estimate per player: projected final minus points so far.
+    pub(crate) rest_of_game: HashMap<NflPlayerId, f64>,
     pub(crate) player_section_present: bool,
     pub(crate) unmatched_players: UnmatchedPlayers,
     pub(crate) player_observed_at: Option<OffsetDateTime>,
@@ -91,6 +93,7 @@ impl LiveGameState {
             away_score: None,
             status_observed: false,
             players: HashMap::new(),
+            rest_of_game: HashMap::new(),
             player_section_present: false,
             unmatched_players: Default::default(),
             player_observed_at: None,
@@ -174,6 +177,31 @@ impl LiveGameState {
         GAME_REGULATION_MINUTES * (1.0 - drained)
     }
 
+    /// A pick's projected final. Before kickoff, or until the pick has a
+    /// box-score row, it is the pregame projection; once final, its points.
+    /// In between it is the points so far plus the provider's rest-of-game
+    /// estimate, or else the remaining minutes' share of the pregame line.
+    fn projection(
+        &self,
+        points: Option<f64>,
+        row: Row,
+        pregame: Option<f64>,
+        now: OffsetDateTime,
+    ) -> Option<f64> {
+        match (self.phase, row) {
+            (LiveGamePhase::Final, _) => points,
+            (LiveGamePhase::Scheduled, _) | (_, Row::Missing) => pregame,
+            (_, Row::Observed { rest_of_game }) => {
+                let rest = rest_of_game.or_else(|| {
+                    pregame.map(|pregame| {
+                        pregame * self.minutes_remaining(now) / GAME_REGULATION_MINUTES
+                    })
+                });
+                points.map(|points| points + rest.unwrap_or(0.0))
+            }
+        }
+    }
+
     /// Before the game is under way a pick scores a known zero, unless its
     /// kickoff has passed with no status ever observed.
     fn scheduled_contribution(&self, now: OffsetDateTime) -> Contribution {
@@ -254,7 +282,13 @@ impl LiveSlateSnapshot {
         })
     }
 
-    pub(crate) fn player_score(&self, id: &NflPlayerId, now: OffsetDateTime) -> PickScore {
+    /// `pregame` is the player's stored pregame projection.
+    pub(crate) fn player_score(
+        &self,
+        id: &NflPlayerId,
+        pregame: Option<f64>,
+        now: OffsetDateTime,
+    ) -> PickScore {
         let state = self
             .identity
             .scheduled_team(id)
@@ -284,8 +318,23 @@ impl LiveSlateSnapshot {
             .values()
             .find_map(|state| state.players.get(id));
         let stats = row.filter(|_| contribution.counts_stats());
+        let points = contribution.points();
+        let projected_points = match state {
+            None => pregame,
+            Some(state) => {
+                let row = if state.players.contains_key(id) {
+                    Row::Observed {
+                        rest_of_game: state.rest_of_game.get(id).copied(),
+                    }
+                } else {
+                    Row::Missing
+                };
+                state.projection(points, row, pregame, now)
+            }
+        };
         PickScore {
-            points: contribution.points(),
+            points,
+            projected_points,
             coverage: contribution.coverage(),
             score: stats.map(scoring::score_player).unwrap_or_default(),
             team: row.map(|row| row.team),
@@ -301,7 +350,14 @@ impl LiveSlateSnapshot {
         }
     }
 
-    pub(crate) fn defense_score(&self, team: &TeamAbbr, now: OffsetDateTime) -> PickScore {
+    /// `pregame` is the defense's stored pregame projection; Tank01 projects no
+    /// defenses live, so the rest of the game takes its share of `pregame`.
+    pub(crate) fn defense_score(
+        &self,
+        team: &TeamAbbr,
+        pregame: Option<f64>,
+        now: OffsetDateTime,
+    ) -> PickScore {
         let state = self.game_for_team(team);
         let stats = state.and_then(|state| state.defenses.get(team));
         let contribution = match state {
@@ -322,8 +378,19 @@ impl LiveSlateSnapshot {
         };
         let row = stats;
         let stats = row.filter(|_| contribution.counts_stats());
+        let points = contribution.points();
         PickScore {
-            points: contribution.points(),
+            points,
+            projected_points: match state {
+                None => pregame,
+                Some(state) => {
+                    let row = match row {
+                        Some(_) => Row::Observed { rest_of_game: None },
+                        None => Row::Missing,
+                    };
+                    state.projection(points, row, pregame, now)
+                }
+            },
             coverage: contribution.coverage(),
             score: stats.map(scoring::score_live_defense).unwrap_or_default(),
             team: row.map(|row| row.team),
@@ -338,6 +405,14 @@ impl LiveSlateSnapshot {
             source: Some(ScoreSource::Provisional),
         }
     }
+}
+
+/// Whether a pick has a box-score row, and the provider's estimate of the
+/// points it has still to score.
+#[derive(Debug, Clone, Copy)]
+enum Row {
+    Missing,
+    Observed { rest_of_game: Option<f64> },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -502,6 +577,7 @@ impl SnapshotReducer {
             ProviderOutcome::Value(snapshot) => {
                 let adapted_players = snapshot.players.as_ref().map(|players| {
                     let mut adapted = HashMap::new();
+                    let mut rest_of_game = HashMap::new();
                     let mut unmatched = UnmatchedPlayers::default();
                     for player in players {
                         let gsis_id = match self.resolve_player(player) {
@@ -517,9 +593,14 @@ impl SnapshotReducer {
                             gsis_id.clone(),
                             self.identity.scheduled_team(&gsis_id),
                         );
+                        if let (Some(points), Some(projection)) =
+                            (player.fantasy_points, player.fantasy_points_projection)
+                        {
+                            rest_of_game.insert(gsis_id.clone(), projection - points);
+                        }
                         adapted.insert(gsis_id, stats);
                     }
-                    (adapted, unmatched)
+                    (adapted, rest_of_game, unmatched)
                 });
                 let adapted_defenses = snapshot
                     .defenses
@@ -537,8 +618,9 @@ impl SnapshotReducer {
                 state.home_score = snapshot.home_score;
                 state.away_score = snapshot.away_score;
                 state.status_observed = true;
-                if let Some((players, unmatched)) = adapted_players {
+                if let Some((players, rest_of_game, unmatched)) = adapted_players {
                     state.players = players;
+                    state.rest_of_game = rest_of_game;
                     state.player_section_present = true;
                     state.unmatched_players = unmatched;
                     state.player_observed_at = Some(snapshot.observed_at);

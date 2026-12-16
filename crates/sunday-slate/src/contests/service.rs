@@ -19,7 +19,7 @@ use crate::entries::store as entries_store;
 use crate::entries::{ContestEntry, EntryId};
 use crate::fantasy_teams::store as fantasy_teams_store;
 use crate::fantasy_teams::{self, FantasyTeamId, LeagueTeam};
-use crate::live::{self, Coverage, LINEUP_REGULATION_MINUTES, LineupScore};
+use crate::live::{self, Coverage, LineupScore};
 use crate::scoring;
 use crate::standings::standings::{self, ScoredFantasyTeam};
 use crate::{AppError, AppState};
@@ -497,9 +497,10 @@ pub struct EntryRow {
     /// The viewer's own entry, highlighted in every contest state; pinned first
     /// and linked while the slate is open.
     pub mine: bool,
-    /// The entry's remaining regulation game-clock minutes, `Some` only on the
-    /// Provisional path; the official and pre-kickoff ranks keep it `None`.
-    pub minutes_remaining: Option<f64>,
+    /// The entry's projected final, only on the Provisional path.
+    pub projected: Option<f64>,
+    /// The entry's original pregame projection, only on the Provisional path.
+    pub original_projected: Option<f64>,
 }
 
 impl EntryRow {
@@ -516,7 +517,8 @@ impl EntryRow {
             coverage: Coverage::Unavailable,
             winner: false,
             mine: false,
-            minutes_remaining: None,
+            projected: None,
+            original_projected: None,
         }
     }
 
@@ -530,35 +532,13 @@ impl EntryRow {
         self.points.map(scoring::format_points)
     }
 
-    /// The whole minutes remaining, or `None` when the row has no live meters.
-    pub fn minutes_str(&self) -> Option<String> {
-        self.minutes_remaining.map(|m| m.round().to_string())
+    /// The projected final as `"152.10"`, or `None` off the live path.
+    pub fn projected_str(&self) -> Option<String> {
+        self.projected.map(scoring::format_points)
     }
 
-    /// Band of the fill fraction: ≥50% `ok`, 10%–50% `warn`, <10% `low`.
-    /// `None` minutes render as full (unreachable — the template guards on Some).
-    pub fn minutes_band(&self) -> &'static str {
-        let pct = self.minutes_pct_inner();
-        if pct >= 50.0 {
-            "ok"
-        } else if pct >= 10.0 {
-            "warn"
-        } else {
-            "low"
-        }
-    }
-
-    /// Width of the fill bar, 0–100, rounded.
-    pub fn minutes_pct(&self) -> u8 {
-        self.minutes_pct_inner().round() as u8
-    }
-
-    fn minutes_pct_inner(&self) -> f64 {
-        self.minutes_remaining
-            .unwrap_or(LINEUP_REGULATION_MINUTES)
-            .clamp(0.0, LINEUP_REGULATION_MINUTES)
-            / LINEUP_REGULATION_MINUTES
-            * 100.0
+    pub fn projected_tone(&self) -> &'static str {
+        live::projection_tone(self.projected, self.original_projected)
     }
 }
 
@@ -656,7 +636,8 @@ fn rank_live_entries(entries: &[ContestEntry], scores: &[LineupScore]) -> Vec<En
             coverage: score.coverage,
             winner: false,
             mine: false,
-            minutes_remaining: Some(score.minutes_remaining),
+            projected: score.projected,
+            original_projected: score.original_projected,
         })
         .collect();
     rows.sort_by(|a, b| {
@@ -1129,37 +1110,31 @@ mod tests {
         assert!(rows.iter().all(|r| r.rank.is_none() && r.points.is_none()));
     }
     #[test]
-    fn minutes_view_methods_bands_and_label() {
-        let row = |minutes| EntryRow {
+    fn live_entry_row_colors_projection_against_original_projection() {
+        let mut row = EntryRow {
             id: EntryId(1),
-            rank: None,
-            name: "Turf Titans".into(),
+            rank: Some(1),
+            name: "Gridiron Giants".into(),
             owner_name: "Mike".into(),
             logo: None,
-            points: None,
-            coverage: Coverage::Unavailable,
+            points: Some(20.0),
+            coverage: Coverage::Complete,
             winner: false,
             mine: false,
-            minutes_remaining: minutes,
+            projected: Some(25.0),
+            original_projected: Some(22.0),
         };
+        assert_eq!(row.projected_str().as_deref(), Some("25.00"));
+        assert_eq!(row.projected_tone(), "over");
 
-        let full = row(Some(342.0));
-        assert_eq!(full.minutes_str().as_deref(), Some("342"));
-        assert_eq!(full.minutes_band(), "ok");
-        assert_eq!(full.minutes_pct(), 63);
+        row.projected = Some(19.0);
+        assert_eq!(row.projected_tone(), "under");
 
-        let ten = row(Some(54.0));
-        assert_eq!(ten.minutes_band(), "warn", "exactly 10% is still warn");
-        assert_eq!(ten.minutes_pct(), 10);
+        row.projected = Some(22.0);
+        assert_eq!(row.projected_tone(), "");
 
-        let under = row(Some(53.9));
-        assert_eq!(under.minutes_band(), "low", "just under 10% flips to low");
-        assert_eq!(under.minutes_pct(), 10, "9.98 pct rounds back up to 10");
-
-        let empty = row(None);
-        assert_eq!(empty.minutes_str(), None);
-        assert_eq!(empty.minutes_band(), "ok");
-        assert_eq!(empty.minutes_pct(), 100);
+        row.original_projected = None;
+        assert_eq!(row.projected_tone(), "");
     }
 
     #[test]
@@ -1190,18 +1165,24 @@ mod tests {
                 points: Some(20.0),
                 coverage: Coverage::Complete,
                 minutes_remaining: 0.0,
+                projected: Some(20.0),
+                original_projected: Some(20.0),
             },
             LineupScore {
                 points: Some(30.0),
                 coverage: Coverage::Partial,
                 minutes_remaining: 120.0,
+                projected: Some(55.0),
+                original_projected: Some(45.0),
             },
         ];
 
         let rows = rank_live_entries(&entries, &scores);
 
         assert_eq!(rows[0].id, EntryId(2));
-        assert_eq!(rows[0].minutes_remaining, Some(120.0));
+        assert_eq!(rows[0].projected_str().as_deref(), Some("55.00"));
+        assert_eq!(rows[0].projected_tone(), "over");
+        assert_eq!(rows[1].projected_tone(), "");
         assert!(rows.iter().all(|row| !row.winner));
         assert!(rows.iter().all(|row| row.rank.is_some()));
     }

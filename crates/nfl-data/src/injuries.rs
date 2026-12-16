@@ -1,41 +1,24 @@
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex};
 
 use nfl_model::{InjuryReport, ProviderOutcome, ProviderResponse};
 use tank01_data::{InjuryPoller, Tank01Client};
-use tokio::sync::mpsc;
-use tokio::task::JoinHandle;
 use tracing::Instrument;
 
 use crate::NflData;
+use crate::polled::PolledFeed;
 
 #[derive(Default)]
 pub(crate) struct InjuryState {
-    pub(crate) poller: Option<InjuryPoller>,
-    reports: Mutex<Option<mpsc::UnboundedReceiver<ProviderResponse<InjuryReport>>>>,
-    consumer: Mutex<Option<JoinHandle<()>>>,
+    pub(crate) feed: PolledFeed<InjuryReport>,
     // Retain successful input even when publication fails.
     latest: Mutex<Option<Arc<InjuryReport>>>,
 }
 
 impl InjuryState {
     pub(crate) fn configured(client: Tank01Client) -> Self {
-        let (reports, receiver) = mpsc::unbounded_channel();
         Self {
-            poller: Some(InjuryPoller::new(client, reports)),
-            reports: Mutex::new(Some(receiver)),
-            consumer: Mutex::new(None),
+            feed: PolledFeed::new(|reports| InjuryPoller::new(client, reports)),
             latest: Mutex::new(None),
-        }
-    }
-
-    pub(crate) fn shutdown(&mut self) {
-        if let Some(worker) = self
-            .consumer
-            .get_mut()
-            .unwrap_or_else(|error| error.into_inner())
-            .take()
-        {
-            worker.abort();
         }
     }
 }
@@ -59,41 +42,11 @@ impl NflData {
     }
 
     pub(crate) fn start_injury_worker(self: &Arc<Self>) {
-        let Some(mut reports) = self
-            .injuries
-            .reports
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .take()
-        else {
-            return;
-        };
-        let updates = Arc::downgrade(self);
-        let worker = tokio::spawn(async move {
-            while let Some(response) = reports.recv().await {
-                let Some(nfl) = Weak::upgrade(&updates) else {
-                    return;
-                };
+        self.injuries
+            .feed
+            .start_worker(self, |nfl, response| async move {
                 nfl.apply_injury_response(response).await;
-            }
-        });
-        *self
-            .injuries
-            .consumer
-            .lock()
-            .unwrap_or_else(|error| error.into_inner()) = Some(worker);
-    }
-
-    pub(crate) fn start_injury_polling(&self) {
-        if let Some(poller) = &self.injuries.poller {
-            poller.start();
-        }
-    }
-
-    pub(crate) fn stop_injury_polling(&self) {
-        if let Some(poller) = &self.injuries.poller {
-            poller.stop();
-        }
+            });
     }
 
     async fn apply_injury_response(&self, response: ProviderResponse<InjuryReport>) {

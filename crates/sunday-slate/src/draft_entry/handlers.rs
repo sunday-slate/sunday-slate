@@ -192,6 +192,7 @@ mod tests {
             games_played: pace.map_or(0, |(_, games)| u8::try_from(games).unwrap_or(0)),
             fppg: pace.map_or(0.0, |(avg, _)| avg),
             injury: None,
+            projected_points: None,
             scored_stats: None,
         }
     }
@@ -375,6 +376,50 @@ mod tests {
         assert!(
             adjusted < questionable && questionable < benched,
             "each chip sits with its own row: {html}"
+        );
+    }
+
+    #[test]
+    fn pick_rows_show_the_projection_or_a_dash() {
+        let info = |name: &str, projected_points| {
+            PickInfo::new(
+                SalariedPlayer {
+                    projected_points,
+                    ..salaried(name, DfsPosition::Qb, 7_500, None)
+                },
+                None,
+            )
+        };
+        let projected_cell = |html: &str, name: &str| {
+            let row = &html[html.find(name).expect("row")..];
+            let label = row.find(">Proj<").expect("Proj column");
+            let cell = &row[..label];
+            cell[cell.rfind("text-base-content/80\">").expect("value") + 22..]
+                .split('<')
+                .next()
+                .unwrap()
+                .to_string()
+        };
+        let html = pick_view(
+            RosterSlot::Qb,
+            vec![
+                SlotChoice {
+                    info: info("Projected", Some(18.36)),
+                    ..qb_choice("Projected")
+                },
+                SlotChoice {
+                    info: info("Unprojected", None),
+                    ..qb_choice("Unprojected")
+                },
+            ],
+        )
+        .render()
+        .expect("picks render");
+        assert_eq!(projected_cell(&html, "Projected"), "18.4");
+        assert_eq!(
+            projected_cell(&html, "Unprojected"),
+            "—",
+            "a missing projection is a dash, never 0"
         );
     }
 

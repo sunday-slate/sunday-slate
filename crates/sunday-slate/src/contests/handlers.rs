@@ -486,7 +486,8 @@ mod tests {
             coverage: Coverage::Unavailable,
             winner,
             mine: false,
-            minutes_remaining: None,
+            projected: None,
+            original_projected: None,
         }
     }
 
@@ -674,9 +675,9 @@ mod tests {
     }
 
     #[test]
-    fn entry_meters_render_only_when_minutes_present() {
+    fn live_projection_replaces_minutes_without_a_label() {
         let mut live_row = row("Gridiron Giants", Some(1), Some(23.0), false);
-        live_row.minutes_remaining = Some(342.0);
+        live_row.projected = Some(29.0);
         let html = ContestPage {
             score: contests_service::ContestScoreMeta {
                 coverage: Coverage::Complete,
@@ -693,14 +694,15 @@ mod tests {
         .expect("render");
 
         assert!(
-            html.contains("minutes-meter minutes-meter--ok"),
-            "live row renders a meter: {html}"
+            html.contains(">29.00</div>"),
+            "projected points render: {html}"
         );
+        assert!(!html.contains("proj 29.00"), "no PROJ label: {html}");
         assert!(
-            html.contains(r#"style="width: 63%;""#),
-            "342 of 540 minutes fills 63%: {html}"
+            !html.contains("minutes-meter"),
+            "minutes meter is gone: {html}"
         );
-        assert!(html.contains("342m"), "meter labels its minutes: {html}");
+        assert!(!html.contains("342m"), "minutes text is gone: {html}");
 
         let official = ContestPage {
             score: contests_service::ContestScoreMeta {
@@ -717,18 +719,16 @@ mod tests {
         .render()
         .expect("render official");
 
-        assert!(
-            !official.contains("minutes-meter"),
-            "official rows carry no meter: {official}"
-        );
+        assert!(!official.contains("minutes-meter"), "{official}");
         assert!(!official.contains("342m"), "{official}");
+        assert!(!official.contains("proj "), "{official}");
     }
 
     #[test]
-    fn minutes_meter_is_identical_in_page_and_fragment() {
-        let with_meter = |fragment: bool| {
+    fn live_projection_is_identical_in_page_and_fragment() {
+        let with_projection = |fragment: bool| {
             let mut live_row = row("Gridiron Giants", Some(1), Some(23.0), false);
-            live_row.minutes_remaining = Some(342.0);
+            live_row.projected = Some(29.0);
             ContestPage {
                 score: contests_service::ContestScoreMeta {
                     coverage: Coverage::Complete,
@@ -745,13 +745,56 @@ mod tests {
             .expect("render")
         };
 
-        let page_html = with_meter(false);
-        let fragment_html = with_meter(true);
+        let page_html = with_projection(false);
+        let fragment_html = with_projection(true);
         for html in [&page_html, &fragment_html] {
-            assert!(html.contains("minutes-meter minutes-meter--ok"), "{html}");
-            assert!(html.contains(r#"style="width: 63%;""#), "{html}");
-            assert!(html.contains("342m"), "{html}");
+            assert!(html.contains(">29.00</div>"), "{html}");
+            assert!(!html.contains("minutes-meter"), "{html}");
+            assert!(!html.contains("proj 29.00"), "{html}");
         }
+    }
+
+    #[test]
+    fn live_projection_color_follows_original_projection() {
+        let render = |projected: f64, original: f64| {
+            let mut live_row = row("Gridiron Giants", Some(1), Some(23.0), false);
+            live_row.projected = Some(projected);
+            live_row.original_projected = Some(original);
+            ContestPage {
+                score: contests_service::ContestScoreMeta {
+                    coverage: Coverage::Complete,
+                    events_url: Some("/contests/1/events?league_id=1".into()),
+                    active: true,
+                    delayed: false,
+                    official: false,
+                },
+                fragment: true,
+                rows: vec![live_row],
+                ..page(vec![], vec![])
+            }
+            .render()
+            .expect("render")
+        };
+
+        let over = render(29.0, 20.0);
+        assert!(over.contains("text-success"), "{over}");
+        assert!(
+            over.contains(r#"<span data-ranking-points>23.00</span>"#),
+            "{over}"
+        );
+        assert!(!over.contains("text-error"), "{over}");
+
+        let under = render(15.0, 20.0);
+        assert!(under.contains("text-error"), "{under}");
+        assert!(
+            under.contains(r#"<span data-ranking-points>23.00</span>"#),
+            "{under}"
+        );
+        assert!(!under.contains("text-success"), "{under}");
+
+        let tied = render(20.0, 20.0);
+        assert!(!tied.contains("text-success"), "{tied}");
+        assert!(!tied.contains("text-error"), "{tied}");
     }
 
     #[test]

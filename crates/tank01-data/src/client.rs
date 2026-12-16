@@ -10,6 +10,24 @@ use time::{Date, OffsetDateTime};
 
 use crate::{config::Tank01Config, normalize};
 
+/// Asks box scores for fantasy points and a projected final under FanDuel's
+/// per-stat scoring. Tank01 has no yardage bonuses, so nfl-data adds them.
+pub(crate) const LIVE_PROJECTION_QUERY: &[(&str, &str)] = &[
+    ("fantasyPoints", "true"),
+    ("liveProjections", "true"),
+    ("twoPointConversions", "2"),
+    ("passYards", ".04"),
+    ("passTD", "4"),
+    ("passInterceptions", "-1"),
+    ("pointsPerReception", ".5"),
+    ("rushYards", ".1"),
+    ("rushTD", "6"),
+    ("fumbles", "-2"),
+    ("receivingYards", ".1"),
+    ("receivingTD", "6"),
+    ("defTD", "6"),
+];
+
 #[derive(Debug, thiserror::Error)]
 pub enum Tank01ClientError {
     #[error("invalid Tank01 configuration: {0}")]
@@ -232,11 +250,11 @@ impl LiveScoreProvider for Tank01Client {
         play_by_play: bool,
     ) -> ProviderResponse<LiveGameSnapshot> {
         let game_id = game.tank01_game_id.as_str();
-        let query = if play_by_play {
-            vec![("gameID", game_id), ("playByPlay", "true")]
-        } else {
-            vec![("gameID", game_id)]
-        };
+        let query = crate::poll::box_score_query(game, play_by_play);
+        let query: Vec<_> = query
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect();
         let observation = self.request("getNFLBoxScore", &query).await;
         let value = match Self::classify_http(&observation) {
             Ok(value) => value,
@@ -404,12 +422,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn box_score_uses_game_and_optional_play_by_play_queries() {
+    async fn box_score_requests_live_projections_and_optional_play_by_play() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/getNFLBoxScore"))
             .and(query_param("gameID", "20260910_SF@LAR"))
             .and(query_param_is_missing("playByPlay"))
+            .and(query_param("fantasyPoints", "true"))
+            .and(query_param("liveProjections", "true"))
+            .and(query_param("pointsPerReception", ".5"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "gameID": "20260910_SF@LAR",
                 "gameStatusCode": 1,

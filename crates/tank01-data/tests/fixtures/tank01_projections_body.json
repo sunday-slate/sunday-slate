@@ -1,0 +1,135 @@
+{
+  "statusCode": 200,
+  "body": {
+    "week": "16",
+    "season": "2026",
+    "playerProjections": {
+      "10621": {
+        "Kicking": {
+          "fgMade": "0.0",
+          "fgMissed": "0.0",
+          "xpMade": "0",
+          "xpMissed": "0"
+        },
+        "longName": "Nick Folk",
+        "playerID": "10621",
+        "pos": "PK",
+        "team": "ATL",
+        "teamID": "2",
+        "fantasyPoints": "0.0",
+        "fantasyPointsDefault": {
+          "standard": "0.0",
+          "PPR": "0.0",
+          "halfPPR": "0.0"
+        }
+      },
+      "12483": {
+        "Passing": {
+          "int": "0.8",
+          "passAttempts": "33.8",
+          "passCompletions": "21.4",
+          "passTD": "1.4",
+          "passYds": "209"
+        },
+        "Receiving": {
+          "recTD": "0",
+          "recYds": "0",
+          "receptions": "0",
+          "targets": "0"
+        },
+        "Rushing": {
+          "carries": "1.6",
+          "rushTD": "0.0",
+          "rushYds": "4.3"
+        },
+        "fumblesLost": "0.2",
+        "longName": "Matthew Stafford",
+        "playerID": "12483",
+        "pos": "QB",
+        "team": "LAR",
+        "teamID": "19",
+        "twoPointConversion": "0.1",
+        "fantasyPoints": "13.39",
+        "fantasyPointsDefault": {
+          "standard": "13.39",
+          "PPR": "13.39",
+          "halfPPR": "13.39"
+        }
+      },
+      "4362628": {
+        "Passing": {
+          "int": "0",
+          "passAttempts": "0",
+          "passCompletions": "0",
+          "passTD": "0",
+          "passYds": "0"
+        },
+        "Receiving": {
+          "recTD": "0.7",
+          "recYds": "97.4",
+          "receptions": "6.5",
+          "targets": "10.2"
+        },
+        "Rushing": {
+          "carries": "0.1",
+          "rushTD": "0.0",
+          "rushYds": "0.7"
+        },
+        "fumblesLost": "0.0",
+        "longName": "Ja'Marr Chase",
+        "playerID": "4362628",
+        "pos": "WR",
+        "team": "CIN",
+        "teamID": "7",
+        "twoPointConversion": "0.0",
+        "fantasyPoints": "17.26",
+        "fantasyPointsDefault": {
+          "standard": "14.01",
+          "PPR": "20.51",
+          "halfPPR": "17.26"
+        }
+      }
+    },
+    "teamDefenseProjections": {
+      "1": {
+        "blockKick": "0.1",
+        "defTD": "0.1",
+        "fumbleRecoveries": "0.4",
+        "interceptions": "0.7",
+        "ptsAgainst": "21.9",
+        "returnTD": "0.0",
+        "sacks": "2.3",
+        "safeties": "0.0",
+        "teamAbv": "ARI",
+        "teamID": "1",
+        "fantasyPointsDefault": "7.2"
+      },
+      "19": {
+        "blockKick": "0.1",
+        "defTD": "0.2",
+        "fumbleRecoveries": "0.4",
+        "interceptions": "0.8",
+        "ptsAgainst": "22.4",
+        "returnTD": "0.0",
+        "sacks": "2.2",
+        "safeties": "0.0",
+        "teamAbv": "LAR",
+        "teamID": "19",
+        "fantasyPointsDefault": "7.9"
+      },
+      "32": {
+        "blockKick": "0.1",
+        "defTD": "0.1",
+        "fumbleRecoveries": "0.4",
+        "interceptions": "0.8",
+        "ptsAgainst": "22.6",
+        "returnTD": "0.0",
+        "sacks": "2.3",
+        "safeties": "0.0",
+        "teamAbv": "WSH",
+        "teamID": "32",
+        "fantasyPointsDefault": "7.4"
+      }
+    }
+  }
+}

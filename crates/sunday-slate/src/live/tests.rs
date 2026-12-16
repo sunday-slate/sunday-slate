@@ -6,6 +6,7 @@ use super::*;
 fn pick(points: Option<f64>, coverage: Coverage, phase: Option<LiveGamePhase>) -> PickScore {
     PickScore {
         points,
+        projected_points: None,
         coverage,
         score: Score::default(),
         team: None,
@@ -104,4 +105,48 @@ fn lineup_minutes_sum_all_nine_slots() {
         LINEUP_REGULATION_MINUTES,
         "nine unresolvable slots fill the bar to the full mark"
     );
+}
+
+#[test]
+fn lineup_projection_sums_pick_projections_falling_back_to_points() {
+    let projected = |points, projected_points| PickScore {
+        projected_points,
+        ..observed(points)
+    };
+    assert_eq!(
+        sum_picks(&nine(projected(4.0, Some(20.0)), projected(1.0, None))).projected,
+        Some(28.0),
+        "a projected pick counts its projection; the rest count their points"
+    );
+    assert_eq!(
+        sum_picks(&nine(unavailable(), unavailable())).projected,
+        None,
+        "with nothing to count there is no projection"
+    );
+}
+
+#[test]
+fn projection_tone_uses_display_precision() {
+    assert_eq!(projection_tone(Some(20.0), Some(18.0)), "over");
+    assert_eq!(projection_tone(Some(15.0), Some(18.0)), "under");
+    assert_eq!(projection_tone(Some(18.0), Some(18.0)), "");
+    assert_eq!(projection_tone(Some(18.004), Some(18.0)), "");
+    assert_eq!(projection_tone(Some(18.0), None), "");
+    assert_eq!(projection_tone(None, Some(18.0)), "");
+}
+
+#[test]
+fn lineup_projection_tone_compares_against_original_lineup_projection() {
+    let mut score = sum_picks(&nine(observed(10.0), observed(1.0)));
+    assert_eq!(score.projected_tone(), "");
+
+    score.projected = Some(55.0);
+    score.original_projected = Some(50.0);
+    assert_eq!(score.projected_tone(), "over");
+
+    score.projected = Some(45.0);
+    assert_eq!(score.projected_tone(), "under");
+
+    score.projected = Some(50.0);
+    assert_eq!(score.projected_tone(), "");
 }

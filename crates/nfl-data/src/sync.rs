@@ -44,7 +44,9 @@ impl NflData {
         }
         self.start_update_worker();
         self.start_injury_worker();
-        self.start_injury_polling();
+        self.injuries.feed.start_polling();
+        self.start_projection_worker();
+        self.projections.feed.start_polling();
         self.start_live_polling();
     }
 
@@ -53,7 +55,8 @@ impl NflData {
     /// make a later start unable to restore its receiver.
     pub fn stop_background_tasks(&self) {
         self.nflverse.stop_scheduler();
-        self.stop_injury_polling();
+        self.injuries.feed.stop_polling();
+        self.projections.feed.stop_polling();
         self.stop_live_polling();
     }
 
@@ -190,10 +193,9 @@ impl NflData {
             let _publication = self.publication.lock().await;
             let updated = player_link::update_espn_ids(&self.store, updates).await?;
             if updated > 0 {
-                self.espn_fill_publish_pending
-                    .store(true, Ordering::Relaxed);
+                self.publish_pending.store(true, Ordering::Relaxed);
             }
-            if self.espn_fill_publish_pending.load(Ordering::Relaxed) {
+            if self.publish_pending.load(Ordering::Relaxed) {
                 self.build_and_publish().await?;
             }
             Ok(updated)
@@ -229,9 +231,14 @@ impl NflData {
                 return Err(error);
             }
         };
+        self.projections.set_week(
+            snapshot
+                .current_week_slates()
+                .next()
+                .map(|slate| slate.season_week),
+        );
         self.live.publisher.publish_base(snapshot);
-        self.espn_fill_publish_pending
-            .store(false, Ordering::Relaxed);
+        self.publish_pending.store(false, Ordering::Relaxed);
         tracing::info!(
             duration_ms = started.elapsed().as_millis() as u64,
             "snapshot published"

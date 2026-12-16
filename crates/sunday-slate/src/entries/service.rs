@@ -15,7 +15,7 @@ use nfl_data::salaried_players::SalariedPlayer;
 use nfl_data::slates::SlateId;
 use nfl_data::{
     Game, InjuryDesignation, LiveGamePhase, PickScore, PlayerIdentity,
-    PlayerWeekStats as NflPlayerWeekStats, SlateScores, TeamAbbr,
+    PlayerWeekStats as NflPlayerWeekStats, ScoreSource, SlateScores, TeamAbbr,
 };
 
 use crate::avatars::Avatars;
@@ -25,7 +25,7 @@ use crate::entries::store;
 use crate::entries::{Lineup, NflPlayerId, PlayerOrDefenseId, RosterSlot};
 use crate::fantasy_teams as fantasy_teams_module;
 use crate::fantasy_teams::store as fantasy_teams;
-use crate::live::{self, Coverage};
+use crate::live::{self, Coverage, LineupScore};
 use crate::media::Media;
 use crate::scoring;
 use crate::{AppError, AppState, User};
@@ -84,20 +84,24 @@ pub struct ScoreMeta {
     pub active: bool,
     pub delayed: bool,
     pub official: bool,
+    /// The lineup's projected final and minutes left, while scores are live.
+    pub live: Option<LineupScore>,
 }
 
 impl ScoreMeta {
-    /// The page's scoring state; `coverage` is the entry's own.
-    fn new(scores: SlateScores, coverage: Coverage, events_url: Option<String>) -> Self {
+    /// The page's scoring state; `lineup` is the entry's own score.
+    fn new(scores: SlateScores, lineup: LineupScore, events_url: Option<String>) -> Self {
         Self {
-            coverage,
+            coverage: lineup.coverage,
             events_url,
             active: scores.active,
             delayed: scores.delayed,
             official: scores.status == nfl_data::ScoreStatus::Official,
+            live: (scores.status == nfl_data::ScoreStatus::Live).then_some(lineup),
         }
     }
 }
+
 /// The nine scored lineup rows and their total.
 pub struct Picks {
     pub rows: Vec<SlotRow>,
@@ -280,6 +284,13 @@ impl PickInfo {
         }
     }
 
+    /// The pregame projection as `"18.4"`, or `"—"` without one: never 0.
+    pub fn projected_str(&self) -> String {
+        self.salaried
+            .projected_points
+            .map_or_else(|| "—".into(), |points| format!("{points:.1}"))
+    }
+
     /// `"18.4"` for the info column.
     pub fn fppg_str(&self) -> String {
         format!("{:.1}", self.salaried.fppg)
@@ -313,6 +324,9 @@ pub struct SlotRow {
     top_stats: String,
     score: Score,
     points: Option<f64>,
+    live_projection: Option<f64>,
+    pregame_projection: Option<f64>,
+    official: bool,
     score_direction: Option<ScoreDirection>,
     score_delta: Option<f64>,
     pub coverage: Coverage,
@@ -393,7 +407,7 @@ impl SlotRow {
 
     fn points_parts(&self) -> (String, String) {
         let Some(points) = self.points else {
-            return (String::new(), String::new());
+            return ("—".into(), String::new());
         };
         let formatted = scoring::format_points(points);
         let (whole, dec) = formatted.rsplit_once('.').expect("format_points is n.nn");
@@ -410,6 +424,30 @@ impl SlotRow {
 
     pub fn has_points(&self) -> bool {
         self.points.is_some()
+    }
+
+    /// The completed page shows the original pregame projection; live pages
+    /// show the pick's current projected final.
+    pub fn projection_str(&self) -> Option<String> {
+        let projection = if self.official {
+            self.pregame_projection
+        } else {
+            self.live_projection.or(self.pregame_projection)
+        };
+        projection.map(scoring::format_points)
+    }
+
+    /// Live projections are tinted against the original pregame projection;
+    /// completed pages are neutral.
+    pub fn projection_tone(&self) -> &'static str {
+        if self.official {
+            ""
+        } else {
+            live::projection_tone(
+                self.live_projection.or(self.pregame_projection),
+                self.pregame_projection,
+            )
+        }
     }
 
     pub fn score_increased(&self) -> bool {
@@ -614,6 +652,7 @@ pub fn build_picks<'a>(
                 salary: row.map(|row| i64::from(row.salary)),
                 ownership: ownership.player(id),
                 injury: row.and_then(|row| row.injury),
+                pregame_projection: row.and_then(|row| row.projected_points),
                 ..SlotRow::scored(slot, known.and_then(|k| k.position.as_deref()), pick)
             }
         })
@@ -636,6 +675,7 @@ pub fn build_picks<'a>(
             salary: row.map(|row| i64::from(row.salary)),
             ownership: ownership.defense(&lineup.def),
             injury: row.and_then(|row| row.injury),
+            pregame_projection: row.and_then(|row| row.projected_points),
             ..SlotRow::scored(RosterSlot::Def, None, pick)
         });
     }
@@ -660,6 +700,9 @@ impl SlotRow {
             top_stats: pick_top_stats(slot, position, pick),
             score: pick.score.clone(),
             points: pick.points.filter(|_| !pick.is_scheduled()),
+            live_projection: pick.projected_points,
+            pregame_projection: None,
+            official: pick.source == Some(ScoreSource::Official),
             score_direction: None,
             score_delta: None,
             coverage: pick.coverage,
@@ -945,9 +988,11 @@ pub async fn page(state: &AppState, viewer: &User, id: EntryId) -> Result<EntryV
             &ownership,
             &avatars,
         );
-        let coverage = live::sum_picks(pick_scores.iter().map(|(_, pick)| pick)).coverage;
+        let mut lineup = live::sum_picks(pick_scores.iter().map(|(_, pick)| pick));
+        lineup.original_projected =
+            live::lineup_original_projection(&snapshot_ref, entry.slate_id, &entry.lineup);
         let events_url = stream_eligible.then(|| format!("/entries/{}/events", id.0));
-        let score = ScoreMeta::new(scores, coverage, events_url);
+        let score = ScoreMeta::new(scores, lineup, events_url);
         (Some(picks), rank, score)
     } else {
         (
@@ -959,6 +1004,7 @@ pub async fn page(state: &AppState, viewer: &User, id: EntryId) -> Result<EntryV
                 active: false,
                 delayed: false,
                 official: false,
+                live: None,
             },
         )
     };
@@ -1051,6 +1097,7 @@ mod tests {
     fn official_picks(lineup: &Lineup, stats: &WeekStats) -> Vec<(RosterSlot, PickScore)> {
         let official = |points: f64| PickScore {
             points: Some(points),
+            projected_points: Some(points),
             coverage: Coverage::Complete,
             score: Default::default(),
             team: None,
@@ -1156,13 +1203,14 @@ mod tests {
                 active: false,
                 delayed: false,
                 official: false,
+                live: None,
             },
             picks,
         }
     }
 
     #[test]
-    fn scheduled_row_shows_kickoff_and_blank_score() {
+    fn scheduled_row_shows_kickoff_and_dash_score() {
         let mut picks = picks();
         let row = &mut picks.rows[0];
         row.kickoff = Some("Sun 9/7 1:00pm".into());
@@ -1172,7 +1220,7 @@ mod tests {
 
         assert_eq!(row.status(), "Sun 9/7 1:00pm");
         assert!(row.has_status());
-        assert_eq!(row.points_whole(), "");
+        assert_eq!(row.points_whole(), "—");
         assert_eq!(row.points_dec(), "");
         assert!(!row.has_points());
 
@@ -1496,6 +1544,7 @@ mod tests {
             games_played,
             fppg,
             injury: None,
+            projected_points: None,
             scored_stats: None,
         }
     }
@@ -1624,6 +1673,79 @@ mod tests {
     #[test]
     fn game_line_none_when_team_not_on_slate() {
         assert!(game_line(&[factories::game("2025_01_BUF_KC", 1)], "SF").is_none());
+    }
+
+    #[test]
+    fn live_row_shows_projection_with_tone_against_original_projection() {
+        let mut picks = picks();
+        let row = &mut picks.rows[0];
+        row.official = false;
+        row.pregame_projection = Some(18.4);
+        row.live_projection = Some(20.0);
+        assert_eq!(row.projection_str().as_deref(), Some("20.00"));
+        assert_eq!(row.projection_tone(), "over");
+
+        row.live_projection = Some(16.0);
+        assert_eq!(row.projection_str().as_deref(), Some("16.00"));
+        assert_eq!(row.projection_tone(), "under");
+
+        row.live_projection = Some(18.4);
+        assert_eq!(row.projection_tone(), "");
+
+        row.live_projection = Some(20.0);
+        row.pregame_projection = None;
+        assert_eq!(row.projection_tone(), "");
+    }
+
+    #[test]
+    fn completed_row_shows_original_projection_without_tone() {
+        let mut picks = picks();
+        let row = &mut picks.rows[0];
+        assert!(row.official);
+        row.pregame_projection = Some(18.4);
+        row.live_projection = Some(20.0);
+        assert_eq!(row.projection_str().as_deref(), Some("18.40"));
+        assert_eq!(row.projection_tone(), "");
+    }
+
+    #[test]
+    fn picks_carry_the_salaried_rows_original_projection() {
+        let players: HashMap<NflPlayerId, SalariedPlayer> = lineup()
+            .player_slots()
+            .into_iter()
+            .map(|(_, id)| {
+                let mut row = salaried(
+                    Some(id.as_ref()),
+                    id.as_ref(),
+                    DfsPosition::Rb,
+                    5_000,
+                    0.0,
+                    0,
+                );
+                if id.as_ref() == "00-RB1" {
+                    row.projected_points = Some(18.4);
+                }
+                (id.clone(), row)
+            })
+            .collect();
+        let mut defense = salaried(None, "KC DST", DfsPosition::Dst, 3_000, 0.0, 0);
+        defense.projected_points = Some(7.5);
+        let picks = build_picks(
+            &lineup(),
+            &names(),
+            &official_picks(&lineup(), &week_stats()),
+            &slate(),
+            |value| match value {
+                PlayerOrDefenseId::Player(id) => players.get(id),
+                PlayerOrDefenseId::Defense(team) => (*team == TeamAbbr::KC).then_some(&defense),
+            },
+            &Ownership::default(),
+            &Avatars::default(),
+        );
+
+        assert_eq!(picks.rows[1].projection_str().as_deref(), Some("18.40"));
+        assert_eq!(picks.rows[1].projection_tone(), "");
+        assert_eq!(picks.rows[8].projection_str().as_deref(), Some("7.50"));
     }
 
     #[test]

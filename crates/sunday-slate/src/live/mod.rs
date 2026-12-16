@@ -6,7 +6,7 @@ use nfl_data::{GAME_REGULATION_MINUTES, PickScore, ScoreStatus, Snapshot};
 use time::OffsetDateTime;
 
 use crate::AppState;
-use crate::entries::{Lineup, RosterSlot};
+use crate::entries::{Lineup, PlayerOrDefenseId, RosterSlot};
 
 pub use nfl_data::Coverage;
 
@@ -19,6 +19,58 @@ pub struct LineupScore {
     pub points: Option<f64>,
     pub coverage: Coverage,
     pub minutes_remaining: f64,
+    /// The sum of the picks' projected finals; a pick without a projection
+    /// counts its points. `None` when no pick has either.
+    pub projected: Option<f64>,
+    /// The sum of every pick's original pregame projection, `None` when any
+    /// pick has no stored projection.
+    pub original_projected: Option<f64>,
+}
+
+/// `"over"` or `"under"` when the live projection differs from the original
+/// at display precision, otherwise empty.
+pub fn projection_tone(projected: Option<f64>, original: Option<f64>) -> &'static str {
+    match (projected, original) {
+        (Some(projected), Some(original)) if !crate::scoring::ties(projected, original) => {
+            if projected > original {
+                "over"
+            } else {
+                "under"
+            }
+        }
+        _ => "",
+    }
+}
+
+impl LineupScore {
+    /// `"152.10"`, or `None` without a projection.
+    pub fn projected_str(&self) -> Option<String> {
+        self.projected.map(crate::scoring::format_points)
+    }
+
+    pub fn projected_tone(&self) -> &'static str {
+        projection_tone(self.projected, self.original_projected)
+    }
+}
+
+/// The sum of every pick's original pregame projection, `None` when any pick
+/// has no stored projection.
+pub fn lineup_original_projection(
+    snapshot: &Snapshot,
+    slate: SlateId,
+    lineup: &Lineup,
+) -> Option<f64> {
+    let projection = |pick: &PlayerOrDefenseId| {
+        snapshot
+            .salaried_player(&slate, pick)
+            .and_then(|row| row.projected_points)
+    };
+    let mut total = 0.0;
+    for (_, id) in lineup.player_slots() {
+        total += projection(&PlayerOrDefenseId::Player(id.clone()))?;
+    }
+    total += projection(&PlayerOrDefenseId::Defense(lineup.def))?;
+    Some(total)
 }
 
 /// One pick per roster slot, in roster order with the defense last.
@@ -46,11 +98,13 @@ pub fn score_lineup(
     lineup: &Lineup,
     now: OffsetDateTime,
 ) -> LineupScore {
-    sum_picks(
+    let mut score = sum_picks(
         lineup_picks(snapshot, slate, lineup, now)
             .iter()
             .map(|(_, pick)| pick),
-    )
+    );
+    score.original_projected = lineup_original_projection(snapshot, slate, lineup);
+    score
 }
 
 /// A total with a gap is partial; with nothing yet observed it is unknown.
@@ -60,8 +114,12 @@ pub fn sum_picks<'a>(picks: impl IntoIterator<Item = &'a PickScore>) -> LineupSc
     let mut incomplete = false;
     let mut observed = 0;
     let mut minutes = 0.0;
+    let mut projected = None;
     for pick in picks {
         points += pick.points.unwrap_or_default();
+        if let Some(pick_projected) = pick.projected_points.or(pick.points) {
+            *projected.get_or_insert(0.0) += pick_projected;
+        }
         incomplete |= pick.coverage != Coverage::Complete;
         if pick.points.is_some() && !pick.is_scheduled() {
             observed += 1;
@@ -77,6 +135,8 @@ pub fn sum_picks<'a>(picks: impl IntoIterator<Item = &'a PickScore>) -> LineupSc
         points,
         coverage,
         minutes_remaining: f64::clamp(minutes, 0.0, LINEUP_REGULATION_MINUTES),
+        projected,
+        original_projected: None,
     }
 }
 

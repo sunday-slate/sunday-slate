@@ -29,7 +29,17 @@
 {% endmacro %}
 
 {% macro row_points(entry_id, row) %}
-<div id="entry-{{ entry_id }}-{{ row.dom_id() }}-points" class="pick-pts {% if row.has_points() %}text-base-content{% else %}text-base-content/50{% endif %}"><span class="pick-pts-text{{ row.score_flash_class() }}"><span class="pick-pts-whole">{{ row.points_whole() }}</span><span class="pick-pts-dec">{{ row.points_dec() }}</span></span><span class="pick-pts-delta{{ row.score_flash_class() }}">{{ row.score_delta() }}</span></div>
+<div id="entry-{{ entry_id }}-{{ row.dom_id() }}-points" class="pick-pts {% if row.has_points() %}text-base-content{% else %}text-base-content/50{% endif %}">
+  <span class="pick-pts-text{{ row.score_flash_class() }}"><span class="pick-pts-whole">{{ row.points_whole() }}</span><span class="pick-pts-dec">{{ row.points_dec() }}</span></span>
+  {% let projected = row.projection_str() %}
+  {% let delta = row.score_delta() %}
+  {% if projected.is_some() || !delta.is_empty() %}
+  <span class="pick-pts-meta">
+    {% if let Some(projected) = projected %}<span class="pick-pts-proj {% if row.projection_tone() == "over" %}text-success{% else if row.projection_tone() == "under" %}text-error{% endif %}" title="Projected final">{{ projected }}</span>{% endif %}
+    <span class="pick-pts-delta{{ row.score_flash_class() }}">{{ delta }}</span>
+  </span>
+  {% endif %}
+</div>
 {% endmacro %}
 
 {% macro row_injury(entry_id, row, oob) %}
@@ -115,10 +125,16 @@
       <div class="truncate text-lg font-semibold tracking-tight">{{ page.team_name }}</div>
       <div class="truncate text-sm text-base-content/50">{{ page.owner_name }}</div>
     </div>
-    {% if let Some(total) = page.total_str() %}
+    {% if page.total_str().is_some() || (page.picks.is_some() && page.score.live.is_some()) %}
     <div class="text-right">
-      <div class="text-2xl font-bold tnum">{{ total }}</div>
+      <div class="text-2xl font-bold tnum">{% if let Some(total) = page.total_str() %}{{ total }}{% else %}—{% endif %}</div>
+      {% if let Some(live) = page.score.live %}
+      {% if let Some(projected) = live.projected_str() %}
+      <div class="text-xs font-semibold tnum {% if live.projected_tone() == "over" %}text-success{% else if live.projected_tone() == "under" %}text-error{% endif %}" title="Projected final">{{ projected }}</div>
+      {% endif %}
+      {% else %}
       <div class="text-xs text-base-content/50">points</div>
+      {% endif %}
     </div>
     {% endif %}
     {% endblock %}

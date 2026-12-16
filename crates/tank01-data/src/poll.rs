@@ -17,6 +17,7 @@ use tokio::{
     time::{self, MissedTickBehavior},
 };
 
+use crate::client::LIVE_PROJECTION_QUERY;
 use crate::normalize;
 
 pub(crate) const POLL_INTERVAL_SECONDS: u64 = 20;
@@ -297,11 +298,17 @@ async fn emit_scoreboard(
     }
     Ok(())
 }
+/// The query a box-score request sends, recorded with each capture.
 pub(crate) fn box_score_query(game: &LiveGame, play_by_play: bool) -> BTreeMap<String, String> {
     let mut query = BTreeMap::from([(String::from("gameID"), game.tank01_game_id.clone())]);
     if play_by_play {
         query.insert(String::from("playByPlay"), String::from("true"));
     }
+    query.extend(
+        LIVE_PROJECTION_QUERY
+            .iter()
+            .map(|(key, value)| (String::from(*key), String::from(*value))),
+    );
     query
 }
 
@@ -706,6 +713,8 @@ mod tests {
                         passing_yards: 0,
                         rushing_yards: 0,
                         receiving_yards: 0,
+                        fantasy_points: None,
+                        fantasy_points_projection: None,
                     }]),
                     defenses: Some(vec![LiveTeamStats {
                         team: game.home_team,

@@ -2,9 +2,11 @@ use crate::live::identity::LiveIdentityIndex;
 use crate::salaried_players::{self, SalariedPlayer, SalariedPlayersBySlot};
 use crate::slates::{self, Slate, SlateId};
 use crate::store::player_link;
+use crate::store::projections::{self, ProjectionSubject};
 use crate::{NflData, NflDataError};
 use nfl_model::{
-    DfsPositionSlotType, Game, InjuryDesignation, NflPlayerId, PlayerOrDefenseId, TeamAbbr,
+    DfsPositionSlotType, Game, InjuryDesignation, NflPlayerId, PlayerOrDefenseId, SeasonWeek,
+    TeamAbbr,
 };
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -56,8 +58,9 @@ impl SalariedPlayers {
     }
 }
 
-async fn annotate_injuries(
+fn annotate_injuries(
     nfl: &NflData,
+    links_by_espn: &HashMap<String, String>,
     built: &mut HashMap<SlateId, SalariedPlayersBySlot>,
     current_week_slate_ids: &[SlateId],
 ) -> Result<(), NflDataError> {
@@ -76,7 +79,6 @@ async fn annotate_injuries(
         return Ok(());
     }
 
-    let links_by_espn = player_link::links_by_espn(nfl.store.reader()).await?;
     let mut designations: HashMap<NflPlayerId, Option<InjuryDesignation>> = HashMap::new();
     for entry in &report.entries {
         let Some(espn_id) = entry
@@ -112,6 +114,47 @@ async fn annotate_injuries(
                     row.injury = designations.get(id).copied().flatten();
                 }
             }
+        }
+    }
+    Ok(())
+}
+
+/// Attach each week's stored pregame projection: players through their ESPN
+/// id link, defenses by team.
+async fn annotate_projections(
+    nfl: &NflData,
+    links_by_espn: &HashMap<String, String>,
+    built: &mut HashMap<SlateId, SalariedPlayersBySlot>,
+    slates: &BTreeMap<SlateId, Slate>,
+) -> Result<(), NflDataError> {
+    let mut players: HashMap<SeasonWeek, HashMap<NflPlayerId, f64>> = HashMap::new();
+    let mut defenses: HashMap<SeasonWeek, HashMap<TeamAbbr, f64>> = HashMap::new();
+    for ((week, subject), points) in projections::for_season(nfl.store.reader(), nfl.season).await?
+    {
+        match subject {
+            ProjectionSubject::Player { espn_id } => {
+                if let Some(gsis_id) = links_by_espn.get(&espn_id) {
+                    players
+                        .entry(week)
+                        .or_default()
+                        .insert(NflPlayerId(gsis_id.clone()), points);
+                }
+            }
+            ProjectionSubject::Defense(team) => {
+                defenses.entry(week).or_default().insert(team, points);
+            }
+        }
+    }
+    for (slate_id, by_slot) in built.iter_mut() {
+        let Some(week) = slates.get(slate_id).map(|slate| slate.season_week) else {
+            continue;
+        };
+        for row in by_slot.values_mut().flatten() {
+            row.projected_points = match &row.id {
+                Some(id) => players.get(&week).and_then(|week| week.get(id)),
+                None => defenses.get(&week).and_then(|week| week.get(&row.team)),
+            }
+            .copied();
         }
     }
     Ok(())
@@ -156,7 +199,7 @@ fn select_current_slate_id<'a>(
 }
 
 /// Everything a rebuild publishes: slates, games, salaried players, official
-/// stats, injuries, and the live identity index for the current slate.
+/// stats, injuries, pregame projections, and the live identity index for the current slate.
 #[derive(Debug, Default)]
 pub struct BaseSnapshot {
     slates: BTreeMap<SlateId, Slate>,
@@ -208,7 +251,9 @@ impl BaseSnapshot {
             None => Vec::new(),
         };
 
-        annotate_injuries(nfl, &mut built, &current_week_slate_ids).await?;
+        let links_by_espn = player_link::links_by_espn(nfl.store.reader()).await?;
+        annotate_injuries(nfl, &links_by_espn, &mut built, &current_week_slate_ids)?;
+        annotate_projections(nfl, &links_by_espn, &mut built, &slates).await?;
 
         let salaried: HashMap<SlateId, SalariedPlayers> = built
             .into_iter()
