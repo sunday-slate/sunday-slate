@@ -66,6 +66,7 @@ test-support = []
 utils = { path = "../utils", features = ["test-support"] }
 axum-test = { workspace = true }
 fake = { workspace = true, features = ["derive", "http", "uuid", "time", "url"] }
+flate2.workspace = true
 tokio = { workspace = true, features = ["test-util", "macros"] }
 rstest = { workspace = true }
 sqlx = { workspace = true }

@@ -55,14 +55,15 @@ pub fn build(state: AppState, session_layer: sessions::Layer) -> Router {
     let media_dir = state.config.media_dir.clone();
 
     // Static assets and the health probe, outside the session layer
-    Router::new()
+    let app = Router::new()
         .nest_service("/static", StaticAssetService)
         .nest_service("/media", ServeDir::new(media_dir))
         .merge(health::router())
         .merge(session_routes)
-        .with_state(state)
-        // Outermost: fallbacks, assets, health, and auth failures included.
-        .layer(axum::middleware::from_fn(
-            crate::observability::request_logging,
-        ))
+        .with_state(state);
+
+    // Outermost: fallbacks, assets, health, and auth failures included.
+    crate::compression::compress(app).layer(axum::middleware::from_fn(
+        crate::observability::request_logging,
+    ))
 }
