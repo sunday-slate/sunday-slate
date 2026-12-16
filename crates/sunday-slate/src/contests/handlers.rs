@@ -1,23 +1,29 @@
 #[cfg(test)]
 use crate::live::Coverage;
 use std::convert::Infallible;
+use std::sync::Arc;
 use std::time::Duration;
 
 use askama::Template;
 use axum::extract::{Path, Query, State};
 use axum::response::sse::{Event, KeepAlive};
-use axum::response::{Html, Sse};
-use futures_util::stream::{self, Stream};
-use nfl_data::ScoreStatus;
+use axum::response::{Html, IntoResponse, Redirect, Response, Sse};
+use futures_util::stream::{self, Stream, StreamExt};
+use nfl_data::{DfsPosition, ScoreStatus, Snapshot};
 use serde::Deserialize;
+use strum::IntoEnumIterator;
+use tokio::sync::watch;
+use tokio::time::Instant;
 
 use crate::auth::CurrentUser;
 use crate::chrome::{Chrome, Tab};
+use crate::contests::players::{self, ContestPlayers, PlayerRow};
 use crate::contests::service::{
-    self as contests_service, ContestRow, EntryRow, GameRow, Upcoming, WaitingRow, WinnerRow,
+    self as contests_service, ContestDetails, ContestRow, EntryRow, GameRow, Upcoming, WaitingRow,
+    WinnerRow,
 };
 use crate::draft_entry::store as draft_entry_store;
-use crate::entries::store as entries_store;
+use crate::entries::{RosterSlot, store as entries_store};
 use crate::fantasy_teams::{self, FantasyTeamId, MaybeTeam};
 use crate::leagues::CurrentLeague;
 use crate::standings::service as standings_service;
@@ -116,6 +122,8 @@ struct ContestPage {
     /// The `/contests/{id}/draft-entry` link target for the viewer's own
     /// waiting row.
     contest_id: i64,
+    /// Whether the slate has kicked off, and so has player scores to browse.
+    started: bool,
     rows: Vec<EntryRow>,
     /// League teams still to enter, pre-kickoff only.
     waiting: Vec<WaitingRow>,
@@ -127,6 +135,34 @@ struct ContestPage {
     upcoming: Option<Upcoming>,
     score: contests_service::ContestScoreMeta,
     fragment: bool,
+}
+
+impl ContestPage {
+    fn new(
+        contest_id: i64,
+        details: ContestDetails,
+        draft_action: Option<DraftAction>,
+        fragment: bool,
+    ) -> Self {
+        Self {
+            chrome: Chrome::contest(details.name, contest_id),
+            contest_id,
+            started: !details.entries_open,
+            rows: details.rows,
+            waiting: details.waiting,
+            games: details.games,
+            draft_action,
+            upcoming: details.upcoming,
+            score: details.score,
+            fragment,
+        }
+    }
+
+    fn render_fragment(&self) -> Result<String, askama::Error> {
+        let mut html = self.as_live_indicator().render()?;
+        html.push_str(&self.as_score_regions().render()?);
+        Ok(html)
+    }
 }
 
 /// A contest-page action linking into the lineup editor.
@@ -186,19 +222,122 @@ pub async fn show(
     };
 
     Ok(Html(
-        ContestPage {
-            score: details.score,
-            fragment: false,
-            chrome: Chrome::contest(details.name, id),
-            contest_id: id,
-            rows: details.rows,
-            waiting: details.waiting,
-            games: details.games,
-            draft_action,
-            upcoming: details.upcoming,
-        }
-        .render()?,
+        ContestPage::new(id, details, draft_action, false).render()?,
     ))
+}
+
+#[derive(Template)]
+#[template(
+    path = "contests/players.html",
+    blocks = ["live_indicator", "score_regions"]
+)]
+struct PlayersPage {
+    chrome: Chrome,
+    contest_id: i64,
+    filters: Vec<PositionFilter>,
+    rows: Vec<PlayerRow>,
+    score: contests_service::ContestScoreMeta,
+    fragment: bool,
+}
+
+struct PositionFilter {
+    label: &'static str,
+    href: String,
+    active: bool,
+}
+
+impl PlayersPage {
+    fn new(
+        contest_id: i64,
+        players: ContestPlayers,
+        position: Option<DfsPosition>,
+        fragment: bool,
+    ) -> Self {
+        let href = format!("/contests/{contest_id}/players");
+        let all = PositionFilter {
+            label: "All",
+            href: href.clone(),
+            active: position.is_none(),
+        };
+        let by_position = DfsPosition::iter().map(|candidate| PositionFilter {
+            label: RosterSlot::for_position(candidate).position_label(),
+            href: format!("{href}?position={}", String::from(candidate)),
+            active: position == Some(candidate),
+        });
+        Self {
+            chrome: Chrome::contest(players.contest_name, contest_id),
+            contest_id,
+            filters: std::iter::once(all).chain(by_position).collect(),
+            rows: players.rows,
+            score: players.score,
+            fragment,
+        }
+    }
+
+    fn render_fragment(&self) -> Result<String, askama::Error> {
+        let mut html = self.as_live_indicator().render()?;
+        html.push_str(&self.as_score_regions().render()?);
+        Ok(html)
+    }
+}
+
+#[derive(Deserialize)]
+pub struct PlayersQuery {
+    position: Option<String>,
+}
+
+fn parse_position(position: Option<&str>) -> Result<Option<DfsPosition>, AppError> {
+    position
+        .map(|position| position.parse().map_err(|_| AppError::NotFound))
+        .transpose()
+}
+
+pub async fn players(
+    State(state): State<AppState>,
+    CurrentLeague(league): CurrentLeague,
+    Query(query): Query<PlayersQuery>,
+    Path(id): Path<String>,
+) -> Result<Response, AppError> {
+    let contest_id = SlateId(id.parse().map_err(|_| AppError::NotFound)?);
+    let position = parse_position(query.position.as_deref())?;
+    let upcoming = state
+        .nfl
+        .snapshot()
+        .slate(&contest_id)
+        .ok_or(AppError::NotFound)?
+        .upcoming(state.now());
+    if upcoming {
+        return Ok(Redirect::to(&format!("/contests/{}", contest_id.0)).into_response());
+    }
+    let players = players::for_contest(&state, league.id, contest_id, position)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let page = PlayersPage::new(contest_id.0, players, position, false);
+    Ok(Html(page.render()?).into_response())
+}
+
+/// Which contest tab a live stream re-renders.
+#[derive(Clone, Copy)]
+enum ContestView {
+    Leaderboard,
+    Players { position: Option<DfsPosition> },
+}
+
+impl ContestView {
+    /// A slate's games each publish on their own poll, and the player list is
+    /// hundreds of rows, so it sends at most one frame per poll interval.
+    fn frame_spacing(self) -> Duration {
+        match self {
+            Self::Leaderboard => Duration::ZERO,
+            Self::Players { .. } => Duration::from_secs(20),
+        }
+    }
+}
+
+struct ContestFrame {
+    html: String,
+    official: bool,
+    streaming: bool,
 }
 
 #[derive(Deserialize)]
@@ -212,233 +351,61 @@ pub async fn events(
     Query(query): Query<ContestEventsQuery>,
     Path(id): Path<String>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, AppError> {
-    let shutdown = state.shutdown.subscribe();
-    if state.shutdown.is_triggered() {
-        return Err(AppError::NotFound);
-    }
     let contest_id = SlateId(id.parse().map_err(|_| AppError::NotFound)?);
-    let team = fantasy_teams::store::team_for_user(state.db.reader(), query.league_id, user.id)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    if !state.nfl.live_enabled() {
+    let view = ContestView::Leaderboard;
+    contest_events(state, user.id, query.league_id, contest_id, view).await
+}
+
+pub async fn player_events(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Query(query): Query<ContestEventsQuery>,
+    Query(filter): Query<PlayersQuery>,
+    Path(id): Path<String>,
+) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, AppError> {
+    let contest_id = SlateId(id.parse().map_err(|_| AppError::NotFound)?);
+    let view = ContestView::Players {
+        position: parse_position(filter.position.as_deref())?,
+    };
+    contest_events(state, user.id, query.league_id, contest_id, view).await
+}
+
+async fn contest_events(
+    state: AppState,
+    user_id: i64,
+    league_id: i64,
+    contest_id: SlateId,
+    view: ContestView,
+) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, AppError> {
+    if state.shutdown.is_triggered() || !state.nfl.live_enabled() {
         return Err(AppError::NotFound);
     }
-    let revisions = state.nfl.subscribe();
-    let seen = state.nfl.snapshot();
-
-    let details = contests_service::details_for_league(
-        &state,
-        query.league_id,
-        Some(FantasyTeamId(team.id)),
+    let mut stream = ContestStream {
+        last_sent: String::new(),
+        revisions: state.nfl.subscribe(),
+        seen: state.nfl.snapshot(),
+        shutdown: state.shutdown.subscribe(),
+        state,
+        user_id,
+        league_id,
         contest_id,
-    )
-    .await?
-    .ok_or(AppError::NotFound)?;
-    if details.score.events_url.is_none() {
+        view,
+        official_sent: false,
+        next_frame_at: Instant::now(),
+    };
+    let frame = stream.load_frame().await?;
+    if !frame.streaming {
         return Err(AppError::NotFound);
     }
-    let initial = Some(render_fragment(details, contest_id.0)?);
+    let initial = Event::default().data(&frame.html);
+    stream.last_sent = frame.html;
+    stream.next_frame_at = Instant::now() + view.frame_spacing();
 
-    let stream = stream::unfold(
-        (
-            initial,
-            String::new(),
-            seen,
-            revisions,
-            shutdown,
-            state,
-            user,
-            query.league_id,
-            contest_id,
-            false,
-        ),
-        |(
-            initial,
-            last_sent,
-            mut seen,
-            mut revisions,
-            mut shutdown,
-            state,
-            user,
-            league_id,
-            contest_id,
-            mut official_sent,
-        )| async move {
-            if let Some(data) = initial {
-                if *shutdown.borrow() {
-                    return None;
-                }
-                return Some((
-                    Ok(Event::default().data(data.clone())),
-                    (
-                        None,
-                        data,
-                        seen,
-                        revisions,
-                        shutdown,
-                        state,
-                        user,
-                        league_id,
-                        contest_id,
-                        official_sent,
-                    ),
-                ));
-            }
-            loop {
-                if *shutdown.borrow() {
-                    return None;
-                }
-                if official_sent {
-                    tokio::select! {
-                        result = shutdown.changed() => {
-                            if result.is_err() || *shutdown.borrow() {
-                                return None;
-                            }
-                        }
-                        result = revisions.changed() => {
-                            if result.is_err() || *shutdown.borrow() {
-                                return None;
-                            }
-                            let latest = state.nfl.snapshot();
-                            if latest.same_scores(&seen, &contest_id) {
-                                continue;
-                            }
-                            seen = latest;
-                            let Some(team) = fantasy_teams::store::team_for_user(
-                                state.db.reader(),
-                                league_id,
-                                user.id,
-                            )
-                            .await
-                            .ok()
-                            .flatten() else {
-                                tracing::warn!(
-                                    league_id,
-                                    contest_id = contest_id.0,
-                                    user_id = user.id,
-                                    "closing official contest stream after membership loss"
-                                );
-                                return None;
-                            };
-                            if contests_service::details_for_league(
-                                &state,
-                                league_id,
-                                Some(FantasyTeamId(team.id)),
-                                contest_id,
-                            )
-                            .await
-                            .ok()
-                            .flatten()
-                            .is_none()
-                            {
-                                tracing::warn!(
-                                    league_id,
-                                    contest_id = contest_id.0,
-                                    "closing official contest stream after access loss"
-                                );
-                                return None;
-                            }
-                        }
-                    }
-                    continue;
-                }
-                tokio::select! {
-                    result = shutdown.changed() => {
-                        if result.is_err() || *shutdown.borrow() {
-                            return None;
-                        }
-                    }
-                    result = revisions.changed() => {
-                        if result.is_err() || *shutdown.borrow() {
-                            return None;
-                        }
-                        let latest = state.nfl.snapshot();
-                        if latest.same_scores(&seen, &contest_id) {
-                            continue;
-                        }
-                        seen = latest;
-                        let Some(team) = fantasy_teams::store::team_for_user(
-                            state.db.reader(),
-                            league_id,
-                            user.id,
-                        )
-                        .await
-                        .ok()
-                        .flatten() else {
-                            tracing::warn!(
-                                league_id,
-                                contest_id = contest_id.0,
-                                user_id = user.id,
-                                "closing contest live stream after membership loss"
-                            );
-                            return None;
-                        };
-                        let Some(details) = contests_service::details_for_league(
-                            &state,
-                            league_id,
-                            Some(FantasyTeamId(team.id)),
-                            contest_id,
-                        )
-                        .await
-                        .ok()
-                        .flatten() else {
-                            tracing::warn!(
-                                league_id,
-                                contest_id = contest_id.0,
-                                "closing contest live stream after contest lookup failure"
-                            );
-                            return None;
-                        };
-                        let is_official = details.score.official;
-                        if !is_official && details.score.events_url.is_none() {
-                            tracing::warn!(
-                                league_id,
-                                contest_id = contest_id.0,
-                                "closing contest live stream after eligibility loss"
-                            );
-                            return None;
-                        }
-                        let data = match render_fragment(details, contest_id.0) {
-                            Ok(data) => data,
-                            Err(error) => {
-                                tracing::warn!(
-                                    error = ?error,
-                                    league_id,
-                                    contest_id = contest_id.0,
-                                    "closing contest live stream after render failure"
-                                );
-                                return None;
-                            }
-                        };
-                        if *shutdown.borrow() {
-                            return None;
-                        }
-                        // Revisions are global across slates, so most leave this page unchanged.
-                        if data == last_sent {
-                            continue;
-                        }
-                        official_sent = is_official;
-                        return Some((
-                            Ok(Event::default().data(data.clone())),
-                            (
-                                None,
-                                data,
-                                seen,
-                                revisions,
-                                shutdown,
-                                state,
-                                user,
-                                league_id,
-                                contest_id,
-                                official_sent,
-                            ),
-                        ));
-                    }
-                }
-            }
-        },
-    );
-
+    let updates = stream::unfold(stream, |mut stream| async move {
+        let event = stream.next_event().await?;
+        Some((Ok(event), stream))
+    });
+    let stream = stream::once(async { Ok(initial) }).chain(updates);
     Ok(Sse::new(stream).keep_alive(
         KeepAlive::new()
             .interval(Duration::from_secs(15))
@@ -446,28 +413,139 @@ pub async fn events(
     ))
 }
 
-fn render_fragment(
-    details: contests_service::ContestDetails,
-    contest_id: i64,
-) -> Result<String, askama::Error> {
-    let title = details.name.clone();
-    let template = ContestPage {
-        chrome: Chrome::contest(title, contest_id),
-        contest_id,
-        rows: details.rows,
-        waiting: details.waiting,
-        games: details.games,
-        draft_action: None,
-        upcoming: details.upcoming,
-        score: details.score,
-        fragment: true,
-    };
-    Ok(format!(
-        "{}{}",
-        template.as_live_indicator().render()?,
-        template.as_score_regions().render()?,
-    ))
+struct ContestStream {
+    last_sent: String,
+    /// The publication behind the last loaded frame.
+    seen: Arc<Snapshot>,
+    revisions: watch::Receiver<u64>,
+    shutdown: watch::Receiver<bool>,
+    state: AppState,
+    user_id: i64,
+    league_id: i64,
+    contest_id: SlateId,
+    view: ContestView,
+    official_sent: bool,
+    next_frame_at: Instant,
 }
+
+impl ContestStream {
+    /// The next frame to send, or `None` to close the stream.
+    async fn next_event(&mut self) -> Option<Event> {
+        loop {
+            self.next_revision().await?;
+            let latest = self.state.nfl.snapshot();
+            if latest.same_scores(&self.seen, &self.contest_id) {
+                continue;
+            }
+            self.seen = latest;
+            // Official scores are final, so only access can still change.
+            let loaded = if self.official_sent {
+                self.check_access().await.map(|_| None)
+            } else {
+                self.load_frame().await.map(Some)
+            };
+            let frame = match loaded {
+                Ok(Some(frame)) => frame,
+                Ok(None) => continue,
+                Err(error) => {
+                    tracing::warn!(
+                        error = ?error,
+                        league_id = self.league_id,
+                        contest_id = self.contest_id.0,
+                        user_id = self.user_id,
+                        "closing contest live stream after membership, lookup, or render failure"
+                    );
+                    return None;
+                }
+            };
+            if !frame.official && !frame.streaming {
+                tracing::warn!(
+                    league_id = self.league_id,
+                    contest_id = self.contest_id.0,
+                    "closing contest live stream after eligibility loss"
+                );
+                return None;
+            }
+            if *self.shutdown.borrow() {
+                return None;
+            }
+            // Revisions are global across slates, so most leave this page unchanged.
+            if frame.html == self.last_sent {
+                continue;
+            }
+            self.official_sent = frame.official;
+            self.next_frame_at = Instant::now() + self.view.frame_spacing();
+            let event = Event::default().data(&frame.html);
+            self.last_sent = frame.html;
+            return Some(event);
+        }
+    }
+
+    /// Wait until a revision is due a frame. `None` on shutdown.
+    async fn next_revision(&mut self) -> Option<()> {
+        let ready = async {
+            self.revisions.changed().await.ok()?;
+            tokio::time::sleep_until(self.next_frame_at).await;
+            // Revisions that arrived during the wait share this frame.
+            self.revisions.mark_unchanged();
+            Some(())
+        };
+        tokio::select! {
+            biased;
+            _ = self.shutdown.wait_for(|stopped| *stopped) => None,
+            ready = ready => ready,
+        }
+    }
+
+    /// The viewer's team, while they are in the league and the slate exists.
+    async fn check_access(&self) -> Result<FantasyTeamId, AppError> {
+        let team = fantasy_teams::store::team_for_user(
+            self.state.db.reader(),
+            self.league_id,
+            self.user_id,
+        )
+        .await?
+        .ok_or(AppError::NotFound)?;
+        self.state
+            .nfl
+            .snapshot()
+            .slate(&self.contest_id)
+            .ok_or(AppError::NotFound)?;
+        Ok(FantasyTeamId(team.id))
+    }
+
+    async fn load_frame(&self) -> Result<ContestFrame, AppError> {
+        let team = self.check_access().await?;
+        let (html, score) = match self.view {
+            ContestView::Leaderboard => {
+                let details = contests_service::details_for_league(
+                    &self.state,
+                    self.league_id,
+                    Some(team),
+                    self.contest_id,
+                )
+                .await?
+                .ok_or(AppError::NotFound)?;
+                let page = ContestPage::new(self.contest_id.0, details, None, true);
+                (page.render_fragment()?, page.score)
+            }
+            ContestView::Players { position } => {
+                let players =
+                    players::for_contest(&self.state, self.league_id, self.contest_id, position)
+                        .await?
+                        .ok_or(AppError::NotFound)?;
+                let page = PlayersPage::new(self.contest_id.0, players, position, true);
+                (page.render_fragment()?, page.score)
+            }
+        };
+        Ok(ContestFrame {
+            html,
+            official: score.official,
+            streaming: score.events_url.is_some(),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -502,6 +580,7 @@ mod tests {
         ContestPage {
             chrome: Chrome::tabbed("Wild Card", Tab::Contests),
             contest_id: 1,
+            started: true,
             rows,
             waiting: Vec::new(),
             games,

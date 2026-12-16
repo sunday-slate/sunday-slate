@@ -1,6 +1,7 @@
 use crate::scoring::Score;
 use nfl_model::{
-    DfsPosition, Game, InjuryDesignation, NflPlayerId, PlayerWeekStats, TeamAbbr, TeamWeekStats,
+    DfsPosition, Game, InjuryDesignation, NflPlayerId, PlayerOrDefenseId, PlayerWeekStats,
+    TeamAbbr, TeamWeekStats,
 };
 use std::sync::Arc;
 
@@ -19,6 +20,16 @@ pub struct SalariedPlayer {
     /// Pregame projected FanDuel points, frozen at the game's kickoff.
     pub projected_points: Option<f64>,
     pub scored_stats: Option<ScoredStats>,
+}
+
+impl SalariedPlayer {
+    /// Only team defenses lack a player id.
+    pub fn pick_id(&self) -> PlayerOrDefenseId {
+        match &self.id {
+            Some(id) => PlayerOrDefenseId::Player(id.clone()),
+            None => PlayerOrDefenseId::Defense(self.team),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

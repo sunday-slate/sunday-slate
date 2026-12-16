@@ -3,10 +3,13 @@
 
 {# The avatar cell: headshot, DST logo, or silhouette. #}
 {% macro pick_media(info) %}
-<div class="pick-shot{% if info.avatar_is_logo() %} pick-shot--logo{% endif %}">
-  <img src="{{ info.avatar_url() }}" alt="">
-</div>
+<div class="pick-shot{% if info.avatar_is_logo() %} pick-shot--logo{% endif %}"><img src="{{ info.avatar_url() }}" alt="" loading="lazy"></div>
 {% endmacro %}
+
+{# "BUF 13 @ KC 20" with the pick's team in bold. #}
+{% macro matchup(g) -%}
+{% if g.home_is_pick %}{{ g.away_str() }} @ <b class="font-bold text-base-content">{{ g.home_str() }}</b>{% else %}<b class="font-bold text-base-content">{{ g.away_str() }}</b> @ {{ g.home_str() }}{% endif %}
+{%- endmacro %}
 
 {# The full and abbreviated name; a link to the player page when `href` is set. #}
 {% macro name_text(info, href) %}
@@ -35,11 +38,7 @@
   <div class="min-w-0 flex-1">
     <div class="truncate text-sm tabular-nums text-base-content/80">
       {% let g = info.game() %}
-      {% if g.home_is_pick %}
-        {{ g.away_str() }} @ <b class="font-bold text-base-content">{{ g.home_str() }}</b>
-      {% else %}
-        <b class="font-bold text-base-content">{{ g.away_str() }}</b> @ {{ g.home_str() }}
-      {% endif %}
+      {% call matchup(g) %}{% endcall %}
     </div>
     <div class="truncate text-[11px] text-base-content/50">
       {% if let Some(kickoff) = info.kickoff() %}{{ kickoff }}{% else %}—{% endif %}

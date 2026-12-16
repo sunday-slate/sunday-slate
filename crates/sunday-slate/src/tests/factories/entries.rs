@@ -104,6 +104,13 @@ pub fn player(gsis: &str, name: &str) -> Player {
     }
 }
 
+pub fn player_at(gsis: &str, name: &str, position: &str) -> Player {
+    Player {
+        position: Some(position.into()),
+        ..player(gsis, name)
+    }
+}
+
 /// A resolved identity, as `NflData::identify` returns one.
 pub fn identity(name: &str, team: Option<&str>) -> PlayerIdentity {
     PlayerIdentity {

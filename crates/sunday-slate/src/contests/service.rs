@@ -840,17 +840,17 @@ pub struct ContestScoreMeta {
     pub official: bool,
 }
 
-fn contest_score_meta(
+pub(super) fn contest_score_meta(
     scores: SlateScores,
-    rows: &[EntryRow],
+    rows: &[Coverage],
     events_url: Option<String>,
 ) -> ContestScoreMeta {
     let coverage = match scores.status {
         ScoreStatus::Official => Coverage::Complete,
         ScoreStatus::Live => {
-            let has_partial = rows.iter().any(|row| row.coverage == Coverage::Partial);
-            let has_unavailable = rows.iter().any(|row| row.coverage == Coverage::Unavailable);
-            let has_usable = rows.iter().any(|row| row.coverage != Coverage::Unavailable);
+            let has_partial = rows.contains(&Coverage::Partial);
+            let has_unavailable = rows.contains(&Coverage::Unavailable);
+            let has_usable = rows.iter().any(|row| *row != Coverage::Unavailable);
             if has_partial || (has_unavailable && has_usable) {
                 Coverage::Partial
             } else if !rows.is_empty() && !has_usable {
@@ -924,7 +924,8 @@ pub async fn details_for_league(
 
     let events_url =
         stream_eligible.then(|| format!("/contests/{}/events?league_id={league_id}", id.0));
-    let score = contest_score_meta(scores, &rows, events_url);
+    let coverage: Vec<Coverage> = rows.iter().map(|row| row.coverage).collect();
+    let score = contest_score_meta(scores, &coverage, events_url);
     Ok(Some(ContestDetails {
         name,
         entries_open: upcoming,

@@ -18,7 +18,7 @@ use wiremock::MockServer;
 use crate::tests::factories::{self, GeneratedTeam, TeamOptions};
 use crate::tests::nfl::mocked_nfl;
 use crate::tests::test_app::TestApp;
-use crate::tests::utils::as_rendered;
+use crate::tests::utils::{as_rendered, card_points, text_after};
 use crate::tests::{publish_slate, upload_slate};
 
 /// The one game on the contest's slate.
@@ -687,18 +687,6 @@ async fn seed_stored_results(
         .unwrap();
 }
 
-fn text_after<'a>(html: &'a str, marker: &str, end: &str) -> &'a str {
-    let start = html
-        .find(marker)
-        .unwrap_or_else(|| panic!("missing {marker:?}"))
-        + marker.len();
-    let rest = &html[start..];
-    let stop = rest
-        .find(end)
-        .unwrap_or_else(|| panic!("unterminated {marker:?}"));
-    &rest[..stop]
-}
-
 fn entry_total(html: &str, entry: i64) -> String {
     let summary = html
         .find(&format!(r#"id="entry-{entry}-score-summary""#))
@@ -717,9 +705,7 @@ fn row_points(html: &str, entry: i64, dom_id: &str) -> String {
         &format!(r#"id="entry-{entry}-{dom_id}-points""#),
         "</div>",
     );
-    let whole = text_after(region, r#"class="pick-pts-whole">"#, "</span>");
-    let dec = text_after(region, r#"class="pick-pts-dec">"#, "</span>");
-    format!("{whole}{dec}")
+    card_points(region)
 }
 
 fn breakdown_points(html: &str, entry: i64, dom_id: &str) -> Vec<String> {
@@ -730,9 +716,9 @@ fn breakdown_points(html: &str, entry: i64, dom_id: &str) -> Vec<String> {
 </div>",
     );
     region
-        .split(r#"class="font-semibold text-base-content">"#)
+        .split("<b>")
         .skip(1)
-        .map(|rest| rest[..rest.find("</span>").expect("line value")].to_string())
+        .map(|rest| rest[..rest.find("</b>").expect("line value")].to_string())
         .collect()
 }
 

@@ -1,0 +1,36 @@
+{% extends "app.html" %}
+{% import "contests/shared.html" as shared %}
+{% import "partials/player_card.html" as cards %}
+
+{% block live_indicator %}
+{% call shared::live_indicator(contest_id, score, fragment) %}{% endcall %}
+{% endblock %}
+
+{% block content %}
+{% call shared::live_stream(contest_id, score.events_url) %}{% endcall %}
+{% call shared::tabs(contest_id, "players") %}{% endcall %}
+
+<div class="-mx-4 -mt-4 border-b border-base-300 bg-base-100 px-3">
+  {# Replacing keeps Back from restoring a selection that no longer matches the list. #}
+  <select class="pick-game-filter select select-ghost select-sm w-17 text-base-content/70" aria-label="Filter by position"
+          autocomplete="off" onchange="location.replace(this.value)">
+    {% for filter in filters %}
+    <option value="{{ filter.href }}"{% if filter.active %} selected{% endif %}>{{ filter.label }}</option>
+    {% endfor %}
+  </select>
+</div>
+
+{% block score_regions %}
+{% if fragment %}<template data-rankings-snapshot="contest-{{ contest_id }}-players">{% else %}<div id="contest-{{ contest_id }}-players" class="-mx-4">{% endif %}
+{% if rows.is_empty() %}
+<p class="px-4 py-12 text-center text-base-content/50">No points yet.</p>
+{% else %}
+<ol class="pick-list" data-rankings-list>
+  {% for row in rows %}
+  <li data-ranking-id="{{ row.id }}">{% call cards::card("", row.pick) %}{% endcall %}</li>
+  {% endfor %}
+</ol>
+{% endif %}
+{% if fragment %}</template>{% else %}</div>{% endif %}
+{% endblock %}
+{% endblock %}

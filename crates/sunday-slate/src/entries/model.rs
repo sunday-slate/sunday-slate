@@ -1,7 +1,7 @@
 use crate::fantasy_teams::FantasyTeamId;
 use crate::media::Media;
-use nfl_data::TeamAbbr;
 use nfl_data::slates::SlateId;
+use nfl_data::{DfsPosition, TeamAbbr};
 
 pub use nfl_model::NflPlayerId;
 
@@ -34,6 +34,17 @@ pub enum RosterSlot {
 }
 
 impl RosterSlot {
+    /// The first slot a position fills.
+    pub(crate) fn for_position(position: DfsPosition) -> Self {
+        match position {
+            DfsPosition::Qb => Self::Qb,
+            DfsPosition::Rb => Self::Rb1,
+            DfsPosition::Wr => Self::Wr1,
+            DfsPosition::Te => Self::Te,
+            DfsPosition::Dst => Self::Def,
+        }
+    }
+
     /// The position a slot draws from, without its ordinal: `Rb1` and `Rb2`
     /// are both `"RB"`. This is the display label the entry page shows, kept
     /// next to the slot so a new variant cannot drift from its label.

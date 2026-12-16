@@ -19,7 +19,7 @@ pub fn ties(a: f64, b: f64) -> bool {
 
 /// A score in whole hundredths — the precision at which the league reads a
 /// score, and so the precision at which two scores are the same score.
-fn hundredths(points: f64) -> i64 {
+pub(crate) fn hundredths(points: f64) -> i64 {
     (points * 100.0).round() as i64
 }
 

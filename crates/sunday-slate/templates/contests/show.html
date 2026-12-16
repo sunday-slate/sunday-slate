@@ -1,5 +1,5 @@
 {% extends "app.html" %}
-{% import "partials/live_indicator.html" as live %}
+{% import "contests/shared.html" as shared %}
 
 {% macro identity(row) %}
   {% if let Some(logo) = row.logo %}
@@ -23,12 +23,12 @@
 {% endmacro %}
 
 {% block live_indicator %}
-{% call live::live_indicator("contest-" ~ contest_id ~ "-live-indicator", score.events_url.is_some(), score.active && !score.delayed && score.coverage.is_complete(), score.delayed, score.coverage.is_complete(), score.official, fragment) %}{% endcall %}
+{% call shared::live_indicator(contest_id, score, fragment) %}{% endcall %}
 {% endblock %}
 {% block content %}
 <div id="contest-{{ contest_id }}-live">
-  {% if score.events_url.is_some() %}<script src="{{ crate::assets::versioned("/static/js/live-rankings.js") }}" defer></script>{% endif %}
-  <div id="contest-{{ contest_id }}-live-stream" data-rankings-inbox{% if let Some(url) = score.events_url %} hx-ext="sse" hx-sse:connect="{{ url }}" hx-swap="innerHTML" hx-on::after:sse:connection="document.getElementById('contest-{{ contest_id }}-live-indicator').classList.remove('hidden')" hx-on::sse:error="document.getElementById('contest-{{ contest_id }}-live-indicator').classList.add('hidden')" hx-on::sse:close="document.getElementById('contest-{{ contest_id }}-live-indicator').classList.add('hidden')"{% endif %}></div>
+  {% call shared::live_stream(contest_id, score.events_url) %}{% endcall %}
+  {% if started %}{% call shared::tabs(contest_id, "leaderboard") %}{% endcall %}{% endif %}
 
   {% if let Some(up) = upcoming %}
   <div class="mb-3 px-1">
@@ -48,7 +48,7 @@
   {% if !rows.is_empty() %}
   <ul class="list list-card" data-rankings-list>
     {% for row in rows %}
-    <li class="{% if row.mine %}bg-primary/10{% endif %}" data-entry-id="{{ row.id.0 }}">
+    <li class="{% if row.mine %}bg-primary/10{% endif %}" data-ranking-id="{{ row.id.0 }}">
       {% if upcoming.is_some() && row.mine %}
       <a href="/entries/{{ row.id.0 }}" class="list-row items-center hover:bg-primary/20">
         {% call identity(row) %}{% endcall %}

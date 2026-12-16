@@ -73,6 +73,8 @@ const AMBIENT_ID_ROUTES: &[&str] = &[
     "/_dev/mail/{idx}",
     "/contests/{id}",
     "/contests/{id}/events",
+    "/contests/{id}/players",
+    "/contests/{id}/players/events",
     "/contests/{id}/draft-entry/discard",
     "/contests/{id}/draft-entry",
     "/contests/{id}/draft-entry/save",
