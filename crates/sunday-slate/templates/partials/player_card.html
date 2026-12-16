@@ -1,5 +1,6 @@
 {# A tap-to-expand player card. `row` is an `entries::service::SlotRow`; `id`
-   prefixes the ids live updates swap by, and is empty when the list swaps whole. #}
+   prefixes the ids live updates swap by, and is empty when the list swaps whole.
+   `detail` is the player page link, `None` for a DST. #}
 {% import "draft_entry/info_columns.html" as info %}
 {% import "partials/injury_badge.html" as injuries %}
 
@@ -71,7 +72,7 @@
 </div>
 {% endmacro %}
 
-{% macro panel(id, row) %}
+{% macro panel(id, row, detail) %}
 <div>
   <div class="pick-fact-label">Salary</div>
   <div class="pick-fact">{{ row.salary_str() }}</div>
@@ -80,17 +81,20 @@
   <div class="pick-fact-label">Drafted</div>
   <div class="pick-fact">{{ row.ownership_str() }}</div>
 </div>
+{% if let Some(href) = detail %}
+<a href="{{ href }}" class="pick-detail-link link link-hover">Player details →</a>
+{% endif %}
 <div class="score-breakdown">
   <div class="pick-fact-label mb-1.5">Score breakdown</div>
   {% call breakdown(id, row) %}{% endcall %}
 </div>
 {% endmacro %}
 
-{% macro card(id, row) %}
+{% macro card(id, row, detail) %}
 <details name="pick" class="pick">
   <summary>
     {% call summary(id, row) %}{% endcall %}
   </summary>
-  <div class="pick-panel">{% call panel(id, row) %}{% endcall %}</div>
+  <div class="pick-panel">{% call panel(id, row, detail) %}{% endcall %}</div>
 </details>
 {% endmacro %}

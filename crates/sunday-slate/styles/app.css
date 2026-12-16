@@ -134,12 +134,18 @@ details.dropdown:not([open]) > .dropdown-content {
   .pick-pts-meta:has(.pick-pts-proj):has(.pick-pts-delta:not(:empty)) .pick-pts-proj {
     opacity: 0; animation: none; }
 }
-.pick-panel { display: grid; grid-template-columns: auto auto 1fr;
+/* The breakdown spans both rows; the flexible second row takes its extra
+   height, so the link under Salary stays a fixed distance below it. */
+.pick-panel { display: grid; grid-template-columns: auto auto 1fr; grid-template-rows: auto 1fr;
   gap: 0 28px; padding: 2px 16px 16px; align-items: start; }
 .pick-fact-label { @apply text-[10.5px] font-semibold tracking-wide text-base-content/50 uppercase; }
 .pick-fact { @apply mt-1 text-base font-bold tabular-nums; }
 .score-line { @apply flex justify-between gap-4 py-0.5 text-[13.5px] tabular-nums text-base-content/70; }
 .score-line b { @apply font-semibold text-base-content; }
+/* Under Salary across both fact columns, so its width leaves those columns alone. */
+.pick-detail-link { grid-area: 2 / 1 / 3 / 3; justify-self: start;
+  @apply mt-2 text-xs font-medium text-primary; }
+.pick-panel .score-breakdown { grid-area: 1 / 3 / 3 / 4; }
 
 /* Player page points chart: a column per week, projections as a tick. */
 .points-chart { position: relative; padding-left: 22px; }

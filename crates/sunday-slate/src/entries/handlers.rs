@@ -27,6 +27,13 @@ struct ShowPage {
     fragment: bool,
 }
 
+impl ShowPage {
+    /// Where a player page opened from this lineup closes to.
+    fn back(&self) -> String {
+        format!("/entries/{}", self.entry_id)
+    }
+}
+
 #[derive(Template)]
 #[template(path = "entries/preview.html")]
 struct PreviewPage {

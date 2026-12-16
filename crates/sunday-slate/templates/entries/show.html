@@ -67,10 +67,12 @@
       {% endfor %}
       {% endif %}
     {% else if let Some(picks) = page.picks %}
+    {% let back = self.back() %}
     <div class="pick-list">
       {% for row in picks.rows %}
       {% let id = "entry-{}-{}"|format(entry_id, row.dom_id()) %}
-      {% call cards::card(id, row) %}{% endcall %}
+      {% let detail = row.detail_href(*page.contest_id, back.as_str()) %}
+      {% call cards::card(id, row, detail) %}{% endcall %}
       {% endfor %}
     </div>
     {% else %}

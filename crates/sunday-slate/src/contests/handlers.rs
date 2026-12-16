@@ -274,6 +274,12 @@ impl PlayersPage {
         }
     }
 
+    /// The player page for `row`, closing back to this list as filtered.
+    fn detail_href(&self, row: &PlayerRow) -> Option<String> {
+        let back = self.filters.iter().find(|filter| filter.active)?;
+        row.pick.detail_href(SlateId(self.contest_id), &back.href)
+    }
+
     fn render_fragment(&self) -> Result<String, askama::Error> {
         let mut html = self.as_live_indicator().render()?;
         html.push_str(&self.as_score_regions().render()?);
