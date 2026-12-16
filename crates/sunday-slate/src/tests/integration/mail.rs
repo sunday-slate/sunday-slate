@@ -1,7 +1,9 @@
+use axum_test::TestResponse;
 use http::StatusCode;
 
 use crate::mail::OutgoingEmail;
 use crate::tests::TestApp;
+use crate::tests::factories::{self, UserOptions};
 use crate::tests::utils::*;
 
 fn test_email(subject: &str) -> OutgoingEmail {
@@ -17,6 +19,7 @@ fn test_email(subject: &str) -> OutgoingEmail {
 #[tokio::test]
 async fn dev_inbox_shows_empty_state() {
     let app = TestApp::new().await;
+    app.login_admin().await;
 
     let response = app.get("/_dev/mail").await;
 
@@ -40,6 +43,7 @@ async fn dev_inbox_not_mounted_when_smtp_configured() {
 #[tokio::test]
 async fn dev_inbox_clear_empties_store() {
     let app = TestApp::new().await;
+    app.login_admin().await;
 
     app.mailer.send(test_email("first")).await.expect("send 1");
     app.mailer.send(test_email("second")).await.expect("send 2");
@@ -71,6 +75,7 @@ async fn dev_inbox_clear_empties_store() {
 #[tokio::test]
 async fn dev_inbox_detail_escapes_email_html_in_srcdoc() {
     let app = TestApp::new().await;
+    app.login_admin().await;
 
     app.mailer
         .send(OutgoingEmail {
@@ -104,6 +109,7 @@ async fn dev_inbox_detail_escapes_email_html_in_srcdoc() {
 #[tokio::test]
 async fn dev_inbox_detail_returns_404_for_missing_index() {
     let app = TestApp::new().await;
+    app.login_admin().await;
 
     let response = app.get("/_dev/mail/999").await;
 
@@ -114,6 +120,7 @@ async fn dev_inbox_detail_returns_404_for_missing_index() {
 #[tokio::test]
 async fn dev_inbox_clear_htmx_returns_hx_redirect() {
     let app = TestApp::new().await;
+    app.login_admin().await;
     app.mailer.send(test_email("first")).await.expect("send");
 
     let response = app.post_htmx("/_dev/mail", "").await;
@@ -123,5 +130,80 @@ async fn dev_inbox_clear_htmx_returns_hx_redirect() {
         response.header("hx-redirect"),
         "/_dev/mail",
         "htmx clear should HX-Redirect to the inbox"
+    );
+}
+
+/// A stranger requests a reset for the admin and must not be able to read the
+/// link from the capture mailbox.
+#[tokio::test]
+async fn anonymous_cannot_read_captured_reset_email() {
+    let app = TestApp::new().await;
+    let admin = factories::user(
+        &app.pool,
+        UserOptions {
+            is_admin: true,
+            ..Default::default()
+        },
+    )
+    .await;
+
+    app.post(
+        "/forgot-password",
+        &form_body(&[("email", &admin.user.email)]),
+    )
+    .await;
+    let emails = wait_for_mail(&app.mailer).await;
+    assert_eq!(emails.len(), 1, "reset email should be captured");
+
+    for uri in ["/_dev/mail", "/_dev/mail/0"] {
+        let body = app.get(uri).await.text();
+        assert!(
+            !body.contains(&emails[0].subject) && !body.contains("reset-password?token="),
+            "anonymous client read the reset email at {uri}: {body}"
+        );
+    }
+}
+
+/// GET index, GET detail and POST clear: every mailbox route.
+async fn mailbox_responses(app: &TestApp) -> [TestResponse; 3] {
+    [
+        app.get("/_dev/mail").await,
+        app.get("/_dev/mail/0").await,
+        app.post("/_dev/mail", "").await,
+    ]
+}
+
+/// Anonymous visitors are sent to log in and non-admins are refused, on every
+/// mailbox route, and neither sees nor clears captured mail.
+#[tokio::test]
+async fn inbox_requires_admin() {
+    let app = TestApp::new().await;
+    app.mailer
+        .send(test_email("secret subject"))
+        .await
+        .expect("send");
+
+    for response in mailbox_responses(&app).await {
+        assert!(
+            response
+                .maybe_header("location")
+                .is_some_and(|l| l.to_str().unwrap().starts_with("/login")),
+            "anonymous should be sent to /login, got {}",
+            response.status_code()
+        );
+        assert!(!response.text().contains("secret subject"));
+    }
+
+    let member = factories::user(&app.pool, UserOptions::default()).await;
+    app.login_as(&member.user).await;
+    for response in mailbox_responses(&app).await {
+        response.assert_status(StatusCode::FORBIDDEN);
+        assert!(!response.text().contains("secret subject"));
+    }
+
+    assert_eq!(
+        app.mailer.all().len(),
+        1,
+        "mail must survive refused clears"
     );
 }

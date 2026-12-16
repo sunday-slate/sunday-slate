@@ -210,15 +210,8 @@ async fn full_reset_journey_starting_from_login_page() {
         .await;
     assert!(post.status_code().is_redirection());
 
-    // 4. Poll for the detached email task.
-    let mut emails = app.mailer.all();
-    for _ in 0..200 {
-        if !emails.is_empty() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        emails = app.mailer.all();
-    }
+    // 4. Wait for the detached email task.
+    let emails = wait_for_mail(&app.mailer).await;
     assert_eq!(
         emails.len(),
         1,

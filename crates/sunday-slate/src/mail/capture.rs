@@ -10,11 +10,16 @@ use axum_htmx::{HxRedirect, HxRequest};
 
 use crate::{AppError, AppState};
 
-/// Dev inbox router. Mounted only when the mailer is Capture.
-pub fn router() -> Router<AppState> {
+/// Capture inbox router, mounted only when the mailer is Capture. Captured
+/// mail holds password reset links, so only a signed-in admin may read it.
+pub fn router(state: AppState) -> Router<AppState> {
     Router::new()
         .route("/_dev/mail", get(index).post(clear))
         .route("/_dev/mail/{idx}", get(detail))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state,
+            crate::admin::require_admin,
+        ))
 }
 
 struct MailIndexItem {
