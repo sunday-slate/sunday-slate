@@ -51,6 +51,10 @@ where
             axum::routing::post(nflverse::fill_missing_espn_ids),
         )
         .route(
+            "/nflverse/fill-missing-projections",
+            axum::routing::post(nflverse::fill_missing_projections),
+        )
+        .route(
             "/static/{*path}",
             axum::routing::get(assets::serve).head(assets::serve),
         )

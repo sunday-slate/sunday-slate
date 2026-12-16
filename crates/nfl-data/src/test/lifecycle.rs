@@ -278,8 +278,8 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
         )
     }
 
-    fn mock_players_csv(display_name: &str) -> String {
-        format!("{MOCK_PLAYERS_HEADER}\n00-MACK,,{display_name},Mack,Runner,RB,KC,\n")
+    fn mock_players_csv(display_name: &str, espn_id: &str) -> String {
+        format!("{MOCK_PLAYERS_HEADER}\n00-MACK,{espn_id},{display_name},Mack,Runner,RB,KC,\n")
     }
 
     /// One rushing stat row in the nflverse stats export's shape.
@@ -345,7 +345,7 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
             vec![MockAsset::csv(
                 "players.csv",
                 RELEASE_AT_1,
-                mock_players_csv("Mack R. Runner"),
+                mock_players_csv("Mack R. Runner", "4000001"),
             )],
         );
         mock.set_release(
@@ -388,6 +388,13 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
                     .is_some_and(|mack| mack.fppg == fppg && mack.name == "Mack R. Runner")
         })
         .await;
+        assert!(
+            player_link::links_by_espn(nfl.store.reader())
+                .await
+                .unwrap()
+                .contains_key("4000001"),
+            "the sync filled Mack's missing ESPN id before publishing"
+        );
         let published = nfl.snapshot();
         assert_eq!(published.slates().count(), 1, "only the configured season");
 
@@ -452,7 +459,7 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
             vec![MockAsset::csv(
                 "players.csv",
                 RELEASE_AT_1,
-                mock_players_csv("Mack R. Runner"),
+                mock_players_csv("Mack R. Runner", ""),
             )],
         );
 
@@ -506,6 +513,94 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
             Arc::ptr_eq(&published, &nfl.snapshot()),
             "a failed irrelevant sync republished nothing"
         );
+        nfl.stop_background_tasks();
+    }
+
+    #[tokio::test]
+    async fn a_sync_backfills_projections_for_salaried_weeks_without_them() {
+        use wiremock::matchers::{method, path, query_param};
+        use wiremock::{Mock, ResponseTemplate};
+
+        let mock = NflverseMock::start().await;
+        mock.set_release(
+            "schedules",
+            vec![MockAsset::csv(
+                "games.csv",
+                RELEASE_AT_1,
+                mock_games_csv("13:00"),
+            )],
+        );
+        let tank01 = wiremock::MockServer::start().await;
+        let archive = SeasonWeek::new(PREVIOUS_SEASON, Week(3)).unwrap();
+        Mock::given(method("GET"))
+            .and(path("/getNFLProjections"))
+            .and(query_param("week", "3"))
+            .and(query_param("archiveSeason", "2025"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "body": {
+                    "season": "2025",
+                    "week": "3",
+                    "playerProjections": {},
+                    "teamDefenseProjections": {"BUF": {"teamAbv": "BUF", "sacks": "2"}}
+                }
+            })))
+            .expect(1)
+            .mount(&tank01)
+            .await;
+        let nfl = Arc::new(
+            NflData::connect(NflDataConfig {
+                nflverse_database_url: "sqlite::memory:".into(),
+                fanduel_database_url: "sqlite::memory:".into(),
+                database_url: "sqlite::memory:".into(),
+                season: Season(2026),
+                earliest_season: 2020,
+                github_api_base: mock.uri(),
+                tank01: Some(
+                    tank01_data::Tank01Config::new(utils::Secret::new("key"))
+                        .with_base_url(tank01.uri()),
+                ),
+                ..NflDataConfig::default()
+            })
+            .await
+            .expect("in-memory handle against the mocks"),
+        );
+        nfl.start_background_tasks();
+        // The start-up backfill finds no salaried week before this one arrives.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let rows =
+            crate::salaries::parse_fanduel_csv(&nfl.fanduel, archive, SALARIES_CSV.as_bytes())
+                .expect("parse salaries");
+        crate::salaries::save_fanduel_salaries(&nfl.fanduel, &rows)
+            .await
+            .expect("save salaries");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let archive_requested = tank01
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .any(|request| {
+                request.url.path() == "/getNFLProjections"
+                    && request
+                        .url
+                        .query_pairs()
+                        .any(|(key, value)| key == "week" && value == "3")
+            });
+        assert!(!archive_requested, "only the sync asks for the new week");
+
+        assert!(
+            nfl.nflverse
+                .request_refresh()
+                .await
+                .expect("request refresh")
+        );
+        poll_until("the sync backfilled the archive week", || async {
+            crate::store::projections::weeks(nfl.store.reader())
+                .await
+                .unwrap()
+                .contains(&archive)
+        })
+        .await;
         nfl.stop_background_tasks();
     }
 }

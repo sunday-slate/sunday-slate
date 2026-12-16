@@ -1,6 +1,6 @@
 //! Stored pregame projections, frozen at each game's kickoff.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use nfl_model::{SeasonWeek, TeamAbbr};
 use sqlx::Sqlite;
@@ -67,6 +67,19 @@ pub(crate) async fn save(
             Ok(changed)
         })
         .await
+}
+
+/// Every week with at least one stored projection, in any season.
+pub(crate) async fn weeks<'e, E>(ex: E) -> Result<HashSet<SeasonWeek>, sqlx::Error>
+where
+    E: sqlx::Executor<'e, Database = Sqlite>,
+{
+    let rows = sqlx::query_scalar!(
+        r#"SELECT DISTINCT season_week AS "season_week: u32" FROM projections"#
+    )
+    .fetch_all(ex)
+    .await?;
+    Ok(rows.into_iter().filter_map(SeasonWeek::decode).collect())
 }
 
 /// Every stored projection for one season, by week and subject.

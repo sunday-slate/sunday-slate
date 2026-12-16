@@ -1,0 +1,1 @@
+<span>Weeks without projections: {{ projection_missing }}</span>{% if let Some(fill) = projection_fill %} <span>Filled: {{ fill.weeks }} weeks, {{ fill.rows }} rows</span>{% if fill.failed > 0 %} <span>Failed: {{ fill.failed }}</span>{% endif %}{% endif %}

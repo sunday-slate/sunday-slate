@@ -93,6 +93,7 @@ impl Drop for NflData {
         }
         self.injuries.feed.shutdown();
         self.projections.feed.shutdown();
+        self.projections.shutdown_backfill();
         self.live.shutdown();
     }
 }
