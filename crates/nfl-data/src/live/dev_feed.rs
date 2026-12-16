@@ -11,6 +11,7 @@ use time::{Date, OffsetDateTime};
 use tokio::sync::Mutex;
 
 use super::{Clock, live_game};
+use crate::scoring;
 use crate::{
     EspnPlayerId, Game, LiveGame, LiveGamePhase, LiveGameSnapshot, LivePlayerStats,
     LiveScoreProvider, LiveScoreboard, LiveScoreboardGame, LiveTeamStats, NflData, NflDataError,
@@ -36,6 +37,17 @@ enum RampField {
 struct RampPlayer {
     identity: LivePlayerStats,
     finals: LivePlayerStats,
+    final_points: f64,
+}
+
+impl RampPlayer {
+    fn new(finals: LivePlayerStats) -> Self {
+        Self {
+            identity: identity_of(&finals),
+            final_points: tank01_points(&finals),
+            finals,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -101,15 +113,7 @@ impl Ramp {
             .players
             .iter()
             .enumerate()
-            .map(|(index, player)| {
-                scaled_player(
-                    &player.identity,
-                    &player.finals,
-                    &self.corrections,
-                    index,
-                    tick,
-                )
-            })
+            .map(|(index, player)| scaled_player(player, &self.corrections, index, tick))
             .collect::<Vec<_>>();
         let defenses = self
             .defenses
@@ -173,12 +177,14 @@ fn corrected_value(final_value: i32, tick: u64, from_tick: u64, correction: i32)
 }
 
 fn scaled_player(
-    identity: &LivePlayerStats,
-    finals: &LivePlayerStats,
+    player: &RampPlayer,
     corrections: &[(usize, RampField, i32, u64)],
     index: usize,
     tick: u64,
 ) -> LivePlayerStats {
+    let RampPlayer {
+        identity, finals, ..
+    } = player;
     let field_value = |field: RampField, final_value: i32| -> i32 {
         match corrections
             .iter()
@@ -191,7 +197,7 @@ fn scaled_player(
             None => scaled_i32(final_value, tick),
         }
     };
-    LivePlayerStats {
+    let scaled = LivePlayerStats {
         espn_id: identity.espn_id.clone(),
         name: identity.name.clone(),
         team: identity.team,
@@ -213,7 +219,23 @@ fn scaled_player(
         passing_yards: field_value(RampField::PassingYards, finals.passing_yards).max(0),
         rushing_yards: field_value(RampField::RushingYards, finals.rushing_yards).max(0),
         receiving_yards: scaled_i32(finals.receiving_yards, tick),
+        fantasy_points: None,
+        fantasy_points_projection: None,
+    };
+    let points = tank01_points(&scaled);
+    // Tank01-style rest of game: the final line's share of the remaining
+    // ticks, so a projection wobbles as stats land and ends at the actual.
+    let rest = player.final_points * (DEV_TICKS - tick) as f64 / DEV_TICKS as f64;
+    LivePlayerStats {
+        fantasy_points: Some(points),
+        fantasy_points_projection: Some(points + rest),
+        ..scaled
     }
+}
+
+/// Points without yardage bonuses, as Tank01 scores a line.
+fn tank01_points(stats: &LivePlayerStats) -> f64 {
+    scoring::score_projected_player(&stats.into())
 }
 
 fn scaled_defense(defense: &LiveTeamStats, tick: u64) -> LiveTeamStats {
@@ -258,6 +280,8 @@ fn identity_of(finals: &LivePlayerStats) -> LivePlayerStats {
         passing_yards: 0,
         rushing_yards: 0,
         receiving_yards: 0,
+        fantasy_points: None,
+        fantasy_points_projection: None,
     }
 }
 
@@ -493,11 +517,10 @@ async fn plan_ramp(nfl: &NflData, game: &Game) -> Result<Option<Ramp>, NflDataEr
             passing_yards: row.passing_yards,
             rushing_yards: row.rushing_yards,
             receiving_yards: row.receiving_yards,
+            fantasy_points: None,
+            fantasy_points_projection: None,
         };
-        players.push(RampPlayer {
-            identity: identity_of(&finals),
-            finals,
-        });
+        players.push(RampPlayer::new(finals));
     }
 
     let mut defenses = Vec::new();
@@ -579,6 +602,8 @@ mod tests {
             passing_yards,
             rushing_yards,
             receiving_yards: 0,
+            fantasy_points: None,
+            fantasy_points_projection: None,
         }
     }
 
@@ -587,16 +612,7 @@ mod tests {
         let game = live_game(&game).expect("Tank01 game id");
         let home = finals("KC", "BUF", 300, 40);
         let away = finals("BUF", "KC", 250, 60);
-        let players = vec![
-            RampPlayer {
-                identity: identity_of(&home),
-                finals: home,
-            },
-            RampPlayer {
-                identity: identity_of(&away),
-                finals: away,
-            },
-        ];
+        let players = vec![RampPlayer::new(home), RampPlayer::new(away)];
         let defenses = vec![
             LiveTeamStats {
                 team: TeamAbbr::KC,
@@ -700,6 +716,28 @@ mod tests {
             last.espn_id.as_ref().map(|id| id.0.as_str()),
             Some("espn-KC")
         );
+
+        let projections = |snapshot: &LiveGameSnapshot| -> Vec<_> {
+            snapshot
+                .players
+                .iter()
+                .flatten()
+                .map(|player| (player.fantasy_points, player.fantasy_points_projection))
+                .collect()
+        };
+        for ((start_points, start_projected), (end_points, end_projected)) in
+            projections(&start).into_iter().zip(projections(&end))
+        {
+            assert_eq!(start_points, Some(0.0));
+            assert_eq!(
+                start_projected, end_points,
+                "kickoff projects the final line"
+            );
+            assert_eq!(
+                end_projected, end_points,
+                "a final line projects its points"
+            );
+        }
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! snapshots, owned by the nfl-data store.
 
 pub(crate) mod player_link;
+pub(crate) mod projections;
 pub(crate) mod slates;
 
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};

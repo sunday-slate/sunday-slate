@@ -4,6 +4,7 @@ pub mod eastern;
 pub mod live;
 mod model;
 mod models;
+pub mod projection;
 
 pub use eastern::{eastern_offset, nfl_week_monday, to_eastern};
 pub use live::{
@@ -14,6 +15,11 @@ pub use live::{
 };
 pub use model::{
     Game, Player, PlayerWeekStats, Season, SeasonType, TeamWeekStats, Week, WeeklyRosterEntry,
+};
+
+pub use projection::{
+    DefenseProjection, PlayerProjection, ProjectedDefenseStats, ProjectedPlayerStats,
+    ProjectionReport,
 };
 
 pub use models::{

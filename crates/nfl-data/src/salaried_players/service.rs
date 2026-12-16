@@ -281,6 +281,7 @@ impl PlayerFacts {
                 games_played,
                 fppg,
                 injury: None,
+                projected_points: None,
                 scored_stats: None,
             });
         }
@@ -304,6 +305,7 @@ impl PlayerFacts {
             games_played,
             fppg,
             injury: None,
+            projected_points: None,
             scored_stats: None,
         })
     }

@@ -67,6 +67,50 @@ With `SUNDAY_SLATE__TANK01_API_KEY` configured, `nfl-data` polls Tank01 injuries
 and publishes the latest injury designations on the SalariedPlayers for the
 current week's slate.
 
+## Projected Points
+
+With `SUNDAY_SLATE__TANK01_API_KEY` configured, Sunday Slate shows projected
+FanDuel points in two places.
+
+**Pregame, in the player picker.** Every 30 minutes `nfl-data` fetches Tank01's
+projections for the latest salaried week and scores each projected stat line
+with the same FanDuel rules as official stats. Yardage bonuses are left out:
+a projection is an average, and a bonus on every average that crosses 100
+yards would overstate players. Defenses score their projected sacks,
+turnovers, touchdowns, safeties and blocked kicks, plus the points-allowed
+tier of their projected points against, rounded.
+
+Projections are stored per week in `nfl-data.db`. A player's or defense's
+row is refreshed on each poll until their game kicks off, then frozen, so the
+live view keeps the projection the slate started from. A row first seen after
+kickoff is still stored once, since Tank01 keeps serving pregame numbers.
+A player's kickoff is their salaried game's, falling back to Tank01's team;
+a player with neither is treated as kicked off, so their row is stored once
+and never refreshed. A Tank01 response labelled with another week is rejected.
+Players join through their ESPN id link; defenses join by team. A player
+without a projection shows "—" in the picker's Proj column.
+
+**Live, on contest and entry pages.** Box-score polling asks Tank01 for its
+own fantasy points and a projected final under the same per-stat scoring.
+Tank01 has no yardage bonuses, so a pick's live projection is our points so
+far plus Tank01's rest-of-game estimate (its projection minus its points).
+Otherwise:
+
+- Before the pick's game kicks off, or while the player or defense has no
+  box-score row: the stored pregame projection.
+- A defense, which Tank01 does not project live: its points so far plus its
+  pregame projection scaled by the game's minutes remaining.
+- A player with a box-score row but no Tank01 projection: the same scaling.
+- A final game: the pick's points.
+
+A lineup's projected total sums its picks' projections; a pick with no
+projection counts its points. Contest and entry pages show it next to the
+live score and the minutes remaining while the slate is live.
+
+With the dev feed, a player's Tank01-style projection is their points so far
+plus their final line's share of the ramp still to play, so projections move
+as stats land and end at the player's points.
+
 ## Fresh Cache Setup
 
 The nflverse stores its rebuildable, disposable source cache in

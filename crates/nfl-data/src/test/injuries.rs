@@ -262,7 +262,7 @@ async fn handles_without_a_tank01_config_never_poll() {
         .await
         .expect("connect"),
     );
-    assert!(nfl.injuries.poller.is_none(), "the source is disabled");
+    assert!(nfl.injuries.feed.poller.is_none(), "the source is disabled");
     seed(&nfl).await;
     nfl.rebuild_snapshot().await.expect("rebuild");
     nfl.start_background_tasks();

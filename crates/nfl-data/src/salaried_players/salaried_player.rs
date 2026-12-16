@@ -16,6 +16,8 @@ pub struct SalariedPlayer {
     pub fppg: f64,
     /// Latest report status on the current slate, not historical game status.
     pub injury: Option<InjuryDesignation>,
+    /// Pregame projected FanDuel points, frozen at the game's kickoff.
+    pub projected_points: Option<f64>,
     pub scored_stats: Option<ScoredStats>,
 }
 

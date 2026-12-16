@@ -189,6 +189,9 @@ async fn score_region_updates_for_one_slate_and_not_another(pool: sqlx::SqlitePo
         passing_yards: 0,
         rushing_yards: 100,
         receiving_yards: 0,
+        // Tank01 sees 18 so far and 24 to come: 6 more on top of our 23.
+        fantasy_points: Some(18.0),
+        fantasy_points_projection: Some(24.0),
     };
     let snapshot = LiveGameSnapshot {
         game: live.clone(),
@@ -229,6 +232,14 @@ async fn score_region_updates_for_one_slate_and_not_another(pool: sqlx::SqlitePo
         .expect("changed event carries the subscribed contest's rankings snapshot");
     let row = list_item_containing(rankings, &format!("data-entry-id=\"{entry_id}\""));
     assert!(row.contains("<span data-ranking-points>23.00</span>"));
+    assert!(
+        row.contains(">29.00</div>"),
+        "the projection adds Tank01's rest of game to our points: {row}"
+    );
+    assert!(
+        !row.contains("proj 29.00") && !row.contains("minutes-meter"),
+        "no PROJ label or minutes meter: {row}"
+    );
     assert!(!changed_text.contains("hx-swap-oob=\"innerHTML:#contest-"));
 
     let untouched = tokio::time::timeout(Duration::from_millis(400), second_body.frame()).await;
@@ -247,11 +258,58 @@ async fn score_region_updates_for_one_slate_and_not_another(pool: sqlx::SqlitePo
     let score = crate::live::score_lineup(&state.nfl.snapshot(), slate, &lineup, observed);
     assert_eq!(score.minutes_remaining, 7.0 * 60.0 + 2.0 * 55.0);
 
+    let page = router
+        .clone()
+        .oneshot(
+            Request::get(format!("/entries/{entry_id}"))
+                .header("cookie", cookie.clone())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .expect("entry page");
+    let page = axum::body::to_bytes(page.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let page = String::from_utf8_lossy(&page);
+    assert!(
+        page.contains(">29.00</div>"),
+        "the entry summary shows the live projection: {page}"
+    );
+    assert!(
+        !page.contains("m left") && !page.contains("proj 29.00"),
+        "the entry summary has no minutes left or PROJ label: {page}"
+    );
+    let rb1_points = page
+        .split_once(&format!("entry-{entry_id}-rb1-points"))
+        .and_then(|(_, rest)| rest.split_once("</div>"))
+        .map(|(points, _)| points)
+        .expect("rb1 points region");
+    assert!(
+        rb1_points.contains("pick-pts-proj") && rb1_points.contains("19.00"),
+        "the player projection sits under the actual score: {rb1_points}"
+    );
+    assert!(
+        rb1_points.contains("pick-pts-meta"),
+        "the projection and delta share one meta line: {rb1_points}"
+    );
+
     // An unchanged box score renders the same fragment, so no frame is sent;
     // the next change still arrives.
     state.nfl.apply_live_box_score_for_test(snapshot.clone());
     let repeated = tokio::time::timeout(Duration::from_millis(400), first_body.frame()).await;
     assert!(repeated.is_err(), "an unchanged score sends no frame");
+    let mut projected = snapshot.clone();
+    if let Some(players) = projected.players.as_mut() {
+        players[0].fantasy_points_projection = Some(26.0);
+    }
+    state.nfl.apply_live_box_score_for_test(projected);
+    let mut projected_text = String::new();
+    next_fragment(&mut first_body, &mut projected_text, ">31.00</div>").await;
+    assert!(
+        projected_text.contains("<span data-ranking-points>23.00</span>"),
+        "a projection-only change sends a frame with the points unchanged"
+    );
     let mut faster = snapshot;
     if let Some(players) = faster.players.as_mut() {
         players[0].rushing_yards = 150;

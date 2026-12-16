@@ -55,7 +55,7 @@ pub(crate) async fn counts_for_season(
 }
 
 /// The encoded week range a season spans, or `None` with no weeks.
-fn season_bounds(season: Season) -> Option<(i64, i64)> {
+pub(crate) fn season_bounds(season: Season) -> Option<(i64, i64)> {
     let mut weeks = SeasonWeek::for_season(season);
     let first = i64::from(weeks.next()?.encode());
     let last = i64::from(weeks.last()?.encode());

@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT season_week AS \"season_week: u32\",\n                  kind AS \"kind: String\",\n                  subject_id AS \"subject_id: String\",\n                  points AS \"points: f64\"\n           FROM projections\n           WHERE season_week BETWEEN ? AND ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "season_week: u32",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "projections",
+            "name": "season_week"
+          }
+        }
+      },
+      {
+        "name": "kind: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projections",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "subject_id: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projections",
+            "name": "subject_id"
+          }
+        }
+      },
+      {
+        "name": "points: f64",
+        "ordinal": 3,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "projections",
+            "name": "points"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "281fb0ec21a5b5b0aae43a898f472838ba961ecff4f0f99c108ace6195ac3e12"
+}
