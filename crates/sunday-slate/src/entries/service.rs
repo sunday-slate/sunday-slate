@@ -23,7 +23,7 @@ use crate::entries::store;
 use crate::entries::{Lineup, NflPlayerId, PlayerOrDefenseId, RosterSlot};
 use crate::fantasy_teams as fantasy_teams_module;
 use crate::fantasy_teams::store as fantasy_teams;
-use crate::live::{self, Coverage, LineupScore};
+use crate::live::{self, Coverage, LineupScore, PregameProjection};
 use crate::media::Media;
 use crate::scoring;
 use crate::{AppError, AppState, User};
@@ -84,18 +84,29 @@ pub struct ScoreMeta {
     pub official: bool,
     /// The lineup's projected final and minutes left, while scores are live.
     pub live: Option<LineupScore>,
+    /// The lineup's pregame projection, once scores are official.
+    pub pregame_projection: Option<PregameProjection>,
 }
 
 impl ScoreMeta {
-    /// The page's scoring state; `lineup` is the entry's own score.
-    fn new(scores: SlateScores, lineup: LineupScore, events_url: Option<String>) -> Self {
+    /// The page's scoring state; `lineup` is the entry's own score, and its
+    /// live projection is toned against a complete `pregame_projection`.
+    fn new(
+        scores: SlateScores,
+        mut lineup: LineupScore,
+        pregame_projection: Option<PregameProjection>,
+        events_url: Option<String>,
+    ) -> Self {
+        let official = scores.status == nfl_data::ScoreStatus::Official;
+        lineup.original_projected = pregame_projection.and_then(PregameProjection::complete);
         Self {
             coverage: lineup.coverage,
             events_url,
             active: scores.active,
             delayed: scores.delayed,
-            official: scores.status == nfl_data::ScoreStatus::Official,
+            official,
             live: (scores.status == nfl_data::ScoreStatus::Live).then_some(lineup),
+            pregame_projection: pregame_projection.filter(|_| official),
         }
     }
 }
@@ -110,6 +121,10 @@ impl Picks {
     /// The entry's total as `"20.00"`.
     pub fn total_str(&self) -> Option<String> {
         self.total.map(scoring::format_points)
+    }
+
+    fn pregame_projection(&self) -> Option<PregameProjection> {
+        PregameProjection::sum(self.rows.iter().map(|row| row.pregame_projection))
     }
 }
 
@@ -1035,11 +1050,9 @@ pub async fn page(state: &AppState, viewer: &User, id: EntryId) -> Result<EntryV
             &ownership,
             &avatars,
         );
-        let mut lineup = live::sum_picks(pick_scores.iter().map(|(_, pick)| pick));
-        lineup.original_projected =
-            live::lineup_original_projection(&snapshot_ref, entry.slate_id, &entry.lineup);
+        let lineup = live::sum_picks(pick_scores.iter().map(|(_, pick)| pick));
         let events_url = stream_eligible.then(|| format!("/entries/{}/events", id.0));
-        let score = ScoreMeta::new(scores, lineup, events_url);
+        let score = ScoreMeta::new(scores, lineup, picks.pregame_projection(), events_url);
         (Some(picks), rank, score)
     } else {
         (
@@ -1052,6 +1065,7 @@ pub async fn page(state: &AppState, viewer: &User, id: EntryId) -> Result<EntryV
                 delayed: false,
                 official: false,
                 live: None,
+                pregame_projection: None,
             },
         )
     };
@@ -1251,9 +1265,78 @@ mod tests {
                 delayed: false,
                 official: false,
                 live: None,
+                pregame_projection: None,
             },
             picks,
         }
+    }
+
+    /// The rendered score summary for `status`.
+    fn score_summary(
+        status: nfl_data::ScoreStatus,
+        picks: Option<Picks>,
+        pregame: Option<PregameProjection>,
+    ) -> String {
+        let scores = SlateScores {
+            status,
+            active: false,
+            delayed: false,
+            games_final: false,
+        };
+        let lineup = LineupScore {
+            points: Some(41.0),
+            coverage: Coverage::Complete,
+            minutes_remaining: 0.0,
+            projected: Some(150.0),
+            original_projected: None,
+        };
+        let mut page = page_with_picks(picks);
+        page.score = ScoreMeta::new(scores, lineup, pregame, None);
+        crate::entries::handlers::render_score_summary(page)
+    }
+
+    #[test]
+    fn final_total_shows_the_pregame_projection_in_place_of_points() {
+        use nfl_data::ScoreStatus::{Live, Official, Unavailable, Upcoming};
+        let full = Some(PregameProjection {
+            points: 112.4,
+            projected_picks: 9,
+        });
+        let partial = Some(PregameProjection {
+            points: 98.2,
+            projected_picks: 8,
+        });
+
+        let caption = score_summary(Official, Some(picks()), full);
+        assert!(caption.contains(">Proj 112.40</div>"), "{caption}");
+        assert!(!caption.contains(">points<"), "{caption}");
+
+        let caption = score_summary(Official, Some(picks()), partial);
+        assert!(caption.contains(">Proj 98.20*</div>"), "{caption}");
+        assert!(
+            caption.contains(r#"title="Pregame projection for 8 of 9 picks""#),
+            "{caption}"
+        );
+
+        let caption = score_summary(Official, Some(picks()), None);
+        assert!(caption.contains(">points</div>"), "{caption}");
+
+        let caption = score_summary(Unavailable, Some(picks()), full);
+        assert!(
+            caption.contains(">points</div>"),
+            "not final yet: {caption}"
+        );
+
+        let caption = score_summary(Live, Some(picks()), full);
+        assert!(
+            caption.contains(r#"text-success" title="Projected final">150.00</div>"#),
+            "toned against the pregame projection: {caption}"
+        );
+        assert!(!caption.contains(">Proj "), "{caption}");
+
+        let caption = score_summary(Upcoming, None, full);
+        assert!(!caption.contains(">Proj "), "{caption}");
+        assert!(!caption.contains(">points<"), "{caption}");
     }
 
     #[test]

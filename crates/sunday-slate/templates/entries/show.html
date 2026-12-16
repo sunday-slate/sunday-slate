@@ -44,6 +44,8 @@
       {% if let Some(projected) = live.projected_str() %}
       <div class="text-xs font-semibold tnum {% if live.projected_tone() == "over" %}text-success{% else if live.projected_tone() == "under" %}text-error{% endif %}" title="Projected final">{{ projected }}</div>
       {% endif %}
+      {% else if let Some(projection) = page.score.pregame_projection %}
+      <div class="text-xs text-base-content/50 tnum" title="{{ projection.title() }}">{{ projection.caption() }}</div>
       {% else %}
       <div class="text-xs text-base-content/50">points</div>
       {% endif %}

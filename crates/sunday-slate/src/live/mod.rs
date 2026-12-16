@@ -7,6 +7,7 @@ use time::OffsetDateTime;
 
 use crate::AppState;
 use crate::entries::{Lineup, PlayerOrDefenseId, RosterSlot};
+use strum::EnumCount;
 
 pub use nfl_data::Coverage;
 
@@ -50,6 +51,54 @@ impl LineupScore {
 
     pub fn projected_tone(&self) -> &'static str {
         projection_tone(self.projected, self.original_projected)
+    }
+}
+
+/// The lineup's stored pregame projections, summed over the picks that have one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PregameProjection {
+    pub points: f64,
+    pub projected_picks: usize,
+}
+
+impl PregameProjection {
+    /// `None` when no pick has a projection.
+    pub fn sum(projections: impl IntoIterator<Item = Option<f64>>) -> Option<Self> {
+        let (points, projected_picks) = projections
+            .into_iter()
+            .flatten()
+            .fold((0.0, 0), |(points, picks), pick| (points + pick, picks + 1));
+        (projected_picks > 0).then_some(Self {
+            points,
+            projected_picks,
+        })
+    }
+
+    fn is_partial(&self) -> bool {
+        self.projected_picks < RosterSlot::COUNT
+    }
+
+    /// `"Proj 112.40"`, starred when some picks have no projection.
+    pub fn caption(&self) -> String {
+        let star = if self.is_partial() { "*" } else { "" };
+        format!("Proj {}{star}", crate::scoring::format_points(self.points))
+    }
+
+    pub fn title(&self) -> String {
+        if self.is_partial() {
+            format!(
+                "Pregame projection for {} of {} picks",
+                self.projected_picks,
+                RosterSlot::COUNT
+            )
+        } else {
+            "Pregame projection".into()
+        }
+    }
+
+    /// The total, only when every pick has a projection.
+    pub fn complete(self) -> Option<f64> {
+        (!self.is_partial()).then_some(self.points)
     }
 }
 

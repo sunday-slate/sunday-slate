@@ -18,6 +18,7 @@ pub use nfl_model::NflPlayerId;
     strum::Display,
     strum::EnumString,
     strum::EnumIter,
+    strum::EnumCount,
 )]
 #[sqlx(rename_all = "UPPERCASE")]
 #[strum(serialize_all = "UPPERCASE")]
