@@ -133,6 +133,32 @@ impl ProjectionState {
 }
 
 impl NflData {
+    /// Store pregame projections directly, players keyed by ESPN id, for tests
+    /// and tooling. Publishes nothing: the next snapshot build picks them up.
+    #[doc(hidden)]
+    pub async fn seed_projections_for_test(
+        &self,
+        week: SeasonWeek,
+        players: &HashMap<&str, f64>,
+        defenses: &HashMap<TeamAbbr, f64>,
+    ) -> Result<(), NflDataError> {
+        let players = players.iter().map(|(espn_id, points)| ProjectionUpdate {
+            subject: ProjectionSubject::Player {
+                espn_id: (*espn_id).to_owned(),
+            },
+            points: *points,
+            frozen: false,
+        });
+        let defenses = defenses.iter().map(|(team, points)| ProjectionUpdate {
+            subject: ProjectionSubject::Defense(*team),
+            points: *points,
+            frozen: false,
+        });
+        let updates: Vec<_> = players.chain(defenses).collect();
+        projections::save(&self.store, week, &updates, self.clock.now()).await?;
+        Ok(())
+    }
+
     pub(crate) fn start_projection_worker(self: &Arc<Self>) {
         self.projections
             .feed

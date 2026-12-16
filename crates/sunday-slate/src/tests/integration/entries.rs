@@ -10,6 +10,7 @@ use nfl_data::{
 use nfl_data::{Player, ScoreStatus, SeasonWeek, Week, slates::SlateId};
 use sqlx::SqlitePool;
 
+use std::collections::HashMap;
 use std::{slice, sync::Arc};
 use time::OffsetDateTime;
 use time::macros::datetime;
@@ -959,6 +960,34 @@ async fn stored_results_reach_every_surface(pool: SqlitePool) {
     assert_eq!(team_row_points(&team_page, slate), "41.00");
     let beta_page = app.get(&format!("/teams/{}", b.team.id)).await.text();
     assert_eq!(team_row_points(&beta_page, slate), "30.00");
+}
+
+#[sqlx::test]
+async fn final_entry_shows_its_stored_pregame_projection(pool: SqlitePool) {
+    let (app, _mock) = app_at(&pool, KICKOFF).await;
+    let a = factories::team(&pool, TeamOptions::default()).await;
+    let mut players = stored_lineup_players();
+    players[0].espn_id = Some("ESPN-A".into());
+    let slate = publish_slate(&app, week1(), &[scheduled_game()], &players).await;
+    let alpha = factories::full_entry(&pool, slate, a.team.id, "00-A").await;
+    app.nfl
+        .seed_projections_for_test(
+            week1(),
+            &HashMap::from([("ESPN-A", 18.5)]),
+            &HashMap::from([(TeamAbbr::KC, 7.25)]),
+        )
+        .await
+        .unwrap();
+    seed_stored_results(&app, 150, 1, 200, 0, true).await;
+    upload_slate(&app, week1(), &[scheduled_game()], &players).await;
+
+    app.login_as(&a.owner).await;
+    let body = app.get(&format!("/entries/{alpha}")).await.text();
+    assert_eq!(entry_total(&body, alpha), "41.00");
+    assert!(
+        body.contains(r#"title="Pregame projection for 2 of 9 picks">Proj 25.75*</div>"#),
+        "the RB and DST projections replace the word points: {body}"
+    );
 }
 
 #[sqlx::test]
