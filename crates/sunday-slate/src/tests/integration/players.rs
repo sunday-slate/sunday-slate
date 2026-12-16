@@ -1,5 +1,5 @@
 //! Player detail page: slate price, game log, the picker's add and remove
-//! button, and the links that reach it from pregame lineups but not from live scoring.
+//! button, and the links that reach it from lineups and live player cards.
 
 use nfl_data::slates::SlateId;
 use nfl_data::{Player, PlayerWeekStats, Season, SeasonWeek, TeamAbbr, Week};
@@ -214,13 +214,41 @@ async fn pregame_lineup_pages_link_player_names(pool: SqlitePool) {
 }
 
 #[sqlx::test]
-async fn live_scoring_keeps_names_unlinked(pool: SqlitePool) {
-    let (app, _mock, _slate, entry_id) = setup(&pool, KICKOFF).await;
+async fn live_scoring_links_players_only_from_the_expanded_card(pool: SqlitePool) {
+    let (app, _mock, slate, entry_id) = setup(&pool, KICKOFF).await;
+    sqlx::query("UPDATE entry_slots SET gsis_player_id = '00-NOBODY' WHERE roster_slot = 'FLEX'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let entry_path = format!("/entries/{entry_id}");
 
-    let scored = app.get(&format!("/entries/{entry_id}")).await;
+    let scored = app.get(&entry_path).await;
 
     scored.assert_status_ok();
     let body = scored.text();
-    assert!(body.contains("Alpha Runner"), "{body}");
-    assert!(!body.contains("/players/"), "{body}");
+    let cards: Vec<&str> = body.split("<details name=\"pick\"").skip(1).collect();
+    let (defense, players) = cards.split_last().expect("lineup cards");
+    assert!(defense.contains("DST"), "{defense}");
+    assert!(
+        !defense.contains("/players/"),
+        "a DST has no page: {defense}"
+    );
+    let back = urlencoding::encode(&entry_path);
+    // Slot order: QB, RB1, RB2, WR1-3, TE, then the FLEX nobody knows.
+    let lineup = ["00-F1", "00-A", "00-F2", "00-F3", "00-F4", "00-F5", "00-F6"];
+    let expected = lineup.map(Some).into_iter().chain([None]);
+    assert_eq!(players.len(), 8, "{body}");
+    for (card, player) in players.iter().zip(expected) {
+        let (summary, panel) = card.split_once("</summary>").expect("card summary");
+        assert!(!summary.contains("/players/"), "tapping expands: {summary}");
+        let links = panel.matches("Player details").count();
+        match player {
+            Some(player) => {
+                let href = format!("/contests/{}/players/{player}?back={back}", slate.0);
+                assert_eq!(links, 1, "{panel}");
+                assert!(panel.contains(&format!("href=\"{href}\"")), "{panel}");
+            }
+            None => assert_eq!(links, 0, "a player nobody knows has no page: {panel}"),
+        }
+    }
 }

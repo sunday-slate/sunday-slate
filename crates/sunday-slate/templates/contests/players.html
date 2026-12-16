@@ -27,7 +27,8 @@
 {% else %}
 <ol class="pick-list" data-rankings-list>
   {% for row in rows %}
-  <li data-ranking-id="{{ row.id }}">{% call cards::card("", row.pick) %}{% endcall %}</li>
+  {% let detail = self.detail_href(row) %}
+  <li data-ranking-id="{{ row.id }}">{% call cards::card("", row.pick, detail) %}{% endcall %}</li>
   {% endfor %}
 </ol>
 {% endif %}

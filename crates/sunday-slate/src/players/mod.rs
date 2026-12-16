@@ -1,4 +1,4 @@
-//! A player's detail page, reached from a pregame lineup or the picker:
+//! A player's detail page, reached from a lineup, the picker or a live player card:
 //! this slate's outlook, the season's game log, and recent news.
 
 mod chart;

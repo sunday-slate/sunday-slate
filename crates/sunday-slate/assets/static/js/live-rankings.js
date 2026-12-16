@@ -3,6 +3,8 @@
   if (!inbox) return;
 
   const rows = (root) => Array.from(root.querySelector('[data-rankings-list]')?.children ?? []);
+  // A card holds a summary and a link, so focus returns to the same control by position.
+  const focusable = (row) => Array.from(row.querySelectorAll('a[href], summary'));
   const quietMs = 200;
   const pressed = new Set();
   let latest, seen, timer;
@@ -37,10 +39,15 @@
       if (details) details.open = true;
     }
     const active = document.activeElement;
-    const focusedId = region.contains(active) ? active.closest('[data-ranking-id]')?.dataset.rankingId : undefined;
+    const focusedRow = region.contains(active) ? active.closest('[data-ranking-id]') : undefined;
+    const focusedAt = focusedRow ? focusable(focusedRow).indexOf(active) : -1;
 
     region.replaceChildren(content);
-    next.get(focusedId)?.querySelector('a[href], summary')?.focus({ preventScroll: true });
+    const replacement = focusedRow && next.get(focusedRow.dataset.rankingId);
+    if (replacement) {
+      const controls = focusable(replacement);
+      (controls[focusedAt] ?? controls[0])?.focus({ preventScroll: true });
+    }
     const target = anchor ? window.scrollY + anchor.getBoundingClientRect().top - top : scrollY;
     if (target !== window.scrollY) window.scrollTo({ top: target, behavior: 'instant' });
   }

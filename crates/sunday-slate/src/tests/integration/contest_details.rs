@@ -142,7 +142,8 @@ async fn players_tab_orders_official_scores_and_filters_by_position(pool: Sqlite
     );
     assert_eq!(points(&all, "Foxtrot Fumbler"), "-2.00");
 
-    let backs = app.get(&format!("{tab}?position=RB")).await.text();
+    let filtered = format!("{tab}?position=RB");
+    let backs = app.get(&filtered).await.text();
     assert!(!backs.contains("Charlie Passer"), "{backs}");
     let alpha = list_item_containing(&backs, "Alpha Runner");
     assert_eq!(card_points(alpha), "9.00");
@@ -154,11 +155,26 @@ async fn players_tab_orders_official_scores_and_filters_by_position(pool: Sqlite
         list_item_containing(&backs, "Echo Runner").contains(&drafted("0.0%")),
         "another league's picks don't count as drafted"
     );
+    let detail = format!(
+        "/contests/{}/players/00-A?back={}",
+        slate.0,
+        urlencoding::encode(&filtered)
+    );
+    assert!(
+        alpha.contains(&format!(r#"href="{detail}""#)),
+        "the open card links to the player page, closing back to this filter: {alpha}"
+    );
+    let page = app.get(&detail).await.text();
+    assert!(page.contains(&format!("href=\"{filtered}\"")), "{page}");
 
     let filter = attr_before(&all, "value", ">DEF</option>");
     let defenses = app.get(&filter).await.text();
     assert_eq!(defenses.matches("data-ranking-id=").count(), 1);
     assert_eq!(points(&defenses, "KC DST"), "3.00");
+    assert!(
+        !defenses.contains("Player details"),
+        "a DST has no page: {defenses}"
+    );
 
     app.get(&format!("{tab}?position=K"))
         .await

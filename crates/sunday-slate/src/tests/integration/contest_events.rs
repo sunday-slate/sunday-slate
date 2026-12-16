@@ -395,6 +395,15 @@ async fn player_stream_filters_by_position_and_spaces_its_frames(pool: sqlx::Sql
         !initial.contains("Bravo Catcher"),
         "only the filtered position streams: {initial}"
     );
+    let filtered = format!("/contests/{}/players?position=RB", slate.0);
+    let back = urlencoding::encode(&filtered);
+    assert!(
+        list_item_containing(&initial, "Alpha Runner").contains(&format!(
+            "href=\"/contests/{}/players/00-A?back={back}\"",
+            slate.0
+        )),
+        "a refreshed card still closes back to the filtered list: {initial}"
+    );
 
     let skip_ten_seconds = || async {
         tokio::time::pause();

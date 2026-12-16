@@ -321,6 +321,8 @@ enum ScoreDirection {
 pub struct SlotRow {
     pub slot: &'static str,
     dom_id: &'static str,
+    /// `None` for a DST.
+    player: Option<NflPlayerId>,
     pub name: String,
     avatar: Avatar,
     team: Option<String>,
@@ -354,6 +356,13 @@ impl SlotRow {
 
     pub fn dom_id(&self) -> String {
         self.dom_id.to_owned()
+    }
+
+    /// The player page on `contest`, closing back to `back`; `None` for a DST.
+    pub fn detail_href(&self, contest: SlateId, back: &str) -> Option<String> {
+        self.player
+            .as_ref()
+            .map(|id| crate::players::href(contest, id, back))
     }
 
     pub fn injury(&self) -> Option<InjuryChip> {
@@ -656,6 +665,8 @@ pub fn build_picks<'a>(
             let value = PlayerOrDefenseId::Player(id.clone());
             let row = salaried(&value);
             SlotRow {
+                // The player page needs the same identity or slate row to exist.
+                player: (known.is_some() || row.is_some()).then(|| id.clone()),
                 name: known.map_or_else(|| id.as_ref().to_string(), |k| k.name.clone()),
                 avatar: Avatar::new(false, avatars.get(&value)),
                 team: team.clone(),
@@ -703,6 +714,7 @@ impl SlotRow {
     ) -> Self {
         let team = player.team.as_str();
         Self {
+            player: player.id.clone(),
             name: player.name.clone(),
             avatar: Avatar::new(player.position.is_defense(), media),
             team: Some(team.to_owned()),
@@ -722,6 +734,7 @@ impl SlotRow {
         Self {
             slot: slot.position_label(),
             dom_id: slot.dom_id(),
+            player: None,
             name: String::new(),
             avatar: Avatar::Silhouette,
             team: None,
