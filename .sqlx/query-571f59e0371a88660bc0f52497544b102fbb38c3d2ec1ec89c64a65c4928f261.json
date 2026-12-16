@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT season_week AS \"season_week: u32\" FROM projections",
+  "describe": {
+    "columns": [
+      {
+        "name": "season_week: u32",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "projections",
+            "name": "season_week"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "571f59e0371a88660bc0f52497544b102fbb38c3d2ec1ec89c64a65c4928f261"
+}

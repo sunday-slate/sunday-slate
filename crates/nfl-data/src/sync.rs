@@ -57,6 +57,7 @@ impl NflData {
         self.nflverse.stop_scheduler();
         self.injuries.feed.stop_polling();
         self.projections.feed.stop_polling();
+        self.projections.stop_backfill();
         self.stop_live_polling();
     }
 
@@ -99,7 +100,9 @@ impl NflData {
     }
 
     /// Apply one completed sync: republish when the configured season's data
-    /// changed, otherwise reconcile the slates only.
+    /// changed, otherwise reconcile the slates unless the sync failed. Missing
+    /// ESPN ids are filled first, even after a failed sync, and projections are
+    /// backfilled afterwards in the background.
     async fn apply_sync_event(&self, event: SyncEvent) {
         let relevant = event
             .updates
@@ -115,19 +118,24 @@ impl NflData {
             relevant,
         );
         async move {
-            if !relevant && !event.all_ok {
-                // Nothing committed that this season can see.
-                tracing::debug!("snapshot update skipped");
-                return;
+            // Filled ids ride along with whichever publication follows.
+            if let Err(error) = self.store_missing_espn_ids().await {
+                tracing::warn!(error = %error, "ESPN id fill after sync failed");
             }
-            tracing::info!("snapshot update started");
             let outcome = if relevant {
+                tracing::info!("snapshot update started");
                 self.reconcile_slates_and_rebuild_inner().await
-            } else {
+            } else if event.all_ok {
+                tracing::info!("snapshot update started");
                 self.reconcile_slates_if_changed_inner().await
+            } else {
+                // Nothing committed that this season can see.
+                tracing::debug!("slate reconciliation skipped");
+                self.publish_if_pending().await
             };
             // Failures were logged at the operation that failed.
             drop(outcome);
+            self.projections.request_backfill();
         }
         .instrument(span)
         .await
@@ -155,7 +163,8 @@ impl NflData {
         self.build_and_publish().await
     }
 
-    /// Reconcile and republish only when stored slate state changed.
+    /// Reconcile and republish only when stored slate state changed or a
+    /// change awaits publication.
     async fn reconcile_slates_if_changed_inner(&self) -> Result<(), NflDataError> {
         let _publication = self.publication.lock().await;
         let before = match stored_slates(self).await {
@@ -176,32 +185,60 @@ impl NflData {
                 return Err(error);
             }
         };
-        if after == before {
+        if after == before && !self.publish_pending.load(Ordering::Relaxed) {
             tracing::debug!("snapshot update skipped");
             return Ok(());
         }
         self.build_and_publish().await
     }
 
-    /// Retry publication after a failed build, even if the next fill changes no rows.
-    pub(crate) async fn apply_espn_id_fill(
-        &self,
-        updates: &HashMap<nfl_model::NflPlayerId, String>,
-    ) -> Result<u64, NflDataError> {
+    /// Fill linked players' missing ESPN ids from the nflverse cache and
+    /// publish. Retries publication after a failed build, even if the next
+    /// fill changes no rows.
+    pub(crate) async fn fill_missing_espn_ids(&self) -> Result<u64, NflDataError> {
         let span = self.snapshot_update_span("fill_missing_espn_ids");
         async {
-            let _publication = self.publication.lock().await;
-            let updated = player_link::update_espn_ids(&self.store, updates).await?;
-            if updated > 0 {
-                self.publish_pending.store(true, Ordering::Relaxed);
-            }
-            if self.publish_pending.load(Ordering::Relaxed) {
-                self.build_and_publish().await?;
-            }
+            let updated = self.store_missing_espn_ids().await?;
+            self.publish_if_pending().await?;
             Ok(updated)
         }
         .instrument(span)
         .await
+    }
+
+    /// Store missing ESPN ids and mark a change for publication; returns how
+    /// many links changed. The read runs unlocked: a write fills only blank ids.
+    async fn store_missing_espn_ids(&self) -> Result<u64, NflDataError> {
+        let missing = player_link::gsis_ids_missing_espn(&self.store).await?;
+        let players = self.nflverse.players_by_gsis(&missing).await?;
+        let updates: HashMap<_, String> = missing
+            .iter()
+            .filter_map(|id| {
+                let espn_player_id = players
+                    .get(id.as_ref())?
+                    .espn_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|espn| !espn.is_empty())?;
+                Some((id.clone(), espn_player_id.to_owned()))
+            })
+            .collect();
+        let _publication = self.publication.lock().await;
+        let updated = player_link::update_espn_ids(&self.store, &updates).await?;
+        if updated > 0 {
+            self.publish_pending.store(true, Ordering::Relaxed);
+        }
+        Ok(updated)
+    }
+
+    /// Publish when a committed change awaits publication, including one
+    /// whose earlier build failed.
+    pub(crate) async fn publish_if_pending(&self) -> Result<(), NflDataError> {
+        let _publication = self.publication.lock().await;
+        if self.publish_pending.load(Ordering::Relaxed) {
+            self.build_and_publish().await?;
+        }
+        Ok(())
     }
 
     /// Rebuild the snapshot and publish it. A failed build keeps the snapshot

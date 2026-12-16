@@ -3,7 +3,7 @@ use nflverse_data::DatasetFreshness;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use utils::background::{LastRun, RunnerState};
 
-use crate::{NflData, store::player_link, web::error::AdminError};
+use crate::{NflData, projections::ProjectionFill, store::player_link, web::error::AdminError};
 
 #[derive(Template)]
 #[template(
@@ -19,6 +19,19 @@ pub(crate) struct NflverseTemplate {
     scheduler_line: Option<String>,
     fill_missing: i64,
     pub(super) fill_updated: Option<u64>,
+    /// Weeks without projections; `None` without a Tank01 key.
+    projection_missing: Option<usize>,
+    pub(super) projection_fill: Option<ProjectionFill>,
+}
+
+#[derive(Template)]
+#[template(
+    path = "admin/nflverse_projection_fill_result.html",
+    config = "src/web/askama.toml"
+)]
+pub(super) struct NflverseProjectionFillResult {
+    pub(super) projection_missing: usize,
+    pub(super) projection_fill: Option<ProjectionFill>,
 }
 
 #[derive(Template)]
@@ -34,8 +47,14 @@ pub(super) struct NflverseFillResult {
 impl NflverseTemplate {
     pub(crate) async fn load(nfl: &NflData) -> Result<Self, AdminError> {
         let fill_missing = player_link::count_missing_espn_ids(&nfl.store).await?;
+        let projection_missing = if nfl.projections.enabled() {
+            Some(nfl.weeks_without_projections().await?.len())
+        } else {
+            None
+        };
         let mut page = Self::load_panel(nfl).await?;
         page.fill_missing = fill_missing;
+        page.projection_missing = projection_missing;
         Ok(page)
     }
 
@@ -83,6 +102,8 @@ impl NflverseTemplate {
             scheduler_line,
             fill_missing: 0,
             fill_updated: None,
+            projection_missing: None,
+            projection_fill: None,
         }
     }
 
@@ -98,6 +119,8 @@ impl NflverseTemplate {
             scheduler_line: None,
             fill_missing: 0,
             fill_updated: None,
+            projection_missing: None,
+            projection_fill: None,
         }
     }
 }

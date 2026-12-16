@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::{
@@ -9,7 +8,7 @@ use axum_htmx::HxRequest;
 
 use crate::{NflData, store::player_link, web::error::AdminError};
 
-use super::view::{NflverseFillResult, NflverseTemplate};
+use super::view::{NflverseFillResult, NflverseProjectionFillResult, NflverseTemplate};
 
 pub(crate) async fn show(
     HxRequest(is_htmx): HxRequest,
@@ -33,27 +32,10 @@ pub(crate) async fn fill_missing_espn_ids(
     HxRequest(is_htmx): HxRequest,
     State(nfl): State<Arc<NflData>>,
 ) -> Result<Response, AdminError> {
-    let missing = player_link::gsis_ids_missing_espn(&nfl.store).await?;
-    let players = nfl
-        .nflverse
-        .players_by_gsis(&missing)
-        .await
-        .map_err(crate::NflDataError::Nflverse)?;
-    let updates: HashMap<_, String> = missing
-        .iter()
-        .filter_map(|id| {
-            let espn_player_id = players
-                .get(id.as_ref())?
-                .espn_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|espn| !espn.is_empty())?;
-            Some((id.clone(), espn_player_id.to_owned()))
-        })
-        .collect();
+    // Spawned so a dropped request cannot cancel a committed fill's publication.
     let updated = tokio::spawn({
         let nfl = Arc::clone(&nfl);
-        async move { nfl.apply_espn_id_fill(&updates).await }
+        async move { nfl.fill_missing_espn_ids().await }
     })
     .await??;
 
@@ -65,6 +47,32 @@ pub(crate) async fn fill_missing_espn_ids(
     } else {
         let mut template = NflverseTemplate::load(&nfl).await?;
         template.fill_updated = Some(updated);
+        askama::Template::render(&template)?
+    };
+    Ok(axum::response::Html(html).into_response())
+}
+
+/// Backfill missing weeks now, without waiting for a sync or poll, retrying
+/// failed weeks without the backoff.
+pub(crate) async fn fill_missing_projections(
+    HxRequest(is_htmx): HxRequest,
+    State(nfl): State<Arc<NflData>>,
+) -> Result<Response, AdminError> {
+    // Spawned so a dropped request cannot cancel a fill midway.
+    let fill = tokio::spawn({
+        let nfl = Arc::clone(&nfl);
+        async move { nfl.backfill_projections(true).await }
+    })
+    .await??;
+
+    let html = if is_htmx {
+        askama::Template::render(&NflverseProjectionFillResult {
+            projection_missing: nfl.weeks_without_projections().await?.len(),
+            projection_fill: Some(fill),
+        })?
+    } else {
+        let mut template = NflverseTemplate::load(&nfl).await?;
+        template.projection_fill = Some(fill);
         askama::Template::render(&template)?
     };
     Ok(axum::response::Html(html).into_response())
