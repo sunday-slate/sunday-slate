@@ -184,10 +184,7 @@ fn row(
         date: game.and_then(|game| game.kickoff).map(short_date),
         result: game.and_then(|game| result(game, team)),
         stats: stats.map(stat_groups).unwrap_or_default(),
-        snaps: match appearance {
-            Appearance::Played(Some(share)) => Some(format!("{:.0}% of snaps", share * 100.0)),
-            _ => None,
-        },
+        snaps: snap_share(appearance),
         salary: price.map(|price| format!("${}", format_thousands(price.salary.into()))),
         projected: price
             .and_then(|price| price.projected)
@@ -196,8 +193,16 @@ fn row(
     })
 }
 
+/// `"76% of snaps"`, when reported.
+pub(super) fn snap_share(appearance: Appearance) -> Option<String> {
+    match appearance {
+        Appearance::Played(Some(share)) => Some(format!("{:.0}% of snaps", share * 100.0)),
+        _ => None,
+    }
+}
+
 /// `"W 52–35"`, the player's team first.
-fn result(game: &Game, team: TeamAbbr) -> Option<String> {
+pub(super) fn result(game: &Game, team: TeamAbbr) -> Option<String> {
     let (home, away) = (game.home_score?, game.away_score?);
     let (own, other) = if game.home_team == team {
         (home, away)
@@ -212,7 +217,7 @@ fn result(game: &Game, team: TeamAbbr) -> Option<String> {
     Some(format!("{letter} {own}–{other}"))
 }
 
-fn stat_groups(stats: &PlayerWeekStats) -> Vec<String> {
+pub(super) fn stat_groups(stats: &PlayerWeekStats) -> Vec<String> {
     let group = |used: bool, lead: String, yards: i32, extras: &[(u32, &str)]| {
         used.then(|| {
             let mut text = format!("{lead}, {yards} yds");
