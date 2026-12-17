@@ -1,20 +1,27 @@
 //! Player detail page: slate price, game log, the picker's add and remove
 //! button, and the links that reach it from lineups and live player cards.
 
+use std::sync::Arc;
+
 use nfl_data::slates::SlateId;
-use nfl_data::{Player, PlayerWeekStats, Season, SeasonWeek, TeamAbbr, Week};
+use nfl_data::{
+    Game, LiveGamePhase, LiveGameSnapshot, NflData, Player, PlayerWeekStats, ScoreStatus, Season,
+    SeasonWeek, TeamAbbr, TeamWeekStats, Week,
+};
 use sqlx::SqlitePool;
 use time::OffsetDateTime;
 use time::macros::datetime;
 use wiremock::MockServer;
 
 use crate::tests::TestApp;
-use crate::tests::factories::{self, TeamOptions};
+use crate::tests::factories::{self, GeneratedTeam, TeamOptions};
 use crate::tests::nfl::mocked_nfl;
-use crate::tests::publish_slate;
+use crate::tests::{publish_slate, upload_slate};
 
 const KICKOFF: OffsetDateTime = datetime!(2025-09-21 17:00 UTC);
 const BEFORE_KICKOFF: OffsetDateTime = datetime!(2025-09-21 16:00 UTC);
+const WEEK_OVER: OffsetDateTime = datetime!(2025-09-24 12:00 UTC);
+const GAME_ID: &str = "2025_03_BUF_KC";
 
 fn week3() -> SeasonWeek {
     SeasonWeek {
@@ -45,30 +52,57 @@ fn players() -> Vec<Player> {
 /// for "Alpha Runner": 100 rushing yards (13.00 with the bonus), then 40 (4.00).
 /// The returned mock keeps the nflverse mocks alive for the test.
 async fn setup(pool: &SqlitePool, now: OffsetDateTime) -> (TestApp, MockServer, SlateId, i64) {
+    let game = factories::game_at(GAME_ID, 3, KICKOFF);
+    let seeded = seeded(pool, now, game, Week3::default()).await;
+    (seeded.app, seeded.server, seeded.slate, seeded.entry_id)
+}
+
+struct Seeded {
+    app: TestApp,
+    server: MockServer,
+    slate: SlateId,
+    team: GeneratedTeam,
+    entry_id: i64,
+}
+
+/// Week 3's official stats, which publish the slate's result.
+#[derive(Default)]
+struct Week3 {
+    players: Vec<PlayerWeekStats>,
+    teams: Vec<TeamWeekStats>,
+}
+
+async fn seeded(pool: &SqlitePool, now: OffsetDateTime, game: Game, week3_stats: Week3) -> Seeded {
     let (nfl, server) = mocked_nfl(Season(2025)).await;
     let app = TestApp::from_pool_with_nfl_at(pool.clone(), nfl, now).await;
     let team = factories::team(pool, TeamOptions::default()).await;
-    let game = factories::game_at("2025_03_BUF_KC", 3, KICKOFF);
-    let slate = publish_slate(&app, week3(), &[game], &players()).await;
+    let games = [game];
+    let slate = publish_slate(&app, week3(), &games, &players()).await;
     let week = |week: u8, yards: i32| PlayerWeekStats {
         opponent: Some(TeamAbbr::BUF),
         ..factories::rb_stats("00-A", week, yards)
     };
+    let mut stats = vec![
+        week(2, 40),
+        week(1, 100),
+        factories::rb_stats("00-F2", 1, 90),
+    ];
+    stats.extend(week3_stats.players);
     app.nfl
-        .seed_week_stats_for_test(
-            Season(2025),
-            &[
-                week(2, 40),
-                week(1, 100),
-                factories::rb_stats("00-F2", 1, 90),
-            ],
-            &[],
-        )
+        .seed_week_stats_for_test(Season(2025), &stats, &week3_stats.teams)
         .await
         .unwrap();
+    // Seeding alone does not publish the week's official stats.
+    upload_slate(&app, week3(), &games, &players()).await;
     let entry_id = factories::full_entry(pool, slate, team.team.id, "00-A").await;
     app.login_as(&team.owner).await;
-    (app, server, slate, entry_id)
+    Seeded {
+        app,
+        server,
+        slate,
+        team,
+        entry_id,
+    }
 }
 
 #[sqlx::test]
@@ -251,4 +285,138 @@ async fn live_scoring_links_players_only_from_the_expanded_card(pool: SqlitePool
             None => assert_eq!(links, 0, "a player nobody knows has no page: {panel}"),
         }
     }
+}
+
+/// Week 3 after its games are final: KC beat BUF 27–20 and Alpha Runner ran
+/// for 120 yards (15.00). A rival's lineup drafted Extra Runner instead, and
+/// another league's lineup does not count toward the drafted share.
+async fn finished_week(pool: &SqlitePool) -> (TestApp, MockServer, SlateId) {
+    let game = Game {
+        away_score: Some(20),
+        home_score: Some(27),
+        ..factories::game_at(GAME_ID, 3, KICKOFF)
+    };
+    let defense = |team, opponent| TeamWeekStats {
+        game_id: GAME_ID.into(),
+        ..factories::scoreless_defense_stats(team, opponent, 3)
+    };
+    let week3_stats = Week3 {
+        players: vec![
+            PlayerWeekStats {
+                opponent: Some(TeamAbbr::BUF),
+                rushing_attempts: 18,
+                ..factories::rb_stats("00-A", 3, 120)
+            },
+            PlayerWeekStats {
+                team: TeamAbbr::BUF,
+                opponent: Some(TeamAbbr::KC),
+                ..factories::rb_stats("00-BUF", 3, 30)
+            },
+        ],
+        teams: vec![defense("KC", "BUF"), defense("BUF", "KC")],
+    };
+    let seeded = seeded(pool, WEEK_OVER, game, week3_stats).await;
+    let rival = factories::team(
+        pool,
+        TeamOptions {
+            league: Some(seeded.team.league),
+            ..TeamOptions::default()
+        },
+    )
+    .await;
+    factories::full_entry(pool, seeded.slate, rival.team.id, "00-X").await;
+    let elsewhere = factories::team(pool, TeamOptions::default()).await;
+    factories::full_entry(pool, seeded.slate, elsewhere.team.id, "00-A").await;
+    (seeded.app, seeded.server, seeded.slate)
+}
+
+/// The Summary tab's top box.
+async fn slate_box(app: &TestApp, slate: SlateId, player: &str) -> String {
+    let body = app
+        .get(&format!("/contests/{}/players/{player}", slate.0))
+        .await
+        .text();
+    let (_, rest) = body.split_once("data-slate-week").expect("the slate box");
+    let next = ["<h2", "aria-label=\"Game log\""]
+        .into_iter()
+        .filter_map(|marker| rest.find(marker))
+        .min()
+        .expect("the Game log tab follows");
+    rest[..next].to_string()
+}
+
+#[sqlx::test]
+async fn a_finished_week_shows_the_result_instead_of_the_outlook(pool: SqlitePool) {
+    let (app, _mock, slate) = finished_week(&pool).await;
+
+    let result = slate_box(&app, slate, "00-A").await;
+
+    for shown in [
+        "vs Buffalo Bills",
+        "W 27–20",
+        "15.00",
+        "$5,000",
+        "50.0%",
+        "18 car, 120 yds",
+    ] {
+        assert!(result.contains(shown), "{shown}: {result}");
+    }
+    for removed in ["Per game", "Season rank", "allow", "expected score"] {
+        assert!(!result.contains(removed), "{removed}: {result}");
+    }
+}
+
+#[sqlx::test]
+async fn a_player_who_did_not_play_shows_no_result(pool: SqlitePool) {
+    let (app, _mock, slate) = finished_week(&pool).await;
+
+    let result = slate_box(&app, slate, "00-X").await;
+
+    assert!(
+        result.contains("data-points>—<"),
+        "a dash for points: {result}"
+    );
+    assert!(result.contains("50.0%"), "still drafted: {result}");
+    assert!(!result.contains("0.00"), "no zeros for a result: {result}");
+    assert!(!result.contains(" car"), "no stat line: {result}");
+}
+
+#[sqlx::test]
+async fn games_in_progress_keep_the_outlook(pool: SqlitePool) {
+    // The in-memory client follows the live feed; it runs the 2026 season.
+    let kickoff = datetime!(2026-09-20 17:00 UTC);
+    let week = SeasonWeek {
+        season: Season(2026),
+        week: Week(3),
+    };
+    let nfl = Arc::new(NflData::in_memory().await.unwrap());
+    let app = TestApp::from_pool_with_nfl_at(pool.clone(), nfl, kickoff).await;
+    let team = factories::team(&pool, TeamOptions::default()).await;
+    let game = Game {
+        season_week: week,
+        ..factories::game_at("2026_03_BUF_KC", 3, kickoff)
+    };
+    let slate = publish_slate(&app, week, std::slice::from_ref(&game), &players()).await;
+    app.login_as(&team.owner).await;
+    app.nfl.apply_live_box_score_for_test(LiveGameSnapshot {
+        game: NflData::live_game_for_test(&game).expect("fixture game has a Tank01 game id"),
+        observed_at: kickoff,
+        phase: LiveGamePhase::InProgress,
+        period: Some("1".into()),
+        clock: Some("10:00".into()),
+        home_score: Some(7),
+        away_score: Some(0),
+        players: None,
+        defenses: None,
+    });
+    assert_eq!(
+        app.nfl.snapshot().score_status(&slate, kickoff),
+        ScoreStatus::Live
+    );
+
+    let outlook = slate_box(&app, slate, "00-A").await;
+
+    assert!(outlook.contains("Per game"), "{outlook}");
+    assert!(outlook.contains("Season rank"), "{outlook}");
+    assert!(!outlook.contains("Drafted"), "{outlook}");
 }

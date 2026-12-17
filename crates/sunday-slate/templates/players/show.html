@@ -103,25 +103,32 @@
 <div class="tabs tabs-border mt-2">
   <input type="radio" name="player-tab" class="tab flex-1" aria-label="Summary" autocomplete="off" checked>
   <div class="tab-content pt-4">
-    {% if let Some(outlook) = page.outlook %}
+    {% if let Some(on_slate) = page.slate %}
     <h2 class="mb-2 px-1 text-xs font-semibold uppercase tracking-wide text-base-content/60">{{ page.slate_name }}</h2>
-    <div class="card border border-base-300 bg-base-100">
+    <div class="card border border-base-300 bg-base-100" data-slate-week>
       <div class="card-body gap-3 p-4">
         <div class="flex items-baseline justify-between gap-2">
-          <span class="text-sm font-semibold">{{ outlook.opponent }}</span>
-          <span class="shrink-0 text-xs text-base-content/60">{% if let Some(kickoff) = outlook.pick.kickoff() %}{{ kickoff }}{% endif %}</span>
+          <span class="text-sm font-semibold">{{ on_slate.opponent }}</span>
+          {% match on_slate.week %}
+          {% when SlateWeek::Outlook(_) %}
+          <span class="shrink-0 text-xs text-base-content/60">{% if let Some(kickoff) = on_slate.pick.kickoff() %}{{ kickoff }}{% endif %}</span>
+          {% when SlateWeek::Result(result) %}
+          {% if let Some(score) = result.score %}<span class="shrink-0 text-xs font-semibold tnum text-base-content/70">{{ score }}</span>{% endif %}
+          {% endmatch %}
         </div>
+        {% match on_slate.week %}
+        {% when SlateWeek::Outlook(outlook) %}
         <div class="grid grid-cols-4 gap-2 text-center">
           <div>
-            <div class="text-base font-bold tnum">{{ outlook.pick.salary_str() }}</div>
+            <div class="text-base font-bold tnum">{{ on_slate.pick.salary_str() }}</div>
             <div class="text-[11px] text-base-content/60">Salary</div>
           </div>
           <div>
-            <div class="text-base font-bold tnum">{{ outlook.pick.projected_str() }}</div>
+            <div class="text-base font-bold tnum">{{ on_slate.pick.projected_str() }}</div>
             <div class="text-[11px] text-base-content/60">Projected</div>
           </div>
           <div>
-            <div class="text-base font-bold tnum">{{ outlook.pick.fppg_str() }}</div>
+            <div class="text-base font-bold tnum">{{ on_slate.pick.fppg_str() }}</div>
             <div class="text-[11px] text-base-content/60">Per game</div>
           </div>
           <div>
@@ -139,6 +146,34 @@
           {% endif %}
         </dl>
         {% endif %}
+        {% when SlateWeek::Result(result) %}
+        <div class="grid grid-cols-4 gap-2 text-center">
+          <div>
+            <div class="text-base font-bold tnum {% if result.points_tone == "over" %}text-success{% else if result.points_tone == "under" %}text-error{% endif %}" data-points>{% if let Some(points) = result.points %}{{ points }}{% else %}—{% endif %}</div>
+            <div class="text-[11px] text-base-content/60">Points</div>
+          </div>
+          <div>
+            <div class="text-base font-bold tnum">{{ on_slate.pick.projected_str() }}</div>
+            <div class="text-[11px] text-base-content/60">Projected</div>
+          </div>
+          <div>
+            <div class="text-base font-bold tnum">{{ on_slate.pick.salary_str() }}</div>
+            <div class="text-[11px] text-base-content/60">Salary</div>
+          </div>
+          <div>
+            <div class="text-base font-bold tnum">{% if let Some(drafted) = result.drafted %}{{ drafted }}{% else %}—{% endif %}</div>
+            <div class="text-[11px] text-base-content/60">Drafted</div>
+          </div>
+        </div>
+        {% if !result.stats.is_empty() || result.snaps.is_some() %}
+        <div class="border-t border-base-300 pt-3 text-sm">
+          {% if !result.stats.is_empty() %}
+          <div class="flex flex-wrap gap-x-3 tnum">{% for group in result.stats %}<span class="whitespace-nowrap">{{ group }}</span>{% endfor %}</div>
+          {% endif %}
+          {% if let Some(snaps) = result.snaps %}<div class="mt-0.5 text-xs tnum text-base-content/60">{{ snaps }}</div>{% endif %}
+        </div>
+        {% endif %}
+        {% endmatch %}
       </div>
     </div>
     {% endif %}

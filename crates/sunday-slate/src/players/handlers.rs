@@ -6,7 +6,7 @@ use serde::Deserialize;
 use crate::chrome::Chrome;
 use crate::entries::{NflPlayerId, RosterSlot};
 use crate::fantasy_teams::{FantasyTeamId, MaybeTeam};
-use crate::players::service::{self, PlayerPage};
+use crate::players::service::{self, PlayerPage, SlateWeek};
 use crate::web::local_path;
 use crate::{AppError, AppState};
 use nfl_data::slates::SlateId;
@@ -34,7 +34,8 @@ pub async fn show(
     let (slate, player) = (SlateId(id), NflPlayerId(gsis_id));
     let slot = query.slot.and_then(|slot| slot.parse::<RosterSlot>().ok());
     let back = local_path(query.back).unwrap_or_else(|| format!("/contests/{id}"));
-    let mut page = service::player_page(&state, slate, player.clone()).await?;
+    let league = team.as_ref().map(|team| team.league_id);
+    let mut page = service::player_page(&state, slate, player.clone(), league).await?;
     if let (Some(team), Some(slot)) = (team, slot) {
         page.draft =
             service::draft_action(&state, FantasyTeamId(team.id), slate, slot, player).await?;

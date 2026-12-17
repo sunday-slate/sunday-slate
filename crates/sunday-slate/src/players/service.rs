@@ -6,19 +6,24 @@ use nfl_data::salaried_players::SalariedPlayer;
 use nfl_data::scoring::{MatchupRank, PositionRanks};
 use nfl_data::slates::SlateId;
 use nfl_data::snapshot::Snapshot;
-use nfl_data::{DfsPosition, Game, PlayerInsights, PlayerNews, Season, TeamAbbr, Week, to_eastern};
+use nfl_data::{
+    Appearance, DfsPosition, Game, PickScore, PlayerInsights, PlayerNews, ScoreStatus, Season,
+    TeamAbbr, Week, to_eastern,
+};
 use time::macros::format_description;
 use time::{Date, OffsetDateTime};
 
 use crate::draft_entry;
-use crate::entries::service::{PickInfo, silhouette_url};
+use crate::entries::service::{PickInfo, compute_ownership, share_str, silhouette_url};
+use crate::entries::store as entries_store;
 use crate::entries::{NflPlayerId, PlayerOrDefenseId, RosterSlot};
 use crate::fantasy_teams::FantasyTeamId;
 use crate::injuries::InjuryChip;
 use crate::nfl_teams::colors;
 use crate::players::chart::PointsChart;
 use crate::players::game_log::{self, GameRow, LogSources, WeekPrice};
-use crate::{AppError, AppState, assets, avatars};
+use crate::scoring::format_points;
+use crate::{AppError, AppState, assets, avatars, live};
 
 const RECENT_GAMES: usize = 4;
 const NEWS_ITEMS: usize = 8;
@@ -31,9 +36,8 @@ pub struct PlayerPage {
     pub avatar_url: String,
     pub injury: Injury,
     pub slate_name: String,
-    /// This slate's price, projection, and matchup. `None` when the player is
-    /// not on the slate.
-    pub outlook: Option<Outlook>,
+    /// The player on this slate. `None` when the player is not on it.
+    pub slate: Option<OnSlate>,
     pub latest: Option<LatestNote>,
     pub chart: Option<PointsChart>,
     pub season: u16,
@@ -59,15 +63,42 @@ pub struct Injury {
     pub expected_back: Option<String>,
 }
 
-pub struct Outlook {
+pub struct OnSlate {
     pub pick: PickInfo,
     /// `"vs Cincinnati Bengals"`.
     pub opponent: String,
+    pub week: SlateWeek,
+}
+
+/// The pregame outlook until the slate's official stats are in, then the
+/// week's result. Games in progress keep the outlook.
+pub enum SlateWeek {
+    Outlook(Outlook),
+    Result(WeekResult),
+}
+
+pub struct Outlook {
     /// `"RB2"`.
     pub position_rank: Option<String>,
     pub matchup: Option<Matchup>,
     /// What the betting line implies the player's team will score.
     pub team_total: Option<TeamTotal>,
+}
+
+pub struct WeekResult {
+    /// `"W 27–20"`.
+    pub score: Option<String>,
+    /// `"18.40"`; `None` when the player did not play.
+    pub points: Option<String>,
+    /// Whether the points beat (`"over"`) or missed (`"under"`) the pregame
+    /// projection, or `""`.
+    pub points_tone: &'static str,
+    /// `"12.5%"` of the viewer's league lineups; `None` without any.
+    pub drafted: Option<String>,
+    /// `["24/33 passing, 286 yds, 2 TD"]`.
+    pub stats: Vec<String>,
+    /// `"76% of snaps"`.
+    pub snaps: Option<String>,
 }
 
 pub struct Matchup {
@@ -98,27 +129,31 @@ pub struct DraftAction {
     pub over_cap: bool,
 }
 
-/// The page for `id` on the contest's slate. `NotFound` when the slate is
-/// unknown or no source knows the player.
+/// The page for `id` on the contest's slate; `league` is the viewer's, for
+/// the drafted share. `NotFound` when the slate is unknown or no source knows
+/// the player.
 pub async fn player_page(
     state: &AppState,
     slate_id: SlateId,
     id: NflPlayerId,
+    league: Option<i64>,
 ) -> Result<PlayerPage, AppError> {
     let snapshot = state.nfl.snapshot();
     let slate = snapshot.slate(&slate_id).ok_or(AppError::NotFound)?;
     let salaried = snapshot.player(&slate_id, &id).cloned();
     let season = slate.season_week.season;
+    let now = state.now();
+    let finished = snapshot.score_status(&slate_id, now) == ScoreStatus::Official;
 
     let avatar_ids = [PlayerOrDefenseId::Player(id.clone())];
-    let (mut identities, avatars, stats, teams, games, ranks, insights) = tokio::try_join!(
+    let (mut identities, avatars, stats, teams, games, ranks, insights, drafted) = tokio::try_join!(
         async { Ok::<_, AppError>(state.nfl.identify(std::slice::from_ref(&id)).await?) },
         avatars::by_id(&state.db, &avatar_ids),
         async { Ok(state.nfl.player_season_stats(&id, season).await?) },
         async { Ok(state.nfl.player_season_teams(&id, season).await?) },
         async { Ok(state.nfl.season_games(season).await?) },
         async {
-            match &salaried {
+            match salaried.as_ref().filter(|_| !finished) {
                 Some(row) => Ok(state
                     .nfl
                     .position_ranks(
@@ -132,8 +167,17 @@ pub async fn player_page(
             }
         },
         async {
-            let upcoming = salaried.as_ref().map(|row| row.game.as_ref());
+            let upcoming = salaried
+                .as_ref()
+                .filter(|_| !finished)
+                .map(|row| row.game.as_ref());
             Ok(state.nfl.player_insights(&id, season, upcoming).await?)
+        },
+        async {
+            match league.filter(|_| finished && salaried.is_some()) {
+                Some(league) => drafted_share(state, slate_id, league, &id).await,
+                None => Ok(None),
+            }
         },
     )?;
 
@@ -166,9 +210,23 @@ pub async fn player_page(
     });
 
     let media = avatars.into_values().next();
-    let outlook = salaried.map(|row| Outlook::new(row, media.as_ref(), ranks, &insights));
-    let avatar_url = match (&outlook, &media) {
-        (Some(outlook), _) => outlook.pick.avatar_url(),
+    let on_slate = salaried.map(|row| {
+        let week = if finished {
+            // The slate's official score, as the lineups show it.
+            let score = snapshot.player_score(&slate_id, &id, now);
+            let appearance = insights.appearance(&row.game);
+            SlateWeek::Result(WeekResult::new(&row, score, appearance, drafted))
+        } else {
+            SlateWeek::Outlook(Outlook::new(&row, ranks, &insights))
+        };
+        OnSlate {
+            opponent: versus(&row.game, row.team),
+            pick: PickInfo::new(row, media.as_ref()),
+            week,
+        }
+    });
+    let avatar_url = match (&on_slate, &media) {
+        (Some(on_slate), _) => on_slate.pick.avatar_url(),
         (None, Some(media)) => assets::versioned(&media.url()),
         (None, None) => silhouette_url(),
     };
@@ -181,12 +239,14 @@ pub async fn player_page(
         color: team.map_or("#374151", colors::background),
         avatar_url,
         injury: Injury {
-            chip: outlook.as_ref().and_then(|outlook| outlook.pick.injury()),
+            chip: on_slate
+                .as_ref()
+                .and_then(|on_slate| on_slate.pick.injury()),
             note: insights.injury_note.clone(),
             expected_back: insights.return_date.map(month_day),
         },
         slate_name: slate.name.clone(),
-        outlook,
+        slate: on_slate,
         latest,
         chart: PointsChart::new(&rows, upcoming),
         season: season.0,
@@ -219,16 +279,26 @@ pub async fn draft_action(
     }))
 }
 
+/// The share of the league's lineups on the slate that drafted the player, as
+/// the player cards count it; `None` when the league has no lineups there.
+async fn drafted_share(
+    state: &AppState,
+    slate: SlateId,
+    league: i64,
+    id: &NflPlayerId,
+) -> Result<Option<f64>, AppError> {
+    let entries = entries_store::by_contest(state.db.reader(), slate, league).await?;
+    if entries.is_empty() {
+        return Ok(None);
+    }
+    let ownership = compute_ownership(entries.iter().map(|entry| &entry.lineup));
+    Ok(Some(ownership.player(id).unwrap_or(0.0)))
+}
+
 impl Outlook {
-    fn new(
-        row: SalariedPlayer,
-        media: Option<&crate::media::Media>,
-        ranks: PositionRanks,
-        insights: &PlayerInsights,
-    ) -> Self {
+    fn new(row: &SalariedPlayer, ranks: PositionRanks, insights: &PlayerInsights) -> Self {
         let opponent = row.game.opponent_of(row.team);
         Self {
-            opponent: versus(&row.game, row.team),
             position_rank: ranks
                 .player
                 .map(|rank| format!("{}{rank}", String::from(row.position))),
@@ -246,9 +316,43 @@ impl Outlook {
                     }
                 ),
             }),
-            pick: PickInfo::new(row, media),
         }
     }
+}
+
+impl WeekResult {
+    fn new(
+        row: &SalariedPlayer,
+        score: PickScore,
+        appearance: Appearance,
+        drafted: Option<f64>,
+    ) -> Self {
+        let points = result_points(score.points, score.has_stats, appearance);
+        Self {
+            score: game_log::result(&row.game, row.team),
+            points: points.map(format_points),
+            points_tone: result_tone(points, row.projected_points),
+            drafted: drafted.map(share_str),
+            stats: score
+                .stats
+                .as_ref()
+                .map(game_log::stat_groups)
+                .unwrap_or_default(),
+            snaps: game_log::snap_share(appearance),
+        }
+    }
+}
+
+/// Points against the projection as `PickInfo::projected_str` displays it.
+fn result_tone(points: Option<f64>, projected: Option<f64>) -> &'static str {
+    let displayed = projected.and_then(|projected| format!("{projected:.1}").parse().ok());
+    live::projection_tone(points, displayed)
+}
+
+/// The official points, kept as a zero only when the snap counts show the
+/// player took the field: a missing stat line otherwise means he did not.
+fn result_points(points: Option<f64>, has_stats: bool, appearance: Appearance) -> Option<f64> {
+    points.filter(|_| has_stats || matches!(appearance, Appearance::Played(_)))
 }
 
 impl Matchup {
@@ -330,6 +434,26 @@ pub(super) fn versus(game: &Game, team: TeamAbbr) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn results_are_toned_against_the_projection_as_displayed() {
+        assert_eq!(result_tone(Some(12.12), Some(12.14)), "over", "beat 12.1");
+        assert_eq!(result_tone(Some(12.24), Some(12.25)), "over", "beat 12.2");
+        assert_eq!(result_tone(Some(9.5), Some(18.0)), "under");
+        assert_eq!(
+            result_tone(None, Some(18.0)),
+            "",
+            "no points, nothing to beat"
+        );
+    }
+
+    #[test]
+    fn a_missing_stat_line_scores_zero_only_for_a_player_who_took_snaps() {
+        let without_stats = |appearance| result_points(Some(0.0), false, appearance);
+        assert_eq!(without_stats(Appearance::Played(Some(0.4))), Some(0.0));
+        assert_eq!(without_stats(Appearance::Missed), None);
+        assert_eq!(without_stats(Appearance::Unknown), None);
+    }
 
     #[test]
     fn matchups_count_from_the_nearer_end() {

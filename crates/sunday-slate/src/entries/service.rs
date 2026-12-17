@@ -530,10 +530,7 @@ impl SlotRow {
     }
 
     pub fn ownership_str(&self) -> String {
-        match self.ownership {
-            Some(f) => format!("{:.1}%", f * 100.0),
-            None => "—".into(),
-        }
+        self.ownership.map_or_else(|| "—".into(), share_str)
     }
 
     pub fn status(&self) -> &str {
@@ -926,6 +923,11 @@ fn short_kickoff(et: OffsetDateTime) -> String {
         "[weekday repr:short] [month padding:none]/[day padding:none] [hour repr:12 padding:none]:[minute][period case:lower]"
     ))
     .unwrap_or_default()
+}
+
+/// `"12.5%"`.
+pub fn share_str(share: f64) -> String {
+    format!("{:.1}%", share * 100.0)
 }
 
 /// Roster ownership across a contest's lineups: the fraction of lineups that
