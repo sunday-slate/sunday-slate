@@ -136,15 +136,19 @@ impl Snapshot {
         pick: &PlayerOrDefenseId,
         now: OffsetDateTime,
     ) -> PickScore {
-        let pregame = self
-            .salaried_player(slate, pick)
-            .and_then(|player| player.projected_points);
+        let salaried = self.salaried_player(slate, pick);
+        let pregame = salaried.and_then(|player| player.projected_points);
         match self.score_status(slate, now) {
             ScoreStatus::Official => self.official_score(slate, pick),
             ScoreStatus::Live => self
                 .live_for(slate)
                 .map(|live| match pick {
-                    PlayerOrDefenseId::Player(id) => live.player_score(id, pregame, now),
+                    PlayerOrDefenseId::Player(id) => live.player_score(
+                        id,
+                        pregame,
+                        salaried.and_then(|player| player.injury),
+                        now,
+                    ),
                     PlayerOrDefenseId::Defense(team) => live.defense_score(team, pregame, now),
                 })
                 .unwrap_or_else(|| PickScore::unavailable(pregame)),
