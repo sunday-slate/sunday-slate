@@ -17,8 +17,8 @@ use tokio::sync::mpsc;
 
 use store::Store;
 
-pub use config::NflDataConfig as NflverseDataConfig;
 use config::NflDataConfig;
+pub use config::{CACHE_FILE, NflDataConfig as NflverseDataConfig};
 pub use eastern::{eastern_offset, to_eastern};
 pub use error::NflDataError as NflverseDataError;
 pub use live::{

@@ -4,10 +4,12 @@ use std::{
     time::Duration,
 };
 
+use time::OffsetDateTime;
 use tokio::{task::JoinHandle, time::MissedTickBehavior};
 use tracing::Instrument;
 use utils::background::{Runner, RunnerState};
 
+use crate::store::sync_state::last_check;
 use crate::{DatasetFreshness, NflverseData, NflverseDataError};
 
 /// Start-time dataset freshness while running, or the last report text when idle.
@@ -89,8 +91,9 @@ impl NflverseData {
         self.inner.refresh.runner.snapshot()
     }
 
-    /// Start one timer per instance; the first refresh is after a full interval.
-    /// Returns false if already started. Zero disables (and stops) the timer.
+    /// Start one timer per instance. The first refresh runs once a full interval
+    /// has passed since the last sync, so a new or stale cache refreshes at once and
+    /// restarts do not repeat a recent sync. Returns false if already started. Zero disables (and stops) the timer.
     /// Stop before starting again to change the interval. Construction never starts it.
     pub fn start_scheduler(&self, interval: Duration) -> bool {
         let mut scheduler = self
@@ -112,8 +115,18 @@ impl NflverseData {
         // Root the timer span so scheduled work never adopts a caller's span.
         let inner = Arc::downgrade(&self.inner);
         let span = tracing::info_span!(parent: None, "nflverse_scheduler");
-        *scheduler = Some(tokio::spawn(
-            run_scheduler_with(interval, move || {
+        let timer = async move {
+            let Some(strong) = inner.upgrade() else {
+                return;
+            };
+            let first = NflverseData { inner: strong }
+                .first_refresh_delay(interval)
+                .await;
+            tracing::info!(
+                first_in_secs = first.as_secs(),
+                "nflverse refresh scheduled"
+            );
+            run_scheduler_with(first, interval, move || {
                 let inner = inner.clone();
                 async move {
                     match inner.upgrade() {
@@ -122,9 +135,27 @@ impl NflverseData {
                     }
                 }
             })
-            .instrument(span),
-        ));
+            .await
+        };
+        *scheduler = Some(tokio::spawn(timer.instrument(span)));
         true
+    }
+
+    async fn first_refresh_delay(&self, interval: Duration) -> Duration {
+        match last_check(self.inner.store.reader()).await {
+            Ok(Some(checked_at)) => {
+                // A check stamped in the future (clock change) waits one interval.
+                let age = (OffsetDateTime::now_utc() - checked_at)
+                    .try_into()
+                    .unwrap_or(Duration::ZERO);
+                interval.saturating_sub(age)
+            }
+            Ok(None) => Duration::ZERO,
+            Err(error) => {
+                tracing::warn!(error = ?error, "could not read the last nflverse sync time");
+                Duration::ZERO
+            }
+        }
     }
 
     /// Stop future timer triggers without cancelling any detached refresh in progress.
@@ -158,12 +189,12 @@ async fn scheduler_tick(attempt: impl Future<Output = Result<bool, NflverseDataE
     }
 }
 
-async fn run_scheduler_with<F, Fut>(interval: Duration, mut attempt: F)
+async fn run_scheduler_with<F, Fut>(first: Duration, interval: Duration, mut attempt: F)
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<bool, NflverseDataError>> + Send,
 {
-    let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + interval, interval);
+    let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + first, interval);
     // Late polls align to the next deadline rather than replaying missed refreshes.
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
@@ -261,7 +292,8 @@ mod tests {
     async fn timer_delays_first_tick_skips_late_ticks_and_stops() {
         let calls = Arc::new(AtomicUsize::new(0));
         let counter = calls.clone();
-        let task = tokio::spawn(run_scheduler_with(Duration::from_secs(10), move || {
+        let interval = Duration::from_secs(10);
+        let task = tokio::spawn(run_scheduler_with(interval, interval, move || {
             counter.fetch_add(1, Ordering::SeqCst);
             async { Ok(true) }
         }));
@@ -286,6 +318,81 @@ mod tests {
         assert!(task.await.unwrap_err().is_cancelled());
         tokio::time::advance(Duration::from_secs(100)).await;
         assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn first_refresh_waits_out_the_rest_of_the_interval_since_the_last_sync() {
+        let nflverse = NflverseData::in_memory().await.unwrap();
+        let hour = Duration::from_secs(3600);
+        assert_eq!(nflverse.first_refresh_delay(hour).await, Duration::ZERO);
+
+        let stamp = async |age: &str| {
+            sqlx::query(
+                "INSERT OR REPLACE INTO sync_check (id, checked_at) VALUES (1, datetime('now', ?))",
+            )
+            .bind(age)
+            .execute(nflverse.inner.store.reader())
+            .await
+            .unwrap();
+        };
+        stamp("-20 minutes").await;
+        let delay = nflverse.first_refresh_delay(hour).await;
+        assert!(
+            (Duration::from_secs(39 * 60)..=Duration::from_secs(40 * 60)).contains(&delay),
+            "{delay:?}"
+        );
+        stamp("-2 hours").await;
+        assert_eq!(nflverse.first_refresh_delay(hour).await, Duration::ZERO);
+        stamp("+1 day").await;
+        assert_eq!(nflverse.first_refresh_delay(hour).await, hour);
+    }
+
+    #[tokio::test]
+    async fn the_last_sync_survives_a_reopen_but_an_outage_does_not_count() {
+        let hour = Duration::from_secs(3600);
+        let dir = tempfile::tempdir().unwrap();
+        let open = async |server: &MockServer| {
+            NflverseData::connect(NflverseDataConfig {
+                database_url: format!("sqlite://{}/cache.db", dir.path().display()),
+                github_api_base: server.uri(),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+        };
+
+        let (_, down) = mock_nflverse(true, Duration::ZERO).await;
+        open(&down).await.sync().await.unwrap();
+        assert_eq!(
+            open(&down).await.first_refresh_delay(hour).await,
+            Duration::ZERO
+        );
+
+        let (_, up) = mock_nflverse(false, Duration::ZERO).await;
+        open(&up).await.sync().await.unwrap();
+        let delay = open(&up).await.first_refresh_delay(hour).await;
+        assert!(delay > hour - Duration::from_secs(60), "{delay:?}");
+    }
+
+    #[tokio::test]
+    async fn empty_cache_syncs_at_start_and_the_finished_sync_defers_the_next() {
+        let (nflverse, server) = mock_nflverse(false, Duration::ZERO).await;
+        let hour = Duration::from_secs(3600);
+        assert!(nflverse.start_scheduler(hour));
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while !matches!(
+            nflverse.refresh_status(),
+            RunnerState::Idle { last: Some(_) }
+        ) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "startup sync never finished"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(nflverse.stop_scheduler());
+        server.verify().await;
+        assert!(nflverse.first_refresh_delay(hour).await > hour - Duration::from_secs(60));
     }
 
     #[tokio::test]

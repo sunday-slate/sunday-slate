@@ -47,6 +47,7 @@ pub use nfl_model::{
     DfsPosition, Game, Player, PlayerWeekStats, Season, SeasonType, SeasonWeek, TeamAbbr,
     TeamWeekStats, Week, WeeklyRosterEntry, eastern_offset, to_eastern,
 };
+pub use nflverse_data::CACHE_FILE as NFLVERSE_CACHE_FILE;
 pub use player_insights::{Appearance, PlayerInsights};
 pub(crate) use salaries::SalaryWeekOverview;
 pub use snapshot::{BaseSnapshot, Snapshot};

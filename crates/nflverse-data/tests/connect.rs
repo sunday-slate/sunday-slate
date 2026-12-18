@@ -22,6 +22,7 @@ async fn connect_creates_database_and_schema() {
             "games",
             "player_week_stats",
             "players",
+            "sync_check",
             "sync_state",
             "team_week_stats",
             "weekly_roster_entries"

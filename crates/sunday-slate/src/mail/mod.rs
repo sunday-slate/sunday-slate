@@ -53,7 +53,7 @@ impl Mailer {
         Mailer::Capture(Arc::new(Mutex::new(Vec::new())), from.into())
     }
 
-    /// SMTP when `[smtp]` is present, otherwise capture for dev/test.
+    /// SMTP when `smtp.host` is set, otherwise capture for dev/test.
     pub fn from_config(config: &Config) -> Result<Self, MailError> {
         let mailer = match &config.smtp {
             Some(smtp) => Mailer::Smtp {

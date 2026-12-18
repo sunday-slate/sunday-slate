@@ -8,16 +8,11 @@ use lettre::{
     },
 };
 
-fn default_smtp_port() -> u16 {
-    587
-}
-
 /// SMTP config.
-#[derive(Debug, Clone, serde::Deserialize)]
+#[derive(Debug, Clone)]
 pub struct SmtpConfig {
     pub host: String,
 
-    #[serde(default = "default_smtp_port")]
     pub port: u16,
 
     pub username: String,

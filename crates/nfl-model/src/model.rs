@@ -22,6 +22,20 @@ const DEFAULT_SEASON: u16 = 2026;
 #[serde(transparent)]
 pub struct Season(pub u16);
 
+impl Season {
+    /// The season in progress, or the one most recently finished, on `date`.
+    /// It rolls over on June 1: the schedule is out by mid-May, and waiting
+    /// until June keeps a finished season's standings up through spring.
+    pub fn on(date: time::Date) -> Self {
+        let year = date.year() as u16;
+        Season(if date.month() < time::Month::June {
+            year - 1
+        } else {
+            year
+        })
+    }
+}
+
 impl Display for Season {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.0)
@@ -281,5 +295,21 @@ mod kickoff_eastern_tests {
     #[test]
     fn none_when_kickoff_missing() {
         assert!(game(None).kickoff_eastern().is_none());
+    }
+}
+
+#[cfg(test)]
+mod season_tests {
+    use super::Season;
+    use time::macros::date;
+
+    #[test]
+    fn season_rolls_over_on_june_first() {
+        assert_eq!(Season::on(date!(2026 - 09 - 10)), Season(2026));
+        assert_eq!(Season::on(date!(2026 - 12 - 31)), Season(2026));
+        assert_eq!(Season::on(date!(2027 - 01 - 01)), Season(2026));
+        assert_eq!(Season::on(date!(2027 - 02 - 28)), Season(2026));
+        assert_eq!(Season::on(date!(2027 - 05 - 31)), Season(2026));
+        assert_eq!(Season::on(date!(2027 - 06 - 01)), Season(2027));
     }
 }

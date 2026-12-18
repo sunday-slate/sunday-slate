@@ -69,7 +69,7 @@ mod tests {
 
         upload_logo(
             &state.db,
-            &state.config.media_dir,
+            &state.config.media_dir(),
             &gen_team.team,
             &png_bytes(300, 200),
         )
@@ -92,10 +92,10 @@ mod tests {
             "unguessable file name, got: {}",
             media.path
         );
-        let file = state.config.media_dir.join(&media.path);
+        let file = state.config.media_dir().join(&media.path);
         assert!(file.exists(), "logo file written");
 
-        remove_logo(&state.db, &state.config.media_dir, &team)
+        remove_logo(&state.db, &state.config.media_dir(), &team)
             .await
             .expect("remove");
         let team = fantasy_teams::team_for_user(&app.pool, gen_team.league.id, gen_team.owner.id)
@@ -114,7 +114,7 @@ mod tests {
 
         upload_logo(
             &state.db,
-            &state.config.media_dir,
+            &state.config.media_dir(),
             &gen_team.team,
             &png_bytes(300, 200),
         )
@@ -131,7 +131,7 @@ mod tests {
         // racing second row.
         upload_logo(
             &state.db,
-            &state.config.media_dir,
+            &state.config.media_dir(),
             &gen_team.team,
             &png_bytes(100, 400),
         )
@@ -154,9 +154,14 @@ mod tests {
         let app = TestApp::new().await;
         let gen_team = factories::team(&app.pool, TeamOptions::default()).await;
         let state = app.state();
-        let err = upload_logo(&state.db, &state.config.media_dir, &gen_team.team, b"nope")
-            .await
-            .unwrap_err();
+        let err = upload_logo(
+            &state.db,
+            &state.config.media_dir(),
+            &gen_team.team,
+            b"nope",
+        )
+        .await
+        .unwrap_err();
         assert!(matches!(err, AppError::BadRequest(_)));
     }
 }

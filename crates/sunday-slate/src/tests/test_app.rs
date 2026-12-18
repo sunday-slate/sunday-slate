@@ -24,8 +24,8 @@ pub struct TestApp {
     pub mailer: Mailer,
     pub nfl: Arc<NflData>,
     pub state: AppState,
-    // Keeps the per-test media directory alive; removed on drop.
-    pub _media_dir: TempDir,
+    // Keeps the per-test storage directory alive; removed on drop.
+    pub _storage_dir: TempDir,
 }
 
 impl TestApp {
@@ -65,7 +65,7 @@ impl TestApp {
         live_dev_feed: bool,
         nfl_override: Option<Arc<NflData>>,
     ) -> Self {
-        let media_dir = tempfile::tempdir().expect("temp media dir");
+        let storage_dir = tempfile::tempdir().expect("temp storage dir");
 
         let nfl = match nfl_override {
             Some(nfl) => nfl,
@@ -73,23 +73,19 @@ impl TestApp {
         };
 
         let config = Config {
-            database_url: "sqlite://:memory:".to_string(),
             bind_addr: "127.0.0.1:0".to_string(),
             base_url: "http://localhost:3000".to_string(),
             mail_from: "Sunday Slate <no-reply@example.com>".to_string(),
-            nflverse_github_token: None,
+            storage_dir: storage_dir.path().to_path_buf(),
             tank01_api_key: None,
             live_dev_feed,
             live_dev_feed_tick_ms: 3000,
             nflverse_sync_interval_secs: 0,
-            nflverse_database_url: "sqlite://./storage/nflverse-cache.db".to_string(),
-            fanduel_database_url: "sqlite://:memory:".to_string(),
-            nfl_data_database_url: "sqlite://:memory:".to_string(),
             season: nfl.season().0,
-            media_dir: media_dir.path().to_path_buf(),
             smtp: None,
             now_override,
         };
+        std::fs::create_dir_all(config.media_dir()).expect("temp media dir");
 
         let (session_layer, sessions) = sessions::layer_in_memory()
             .await
@@ -121,7 +117,7 @@ impl TestApp {
             mailer,
             nfl,
             state,
-            _media_dir: media_dir,
+            _storage_dir: storage_dir,
         }
     }
 

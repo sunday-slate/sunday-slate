@@ -21,13 +21,7 @@ pub(crate) async fn run(
     store: &Store,
     config: &NflDataConfig,
 ) -> Result<SyncOutcome, NflDataError> {
-    let client = GithubClient::new(
-        config.github_api_base.clone(),
-        config
-            .github_token
-            .as_ref()
-            .map(|token| token.expose().to_string()),
-    )?;
+    let client = GithubClient::new(config.github_api_base.clone())?;
     let mut updates = Vec::new();
     let mut datasets = Vec::with_capacity(Dataset::ALL.len());
     for dataset in Dataset::ALL {
@@ -38,6 +32,16 @@ pub(crate) async fn run(
             tracing::warn!(dataset = dataset.name(), %error, "dataset sync failed");
         }
         datasets.push(DatasetReport { dataset, status });
+    }
+    // A run that reached nothing, such as during an outage, should not delay the
+    // next attempt; a rate limit should.
+    let reached_github = datasets.iter().any(|d| {
+        !matches!(d.status, DatasetStatus::Failed(ref e) if !matches!(e, NflDataError::RateLimited))
+    });
+    if reached_github {
+        store
+            .write_tx(async |conn| sync_state::record_check(conn).await)
+            .await?;
     }
     Ok(SyncOutcome {
         report: SyncReport { datasets },

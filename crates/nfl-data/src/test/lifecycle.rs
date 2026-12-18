@@ -6,7 +6,9 @@ mod tests {
     use crate::scoring::score_player;
     use crate::slates::SlateId;
     use crate::store::player_link::{self, PlayerLink};
-    use crate::test::test_support::{MockAsset, NflverseMock, mock_nfl, mock_nfl_delayed};
+    use crate::test::test_support::{
+        MockAsset, NflverseMock, mock_nfl, mock_nfl_delayed, mock_nfl_with_schedule,
+    };
     use crate::{
         NflData, NflDataConfig, Player, PlayerWeekStats, Season, SeasonWeek, TeamAbbr, Week,
     };
@@ -73,32 +75,47 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn lifecycle_waits_one_interval_and_does_not_duplicate_timers() {
-        let interval = Duration::from_millis(150);
-        let (nfl, server) = mock_nfl(Some(interval)).await;
+    async fn lifecycle_syncs_an_empty_cache_at_once_without_duplicate_timers() {
+        let (nfl, server) = mock_nfl(Some(Duration::from_secs(3600))).await;
         nfl.start_background_tasks();
         nfl.start_background_tasks();
-        tokio::time::sleep(Duration::from_millis(60)).await;
-        assert!(server.received_requests().await.unwrap().is_empty());
         wait_for_requests(&server, 5).await;
-        tokio::time::sleep(Duration::from_millis(40)).await;
+        tokio::time::sleep(Duration::from_millis(60)).await;
         assert_eq!(server.received_requests().await.unwrap().len(), 5);
         nfl.stop_background_tasks();
     }
 
     #[tokio::test]
-    async fn lifecycle_stop_and_restart_use_the_configured_interval() {
-        let interval = Duration::from_millis(150);
-        let (nfl, server) = mock_nfl(Some(interval)).await;
+    async fn lifecycle_restart_waits_out_the_interval_since_the_last_sync() {
+        let interval = Duration::from_secs(1);
+        // Schedules succeed: 5 listings and one download, then 5 listings once unchanged.
+        let (nfl, server) = mock_nfl_with_schedule(Some(interval), true).await;
         nfl.start_background_tasks();
-        wait_for_requests(&server, 5).await;
+        wait_for_requests(&server, 6).await;
         nfl.stop_background_tasks();
-        tokio::time::sleep(interval * 2).await;
-        assert_eq!(server.received_requests().await.unwrap().len(), 5);
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while !matches!(
+                nfl.nflverse.refresh_status(),
+                RunnerState::Idle { last: Some(_) }
+            ) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("first sync finished");
+
+        // Restarting right after a sync makes no requests until the interval is up.
         nfl.start_background_tasks();
-        tokio::time::sleep(Duration::from_millis(60)).await;
-        assert_eq!(server.received_requests().await.unwrap().len(), 5);
-        wait_for_requests(&server, 10).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(server.received_requests().await.unwrap().len(), 6);
+        nfl.stop_background_tasks();
+
+        // Restarting after the interval has passed syncs at once.
+        tokio::time::sleep(interval).await;
+        nfl.start_background_tasks();
+        let started = tokio::time::Instant::now();
+        wait_for_requests(&server, 11).await;
+        assert!(started.elapsed() < interval / 2, "{:?}", started.elapsed());
         nfl.stop_background_tasks();
     }
 

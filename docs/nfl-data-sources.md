@@ -69,7 +69,7 @@ just nfl-sync --earliest-season 2025
 
 ## Application Settings
 
-Settings live in `config.toml`; `config.toml.example` shows them.
+Settings live in `config.toml`; `config.example.toml` shows them.
 
 ## NFL Data Administration
 

@@ -2,7 +2,8 @@ export DATABASE_FILE := "./storage/sunday-slate.db"
 export DATABASE_URL := "sqlite://./storage/sunday-slate.db"
 
 export NFLVERSE_DATABASE_FILE := "./storage/nflverse-cache.db"
-export NFLVERSE_DATABASE_URL := "sqlite://./storage/nflverse-cache.db"
+# Not exported: nfl-sync rejects the retired NFLVERSE_DATABASE_URL variable.
+NFLVERSE_DATABASE_URL := "sqlite://./storage/nflverse-cache.db"
 
 export FANDUEL_DATABASE_FILE := "./storage/fanduel-data.db"
 export FANDUEL_DATABASE_URL := "sqlite://./storage/fanduel-data.db"
@@ -17,17 +18,18 @@ default:
     @just --list
 
 # Binds 0.0.0.0:3000 and prints the LAN URL so a phone on the local network can
-# reach it; an optional PORT moves the port, e.g. `just dev 4000`.
+# reach it; an optional PORT moves the port, e.g. `just dev 4000`. Optional
+# secrets (secretspec.toml) come from your SecretSpec provider when one is set.
 #
 # Run the dev server and CSS watcher (bacon rebuilds on Rust/template changes).
 [group('dev')]
 dev PORT=env("SUNDAY_SLATE_PORT", ""):
-    @scripts/dev.sh {{PORT}}
+    @scripts/with-secrets.sh "just dev" scripts/dev.sh {{PORT}}
 
 # Run the server without bacon's TUI.
 [group('dev')]
 serve PORT=env("SUNDAY_SLATE_PORT", "3000"):
-    @scripts/dev.sh {{PORT}} --no-bacon
+    @scripts/with-secrets.sh "just serve" scripts/dev.sh {{PORT}} --no-bacon
 
 # One-shot stylesheet build (for CI / one-offs; dev and release builds do this automatically)
 [group('dev')]
@@ -85,7 +87,7 @@ db-migrate:
     touch $DATABASE_FILE
     cargo sqlx migrate run --source crates/sunday-slate/migrations
     touch $NFLVERSE_DATABASE_FILE
-    DATABASE_URL="$NFLVERSE_DATABASE_URL" cargo sqlx migrate run --source crates/nflverse-data/migrations
+    DATABASE_URL="{{NFLVERSE_DATABASE_URL}}" cargo sqlx migrate run --source crates/nflverse-data/migrations
     touch $FANDUEL_DATABASE_FILE
     DATABASE_URL="$FANDUEL_DATABASE_URL" cargo sqlx migrate run --source crates/fanduel-data/migrations
     touch $NFL_DATA_DATABASE_FILE
@@ -96,7 +98,7 @@ db-migrate:
 db-browser:
     uvx datasette serve --crossdb $DATABASE_FILE $NFLVERSE_DATABASE_FILE $FANDUEL_DATABASE_FILE $NFL_DATA_DATABASE_FILE
 
-# Fetch the latest nflverse data into storage/nflverse-cache.db
+# Fetch the latest nflverse data into storage/nflverse-cache.db (the server also refreshes it hourly)
 [group('nfl')]
 nfl-sync *ARGS:
     cargo run -p nflverse-data --bin nfl-sync -- {{ARGS}}

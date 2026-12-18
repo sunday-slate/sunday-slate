@@ -28,6 +28,7 @@
                 sqlx-cli
                 tailwindcss_4
                 just
+                secretspec # optional secrets for `just dev`; see secretspec.toml
                 bacon
                 cargo-deny
                 cargo-machete
@@ -52,9 +53,10 @@
 
       nixosModules.default = import ./nix/module.nix;
 
-      checks.x86_64-linux.service-unit =
+      checks.x86_64-linux =
         let
-          testSystem = nixpkgs.lib.nixosSystem {
+          lib = nixpkgs.lib;
+          system = module: (lib.nixosSystem {
             system = "x86_64-linux";
             modules = [
               self.nixosModules.default
@@ -62,12 +64,32 @@
                 system.stateVersion = "26.05";
                 services.sunday-slate.enable = true;
               }
+              module
             ];
-          };
-        in
-        assert nixpkgs.lib.assertMsg
-          (builtins.pathExists "${testSystem.config.services.sunday-slate.package.src}/Cargo.lock")
-          "Sunday Slate package source must include Cargo.lock";
-        testSystem.config.systemd.units."sunday-slate.service".unit;
+          }).config;
+          unit = config: config.systemd.units."sunday-slate.service";
+          plainSystem = system { };
+          plain = unit plainSystem;
+          withCredentials = unit (system {
+            services.sunday-slate.smtpPasswordFile = "/run/secrets/smtp-password";
+            services.sunday-slate.tank01ApiKeyFile = "/run/secrets/tank01-api-key";
+          });
+          has = text: lib.assertMsg (lib.hasInfix text withCredentials.text)
+            "sunday-slate.service should contain ${text}";
+        in {
+          service-unit =
+            assert lib.assertMsg
+              (builtins.pathExists "${plainSystem.services.sunday-slate.package.src}/Cargo.lock")
+              "Sunday Slate package source must include Cargo.lock";
+            assert lib.assertMsg (!lib.hasInfix "LoadCredential" plain.text)
+              "no credentials without secret files";
+            plain.unit;
+          credential-options =
+            assert has "LoadCredential=smtp-password:/run/secrets/smtp-password";
+            assert has "LoadCredential=tank01-api-key:/run/secrets/tank01-api-key";
+            assert has "SUNDAY_SLATE_SMTP_PASSWORD_FILE=%d/smtp-password";
+            assert has "SUNDAY_SLATE_TANK01_API_KEY_FILE=%d/tank01-api-key";
+            withCredentials.unit;
+        };
     };
 }

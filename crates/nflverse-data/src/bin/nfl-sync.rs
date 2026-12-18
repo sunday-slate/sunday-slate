@@ -1,26 +1,20 @@
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Parser;
 use nflverse_data::{NflverseData, NflverseDataConfig};
-use utils::Secret;
 
 #[derive(Parser)]
 #[command(about = "Sync nflverse data into the local SQLite cache")]
 struct Args {
-    #[arg(
-        long,
-        env = "NFLVERSE_DATABASE_URL",
-        default_value = "sqlite://storage/nflverse-cache.db"
-    )]
-    database_url: String,
+    /// Folder that holds nflverse-cache.db [default: the server's storage_dir
+    /// from ./config.toml, else ./storage]
+    #[arg(long, env = "SUNDAY_SLATE_STORAGE_DIR")]
+    storage_dir: Option<PathBuf>,
 
     /// Earliest season to fetch (default: current UTC year - 2)
     #[arg(long, env = "NFLVERSE_EARLIEST_SEASON")]
     earliest_season: Option<u16>,
-
-    /// GitHub token; raises the API rate limit, never required
-    #[arg(long, env = "GITHUB_TOKEN", hide_env_values = true)]
-    github_token: Option<String>,
 }
 
 #[tokio::main]
@@ -32,17 +26,47 @@ async fn main() -> ExitCode {
         )
         .init();
 
+    if std::env::var_os("NFLVERSE_DATABASE_URL").is_some() {
+        eprintln!(
+            "error: NFLVERSE_DATABASE_URL was removed: use --storage-dir or \
+             SUNDAY_SLATE_STORAGE_DIR (the folder that holds nflverse-cache.db)"
+        );
+        return ExitCode::FAILURE;
+    }
     let args = Args::parse();
-    let mut config = NflverseDataConfig {
-        database_url: args.database_url,
-        github_token: args.github_token.map(Secret::new),
-        ..Default::default()
+    let storage_dir = match args.storage_dir {
+        Some(dir) => dir,
+        None => match configured_storage_dir(Path::new("config.toml")) {
+            Ok(dir) => dir,
+            Err(error) => {
+                eprintln!("error: {error}");
+                return ExitCode::FAILURE;
+            }
+        },
     };
+    let mut config = NflverseDataConfig::in_storage_dir(&storage_dir);
     if let Some(season) = args.earliest_season {
         config.earliest_season = season;
     }
 
     run(config, &mut std::io::stdout(), &mut std::io::stderr()).await
+}
+
+/// The server's `storage_dir` from its config file, so both use the same cache.
+fn configured_storage_dir(config_file: &Path) -> Result<PathBuf, String> {
+    let text = match std::fs::read_to_string(config_file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(format!("reading {}: {error}", config_file.display())),
+    };
+    let table: toml::Table = text
+        .parse()
+        .map_err(|_| format!("{} is not valid TOML", config_file.display()))?;
+    Ok(table
+        .get("storage_dir")
+        .and_then(toml::Value::as_str)
+        .unwrap_or("./storage")
+        .into())
 }
 
 async fn run(
@@ -80,7 +104,7 @@ mod tests {
     use super::*;
     use wiremock::{
         Mock, MockServer, ResponseTemplate,
-        matchers::{header, method, path},
+        matchers::{method, path},
     };
 
     async fn mocked_run(fail_players: bool) -> (ExitCode, String, String) {
@@ -124,7 +148,6 @@ mod tests {
                 .and(path(format!(
                     "/repos/nflverse/nflverse-data/releases/tags/{tag}"
                 )))
-                .and(header("authorization", "Bearer sentinel"))
                 .respond_with(response)
                 .expect(1)
                 .mount(&server)
@@ -137,7 +160,6 @@ mod tests {
                 database_url: "sqlite::memory:".into(),
                 github_api_base: server.uri(),
                 earliest_season: 2025,
-                github_token: Some(Secret::new("sentinel")),
             },
             &mut stdout,
             &mut stderr,
@@ -157,7 +179,6 @@ mod tests {
         assert!(stdout.contains("schedules"));
         assert!(stdout.contains("players"));
         assert!(!stdout.contains("FAILED"));
-        assert!(!stdout.contains("sentinel"));
         assert!(stderr.is_empty());
     }
 
@@ -167,8 +188,22 @@ mod tests {
         assert_eq!(exit, ExitCode::FAILURE);
         assert!(stdout.contains("schedules"));
         assert!(stdout.contains("FAILED"));
-        assert!(!stdout.contains("sentinel"));
         assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn storage_dir_follows_the_server_config_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.toml");
+        assert_eq!(
+            configured_storage_dir(&file).unwrap(),
+            Path::new("./storage")
+        );
+        std::fs::write(&file, "storage_dir = \"/srv/slate\"\n").unwrap();
+        assert_eq!(
+            configured_storage_dir(&file).unwrap(),
+            Path::new("/srv/slate")
+        );
     }
 
     #[tokio::test]

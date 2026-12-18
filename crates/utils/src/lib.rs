@@ -3,4 +3,4 @@
 pub mod background;
 mod secret;
 
-pub use secret::Secret;
+pub use secret::{Secret, SecretError};
