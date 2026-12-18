@@ -93,12 +93,9 @@ the secret (for Docker secrets or systemd credentials). Setting both is an
 error. One trailing newline in the file is ignored. The server rejects secrets
 in `config.toml`.
 
-For development, `just dev` and `just serve` run the server through
-[SecretSpec](https://secretspec.dev) if it is installed (the Nix dev shell
-includes it). `secretspec.toml` lists both secrets as optional. Pick where to
-store them once with `secretspec config global init`, then add one with
-`secretspec set --profile default SUNDAY_SLATE_TANK01_API_KEY`. Without
-SecretSpec or a provider, nothing prompts and the server runs without secrets.
+For development, `just dev` and `just serve` pass your environment through to
+the server, so export the variables in your shell first, for example
+`export SUNDAY_SLATE_TANK01_API_KEY=...`.
 
 ## Changed settings
 
@@ -124,5 +121,5 @@ it stops and names the replacement. It never prints the old value.
 | `nflverse_sync_interval_secs` default `0` (off) | `3600` (hourly) |
 | `mail_from` default `no-reply@example.com` | The SMTP username, if it is an email address |
 | `config.json`, `config.yaml` and other formats | `config.toml` only |
-| `.env` and `.env.example` | Environment variables or `_FILE`; SecretSpec for development |
+| `.env` and `.env.example` | Environment variables or `_FILE` |
 | NixOS `environmentFile` | `smtpPasswordFile` and `tank01ApiKeyFile`; see [Deploy with Nix](deploy-with-nix.md) |
