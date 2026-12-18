@@ -28,14 +28,10 @@
                 sqlx-cli
                 tailwindcss_4
                 just
-                secretspec # optional secrets for `just dev`; see secretspec.toml
                 bacon
                 cargo-deny
                 cargo-machete
                 cargo-outdated
-                cargo-edit
-                rust-analyzer
-                typos-lsp
                 uv # for datasette. replace with datasette pkg and update justfile call when upstream fixed
                 python3Packages.mkdocs-material # docs previewer/build, see justfile 'docs' recipes
               ]

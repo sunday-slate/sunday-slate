@@ -29,10 +29,11 @@ Docs are published from the source in [docs/](./docs)
 
 ## Development
 
-I set up my dev environment via a [nix flake](flake.nix). YMMV.
+The [Nix flake](flake.nix) provides a dev shell with the Rust toolchain and the
+project's build, database and docs tools. With Nix installed and flakes enabled:
 
 ```sh
-direnv allow        # enters the flake devshell
+nix develop         # enter the dev shell
 just db-migrate
 just dev            # or `just serve 3000` for no bacon TUI
 just docs           # serve the docs site at localhost:8000
@@ -40,6 +41,13 @@ just rustdoc        # build and open API docs for all workspace crates, without 
 ```
 
 `just --list` shows the useful commands.
+
+Both secrets are optional. Without `SUNDAY_SLATE_TANK01_API_KEY` the app runs on
+nflverse data, with live scoring, injury reports and Tank01 projections off. To
+work on those, export your own [Tank01](https://rapidapi.com/tank01/api/tank01-nfl-live-in-game-real-time-statistics-nfl)
+RapidAPI key as `SUNDAY_SLATE_TANK01_API_KEY` (or put it in a file named by
+`SUNDAY_SLATE_TANK01_API_KEY_FILE`) before `just dev`. The SMTP password works
+the same way. See [docs/configuration.md](docs/configuration.md#secrets).
 
 ## License
 

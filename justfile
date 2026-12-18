@@ -18,18 +18,18 @@ default:
     @just --list
 
 # Binds 0.0.0.0:3000 and prints the LAN URL so a phone on the local network can
-# reach it; an optional PORT moves the port, e.g. `just dev 4000`. Optional
-# secrets (secretspec.toml) come from your SecretSpec provider when one is set.
+# reach it; an optional PORT moves the port, e.g. `just dev 4000`. Secrets come
+# from the environment; see docs/configuration.md.
 #
 # Run the dev server and CSS watcher (bacon rebuilds on Rust/template changes).
 [group('dev')]
 dev PORT=env("SUNDAY_SLATE_PORT", ""):
-    @scripts/with-secrets.sh "just dev" scripts/dev.sh {{PORT}}
+    @scripts/dev.sh {{PORT}}
 
 # Run the server without bacon's TUI.
 [group('dev')]
 serve PORT=env("SUNDAY_SLATE_PORT", "3000"):
-    @scripts/with-secrets.sh "just serve" scripts/dev.sh {{PORT}} --no-bacon
+    @scripts/dev.sh {{PORT}} --no-bacon
 
 # One-shot stylesheet build (for CI / one-offs; dev and release builds do this automatically)
 [group('dev')]
