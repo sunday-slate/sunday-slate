@@ -6,6 +6,12 @@ pub enum NflDataError {
     #[error("github api returned status {status} for {url}")]
     GitHubApi { status: u16, url: String },
 
+    #[error(
+        "GitHub API rate limit reached (60 requests per hour without a token); \
+         the cached data is kept and the next refresh will try again"
+    )]
+    RateLimited,
+
     #[error("release {release_tag} has no usable asset named {name}")]
     MissingAsset { release_tag: String, name: String },
 

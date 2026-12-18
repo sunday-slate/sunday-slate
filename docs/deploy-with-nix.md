@@ -1,8 +1,8 @@
 # Deploy with Nix
 
-The flake provides a Sunday Slate package and NixOS service module for
-**x86-64 Linux only**. There is no project binary cache; expect an initial
-build from source.
+The flake provides a Sunday Slate package and a NixOS service module for
+**x86-64 Linux only**. There is no binary cache for the project, so the first
+build compiles from source.
 
 ## NixOS service
 
@@ -25,45 +25,68 @@ Then import and enable the module:
       base_url = "https://slate.example.com";
       # bind_addr = "0.0.0.0:3000"; # if serving without a local reverse proxy
     };
-    # environmentFile = "/run/secrets/sunday-slate";
+    # Optional secrets, for example sops-nix paths:
+    # smtpPasswordFile = config.sops.secrets."sunday-slate/smtp-password".path;
+    # tank01ApiKeyFile = config.sops.secrets."sunday-slate/tank01-api-key".path;
   };
 }
 ```
 
-The service runs as `sunday-slate` in `/var/lib/sunday-slate`. Databases and
-media use the application's default `./storage` paths beneath that directory.
-Migrations run at startup. The Sunday Slate database and FanDuel source archive
-are durable data and should both be included in backups. The nflverse database
-is a rebuildable cache; it can be recreated without affecting either durable
-store. The default bind address is `127.0.0.1:3000`;
-configure a reverse proxy or host firewall separately if exposing the service.
+The service runs as the `sunday-slate` user in `/var/lib/sunday-slate`, so
+databases and media go in `/var/lib/sunday-slate/storage` (the default
+`storage_dir`). Migrations run at startup. Back up the storage folder as
+described in [Configuration](configuration.md#storage-folder); the nflverse
+cache can be rebuilt. The service listens on `127.0.0.1:3000` by default. To
+expose it, set up a reverse proxy or firewall rules separately.
 
-The module has four options: `enable`, `package`, `settings`, and
-`environmentFile`. `settings` uses the same snake_case names and structure as
-[config.toml.example](https://github.com/sunday-slate/sunday-slate/blob/main/config.toml.example).
-Omitted settings use application defaults.
+The module has five options: `enable`, `package`, `settings`,
+`smtpPasswordFile` and `tank01ApiKeyFile`. `settings` uses the same names and
+structure as
+[config.example.toml](https://github.com/sunday-slate/sunday-slate/blob/main/config.example.toml);
+[Configuration](configuration.md) lists every setting. Settings you leave out
+use the application defaults: NFL data refreshes hourly and the season follows
+the date.
 
 ## Secrets
 
-Do not put passwords or tokens in `settings`: generated configuration enters
-the world-readable Nix store. Instead, provision a root-owned, mode `0600`
-systemd environment file outside the store, using a secret manager or manual
-file creation. Set `environmentFile` to its absolute path as a **quoted
-string**, not a Nix path literal.
+Don't put passwords or keys in `settings`. Generated configuration ends up in
+the world-readable Nix store, and the module rejects them. Point
+`smtpPasswordFile` and `tank01ApiKeyFile` at files outside the store, such as
+sops-nix or agenix secret paths. Use **quoted strings** or `.path` values, not
+Nix path literals. Each file holds only the secret; one trailing newline is
+ignored.
 
-Example contents (use systemd environment-file quoting rules):
+systemd reads the files as root with `LoadCredential` and passes them to the
+service through `SUNDAY_SLATE_SMTP_PASSWORD_FILE` and
+`SUNDAY_SLATE_TANK01_API_KEY_FILE`, so the files can stay owned by root with
+mode `0400`.
 
-```sh
-SUNDAY_SLATE__SMTP__PASSWORD="replace-with-password"
-SUNDAY_SLATE__NFLVERSE_GITHUB_TOKEN="replace-with-token"
-SUNDAY_SLATE__TANK01_API_KEY="replace-with-key"
-```
+Set only the secrets you use. For SMTP, also set `smtp.host` and
+`smtp.username` in `settings`, and `smtp.port` if it isn't 587.
 
-Include only variables needed for the deployment. For SMTP, also provide
-`smtp.host`, `smtp.port`, and `smtp.username` in `settings`.
-Without SMTP, no email leaves the server: password reset and other messages
-are held in memory until restart, and only a signed-in admin can read them at
+Without SMTP, no email leaves the server. Password resets and other messages
+stay in memory until restart, and only a signed-in admin can read them at
 `/_dev/mail` to pass links on by hand.
+
+### Upgrading from `environmentFile`
+
+`environmentFile` has been removed, and evaluation fails if it is still set.
+
+1. Put each secret in its own file, set `smtpPasswordFile` and
+   `tank01ApiKeyFile`, and remove `environmentFile`.
+2. Remove `SUNDAY_SLATE__NFLVERSE_GITHUB_TOKEN`; no token is needed.
+3. Remove `database_url`, `media_dir` and the other `*_database_url` keys from
+   `settings`. If they used the default `./storage` paths, the data stays where
+   it is. If any pointed elsewhere, stop the service, back up, move the
+   databases and the `media` folder into one folder using the names in
+   [Configuration](configuration.md#storage-folder), and set `storage_dir` to
+   that folder before starting again.
+4. Remove `nflverse_sync_interval_secs` and `season` unless you want something
+   other than an hourly refresh and a season based on the date.
+5. If the environment file set `RUST_LOG`, set
+   `systemd.services.sunday-slate.environment.RUST_LOG` instead.
+
+[Changed settings](configuration.md#changed-settings) lists every rename.
 
 ## Build and verify
 
@@ -71,9 +94,9 @@ are held in memory until restart, and only a signed-in admin can read them at
 nix build github:sunday-slate/sunday-slate#sunday-slate
 ```
 
-CI builds the package and checks that the service module generates a systemd
-unit. It does not boot or verify a deployment. After enabling the service and
-running `nixos-rebuild switch`, check it on the target host:
+CI builds the package and checks that the module generates a systemd unit. It
+does not boot a deployment. After enabling the service and running
+`nixos-rebuild switch`, check it on the host:
 
 ```sh
 systemctl status sunday-slate
@@ -81,80 +104,78 @@ journalctl -u sunday-slate -n 50
 curl -fsSL http://127.0.0.1:3000/
 ```
 
-Adjust the URL if a different bind address is configured. Update the flake
-lock manually when needed; there is no scheduled update job.
+Change the URL if you set a different bind address. There is no scheduled
+update job, so update the flake lock yourself.
 
 ## Logging
 
-The service logs structured text to stdout, which systemd captures in the
-journal. ANSI escapes are disabled automatically when stdout is not a
-terminal, so `journalctl` output is plain text.
+The service logs structured text to stdout, and systemd stores it in the
+journal. Color codes are turned off when stdout is not a terminal, so
+`journalctl` shows plain text.
 
-`RUST_LOG` selects events. When it is unset or blank (empty or
-whitespace-only), the service uses:
+`RUST_LOG` chooses which events are logged. If it is unset, empty or only
+whitespace, the service uses:
 
 ```text
 warn,sunday_slate=info,nfl_data=info,nflverse_data=info,tank01_data=info,fanduel_data=info,utils=info
 ```
 
-A set `RUST_LOG` **replaces** that default; include the crate directives you
-still want. An invalid value stops startup with an error naming the filter,
-rather than silently dropping every event. `RUST_LOG` is read once at startup:
-change it in the systemd environment file and restart
-(`systemctl restart sunday-slate`). There is no runtime reload.
+Setting `RUST_LOG` **replaces** this default, so include any crate directives
+you still want. An invalid value stops startup with an error naming the filter.
+`RUST_LOG` is read only at startup: set
+`systemd.services.sunday-slate.environment.RUST_LOG`, rebuild, and run
+`systemctl restart sunday-slate`.
 
-### Request correlation
+### Request IDs
 
-Every HTTP request gets a generated UUID, an `http_request` span, and an
-`x-request-id` response header. When the filter suppresses INFO but still
-admits ERROR events, the span is recorded at ERROR level so surviving error
-events keep `request_id`, `method`, and `path`. The `request completed`
-summary is emitted as soon as response headers are ready — before the body
-streams — so `duration_ms`, `status`, `method`, and `path` describe time to
-headers, not time to the last body byte. Streaming (SSE) responses are
-summarized when they open. Body-stream failures are logged separately once
-they occur.
+Every HTTP request gets a UUID, an `http_request` span, and an `x-request-id`
+response header. If the filter hides INFO but allows ERROR, the span is
+recorded at ERROR level, so error events still include `request_id`, `method`
+and `path`.
 
-Correlate a response with its server-side log:
+The `request completed` event is logged when response headers are ready,
+before the body is sent. Its `duration_ms` is the time to headers, not to the
+last byte. Streaming (SSE) responses are logged when they open, and errors
+while sending a body are logged separately.
+
+To find the log for a response, search for its request ID:
 
 ```sh
 journalctl -u sunday-slate -o cat --grep='<request UUID>'
 ```
 
-Server errors return a generic `Internal server error` body; the cause stays
-in the correlated log event.
+Server errors return a generic `Internal server error` body. The cause is in
+the log event with the same ID.
 
-### Input diagnostics (opt-in)
+### Logging request input (opt-in)
 
-Debugging a malformed submission can enable bounded input capture by appending
-to `RUST_LOG`:
+To debug a malformed submission, add this to `RUST_LOG`:
 
 ```text
 ...,sunday_slate::http_input=debug
 ```
 
-This logs the request query string and, for `application/json`,
-`application/x-www-form-urlencoded`, and `application/*+json` bodies, the first
-8192 raw bytes (lossily decoded and escaped, with `truncated`/`complete`
-flags). Bytes reach handlers unchanged; capture is passive and never drains or
-parses the body. Multipart uploads log only filename, content type, and size
-from the upload handlers.
+This logs the query string and the first 8192 bytes of `application/json`,
+`application/x-www-form-urlencoded` and `application/*+json` bodies, escaped,
+with a `truncated` or `complete` flag. Logging does not change what handlers
+receive. For multipart uploads, it logs only the filename, content type and
+size.
 
-Never captured: headers, cookies, authorization values, response bodies, and
-the query/body of credential-bearing routes (`/login`, `/logout`,
-`/forgot-password`, `/reset-password`, `/setup`, `/invite`, `/invite/*`,
-`/__test/login/*`). The `/invites` commissioner view is not a credential route
-and remains eligible. Leave this target off in normal operation: form and JSON
-bodies can contain personal data.
+It never logs headers, cookies, authorization values, response bodies, or the
+query or body of routes that carry credentials: `/login`, `/logout`,
+`/forgot-password`, `/reset-password`, `/setup`, `/invite`, `/invite/*` and
+`/__test/login/*`. The commissioner's `/invites` page is not one of these, so
+it is logged. Form and JSON bodies can contain personal data, so leave this
+off in normal use.
 
 ### Background jobs
 
-Detached jobs (`background_job` spans for avatar fetches and nflverse syncs)
-log start, outcome, and duration. Snapshot updates log `snapshot published`
-only after the new snapshot is atomically visible, and `snapshot update failed`
-with the prior snapshot retained on failure.
+Background jobs (`background_job` spans for avatar fetches and nflverse syncs)
+log when they start, how they ended, and how long they took. Snapshot updates
+log `snapshot published` once the new snapshot is live, or
+`snapshot update failed` if the update fails and the previous snapshot stays
+in use.
 
-Production verification requires host access: check the effective
-`RUST_LOG`, restart only as authorized for the deployment, request a page, and
-confirm the journal event carries the same UUID as the response header.
-
+To check logging on a production host, confirm the effective `RUST_LOG`,
+restart the service if you are allowed to, load a page, and check that the
+journal event has the same UUID as the `x-request-id` response header.

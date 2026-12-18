@@ -11,8 +11,8 @@ if [[ ! "$PORT" =~ ^[0-9]+$ ]]; then
     exit 2
 fi
 
-if [[ -n "${SUNDAY_SLATE__BASE_URL:-}" ]]; then
-    BASE_URL="$SUNDAY_SLATE__BASE_URL"
+if [[ -n "${SUNDAY_SLATE_BASE_URL:-}" ]]; then
+    BASE_URL="$SUNDAY_SLATE_BASE_URL"
     LAN_IP=""
 elif [[ "${SUNDAY_SLATE_CONTAINER:-}" == "1" ]]; then
     BASE_URL="http://localhost:$PORT"
@@ -31,8 +31,8 @@ else
     )"
     BASE_URL="http://${LAN_IP:-localhost}:$PORT"
 fi
-export SUNDAY_SLATE__BIND_ADDR="0.0.0.0:$PORT"
-export SUNDAY_SLATE__BASE_URL="$BASE_URL"
+export SUNDAY_SLATE_BIND_ADDR="0.0.0.0:$PORT"
+export SUNDAY_SLATE_BASE_URL="$BASE_URL"
 # To the real terminal: bacon's TUI uses the alternate screen, so these lines
 # are what the terminal shows once bacon exits (and briefly before it starts).
 {

@@ -53,7 +53,7 @@ pub fn build(state: AppState, session_layer: sessions::Layer) -> Router {
         ))
         .layer(auth_layer);
 
-    let media_dir = state.config.media_dir.clone();
+    let media_dir = state.config.media_dir();
 
     // Static assets and the health probe, outside the session layer
     let app = Router::new()

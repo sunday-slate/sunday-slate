@@ -106,7 +106,6 @@ fn config(server: &MockServer, dir: &tempfile::TempDir) -> NflverseDataConfig {
     NflverseDataConfig {
         database_url: format!("sqlite://{}/nflverse-cache.db", dir.path().display()),
         earliest_season: 2025,
-        github_token: None,
         github_api_base: server.uri(),
     }
 }
@@ -244,6 +243,7 @@ async fn second_sync_with_same_updated_at_is_unchanged() {
     let nfl = NflverseData::connect(config(&server, &dir)).await.unwrap();
 
     nfl.sync().await.unwrap();
+    let before = server.received_requests().await.unwrap().len();
     let report = nfl.sync().await.unwrap();
 
     for d in &report.datasets {
@@ -254,6 +254,40 @@ async fn second_sync_with_same_updated_at_is_unchanged() {
             d.status
         );
     }
+    // One GitHub API listing per dataset and no downloads: hourly syncs stay far
+    // below the unauthenticated limit of 60 API requests per hour.
+    let requests = server.received_requests().await.unwrap();
+    assert!(requests[before..].iter().all(|r| {
+        r.url
+            .path()
+            .starts_with("/repos/nflverse/nflverse-data/releases/tags/")
+    }));
+    assert_eq!(requests.len() - before, TAGS.len());
+}
+
+#[tokio::test]
+async fn rate_limit_keeps_cached_data_and_stops_asking() {
+    let server = mock_nflverse(&fixtures()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let nfl = NflverseData::connect(config(&server, &dir)).await.unwrap();
+    nfl.sync().await.unwrap();
+    drop(server);
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(403).insert_header("x-ratelimit-remaining", "0"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let nfl = NflverseData::connect(config(&server, &dir)).await.unwrap();
+
+    let report = nfl.sync().await.unwrap();
+    assert!(report.datasets.iter().all(|d| matches!(
+        d.status,
+        DatasetStatus::Failed(nflverse_data::NflverseDataError::RateLimited)
+    )));
+    assert!(report.to_string().contains("GitHub API rate limit reached"));
+    assert_eq!(nfl.team_week_stats(week(2025, 1)).await.unwrap().len(), 2);
 }
 
 #[tokio::test]

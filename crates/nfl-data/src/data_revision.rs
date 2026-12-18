@@ -31,10 +31,9 @@ impl NflData {
 mod tests {
     use super::Dataset;
     use crate::{NflDataConfig, test::test_support::mock_nfl_with_schedule};
-    use utils::Secret;
     use wiremock::{
         Mock, MockServer, ResponseTemplate,
-        matchers::{header, method, path},
+        matchers::{method, path},
     };
 
     #[tokio::test]
@@ -81,7 +80,6 @@ mod tests {
                 .and(path(format!(
                     "/repos/nflverse/nflverse-data/releases/tags/{tag}"
                 )))
-                .and(header("authorization", "Bearer sentinel"))
                 .respond_with(response)
                 .mount(&server)
                 .await;
@@ -99,7 +97,6 @@ mod tests {
             database_url: "sqlite::memory:".into(),
             season: nfl_model::Season(2025),
             earliest_season: 2025,
-            github_token: Some(Secret::new("sentinel")),
             github_api_base: server.uri(),
             refresh_interval: None,
             tank01: None,

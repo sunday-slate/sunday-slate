@@ -64,3 +64,21 @@ pub(crate) async fn record(
     .await?;
     Ok(())
 }
+
+pub(crate) async fn record_check(conn: &mut SqliteConnection) -> Result<(), NflDataError> {
+    sqlx::query(
+        "INSERT INTO sync_check (id, checked_at) VALUES (1, datetime('now', 'subsec'))
+         ON CONFLICT (id) DO UPDATE SET checked_at = excluded.checked_at",
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn last_check(pool: &SqlitePool) -> Result<Option<OffsetDateTime>, NflDataError> {
+    Ok(sqlx::query_scalar(
+        "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', checked_at) FROM sync_check WHERE id = 1",
+    )
+    .fetch_optional(pool)
+    .await?)
+}

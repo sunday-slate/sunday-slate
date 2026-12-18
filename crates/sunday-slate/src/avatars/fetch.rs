@@ -205,7 +205,7 @@ async fn save_avatar(
         .map(|row| row.id);
     media::save_png(
         conn,
-        &state.config.media_dir,
+        &state.config.media_dir(),
         existing,
         Some(path),
         &processed.png,
@@ -404,7 +404,7 @@ mod tests {
         .expect("team media");
         assert_eq!((team_media.width, team_media.height), (128, 256));
         assert_eq!(team_media.path, "logos/KC.png");
-        assert!(state.config.media_dir.join(&team_media.path).is_file());
+        assert!(state.config.media_dir().join(&team_media.path).is_file());
     }
 
     #[tokio::test]
@@ -441,7 +441,7 @@ mod tests {
             .expect("media")
             .expect("row");
         assert_eq!((media.width, media.height), (64, 64));
-        assert!(state.config.media_dir.join(&media.path).is_file());
+        assert!(state.config.media_dir().join(&media.path).is_file());
     }
 
     #[tokio::test]
@@ -517,7 +517,7 @@ mod tests {
             .expect("media count");
         assert_eq!(media_count, 1);
         assert!(
-            std::fs::read_dir(&state.config.media_dir)
+            std::fs::read_dir(state.config.media_dir())
                 .expect("media directory")
                 .next()
                 .is_none()
@@ -724,7 +724,7 @@ mod tests {
             .expect("reused row");
         assert_eq!((media.width, media.height), (128, 256));
         assert_eq!(media.path, "headshots/00-NEW.png");
-        let bytes = std::fs::read(state.config.media_dir.join(&media.path)).expect("saved png");
+        let bytes = std::fs::read(state.config.media_dir().join(&media.path)).expect("saved png");
         let image = image::load_from_memory(&bytes).expect("a decodable png");
         assert_eq!((image.width(), image.height()), (128, 256));
         assert_eq!(
@@ -833,7 +833,7 @@ mod tests {
         link_teams(&app.pool, None).await;
 
         // a file at the media dir fails every write
-        let media_dir = app.state.config.media_dir.clone();
+        let media_dir = app.state.config.media_dir();
         std::fs::remove_dir_all(&media_dir).expect("remove media dir");
         std::fs::write(&media_dir, b"not a directory").expect("replace media dir");
 

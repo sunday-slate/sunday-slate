@@ -265,10 +265,10 @@ pub async fn update_logo(
 ) -> Result<Response, AppError> {
     match LogoSubmission::parse(mp).await? {
         LogoSubmission::Upload(bytes) => {
-            logo::upload_logo(&state.db, &state.config.media_dir, &team, &bytes).await?;
+            logo::upload_logo(&state.db, &state.config.media_dir(), &team, &bytes).await?;
         }
         LogoSubmission::Remove => {
-            logo::remove_logo(&state.db, &state.config.media_dir, &team).await?;
+            logo::remove_logo(&state.db, &state.config.media_dir(), &team).await?;
         }
     }
     Ok(redirect(is_htmx, format!("/teams/{}", team.id)))

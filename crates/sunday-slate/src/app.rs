@@ -20,26 +20,33 @@ impl App {
     }
 
     pub async fn build_with_mailer(config: Config, mailer: Mailer) -> anyhow::Result<Self> {
-        let db = Db::open(&config.database_url)
-            .await
-            .context("opening the application database")?;
-        std::fs::create_dir_all(&config.media_dir).with_context(|| {
+        create_private_dir(&config.storage_dir).with_context(|| {
             format!(
-                "creating the media directory {}",
-                config.media_dir.display()
+                "creating the storage directory {}",
+                config.storage_dir.display()
             )
         })?;
+        tracing::info!(
+            storage_dir = %config.storage_dir.display(),
+            season = config.season,
+            "starting"
+        );
+        let media_dir = config.media_dir();
+        std::fs::create_dir_all(&media_dir)
+            .with_context(|| format!("creating the media directory {}", media_dir.display()))?;
+        let db = Db::open(&config.database_url())
+            .await
+            .context("opening the application database")?;
         let (session_layer, sessions) = sessions::layer(&config)
             .await
             .context("opening the session store")?;
 
         let nfl = Arc::new(
             nfl_data::NflData::connect(nfl_data::NflDataConfig {
-                nflverse_database_url: config.nflverse_database_url.clone(),
-                fanduel_database_url: config.fanduel_database_url.clone(),
-                database_url: config.nfl_data_database_url.clone(),
+                nflverse_database_url: config.nflverse_database_url(),
+                fanduel_database_url: config.fanduel_database_url(),
+                database_url: config.nfl_data_database_url(),
                 season: nfl_model::Season(config.season),
-                github_token: config.nflverse_github_token.clone(),
                 refresh_interval: config.nflverse_sync_interval(),
                 tank01: config
                     .tank01_api_key
@@ -126,6 +133,16 @@ impl App {
     }
 }
 
+/// Creates `dir` readable only by its owner when it is missing; an existing
+/// directory keeps the permissions its owner chose.
+fn create_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)
+}
+
 /// Logs a panic escaping a supervised task while it unwinds.
 struct TaskExitGuard {
     task: &'static str,
@@ -188,13 +205,11 @@ mod tests {
     use crate::tests::TestApp;
 
     #[tokio::test]
-    async fn host_configuration_preserves_refresh_cadence() {
+    async fn build_creates_private_storage_and_preserves_refresh_cadence() {
         let fixture = TestApp::new().await;
         let dir = tempfile::tempdir().unwrap();
         let mut config = (*fixture.state.config).clone();
-        config.database_url = format!("sqlite://{}/app.db", dir.path().display());
-        config.nflverse_database_url = format!("sqlite://{}/nflverse.db", dir.path().display());
-        config.media_dir = dir.path().join("media");
+        config.storage_dir = dir.path().join("storage");
         config.nflverse_sync_interval_secs = 3600;
 
         let app = App::build_with_mailer(
@@ -203,6 +218,23 @@ mod tests {
         )
         .await
         .unwrap();
+        let storage = dir.path().join("storage");
+        for file in [
+            "sunday-slate.db",
+            "sunday-slate-sessions.db",
+            "nflverse-cache.db",
+            "fanduel-data.db",
+            "nfl-data.db",
+        ] {
+            assert!(storage.join(file).is_file(), "{file}");
+        }
+        assert!(storage.join("media").is_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&storage).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
         let router = Router::new().nest(
             "/nfl-data-admin",
             nfl_data::admin_router::<()>(

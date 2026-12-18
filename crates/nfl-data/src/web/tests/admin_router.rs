@@ -28,7 +28,6 @@ async fn server() -> (TestServer, MockServer) {
             .await;
     }
     let nfl = NflData::connect(NflDataConfig {
-        github_token: None,
         nflverse_database_url: "sqlite::memory:".into(),
         fanduel_database_url: "sqlite::memory:".into(),
         database_url: "sqlite::memory:".into(),
@@ -95,7 +94,6 @@ async fn nflverse_setup_errors_are_generic_500_responses() {
         database_url: "sqlite::memory:".into(),
         season: Season(2025),
         earliest_season: nflverse_data::NflverseDataConfig::default().earliest_season,
-        github_token: None,
         github_api_base: upstream.uri(),
         refresh_interval: None,
         tank01: None,
@@ -171,7 +169,6 @@ async fn nflverse_post_and_scheduled_refresh_are_single_flight() {
     let interval = Duration::from_millis(60);
     let nfl = Arc::new(
         NflData::connect(NflDataConfig {
-            github_token: None,
             nflverse_database_url: "sqlite::memory:".into(),
             fanduel_database_url: "sqlite::memory:".into(),
             database_url: "sqlite::memory:".into(),

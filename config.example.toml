@@ -1,0 +1,19 @@
+# Copy to config.toml. Every setting is optional except base_url on a real server.
+# Environment variables (SUNDAY_SLATE_BASE_URL, ...) override this file.
+# Details: docs/configuration.md
+
+base_url = "https://slate.example.com"
+
+# Email. Without smtp.host, admins read outgoing mail at /_dev/mail.
+# The password goes in SUNDAY_SLATE_SMTP_PASSWORD, not here.
+# smtp.host = "smtp.example.com"
+# smtp.port = 587
+# smtp.username = "slate@example.com"
+# mail_from = "Sunday Slate <slate@example.com>"
+
+# Live scoring: set SUNDAY_SLATE_TANK01_API_KEY.
+
+# bind_addr = "127.0.0.1:3000"
+# storage_dir = "./storage"
+# season = 2026
+# nflverse_sync_interval_secs = 3600

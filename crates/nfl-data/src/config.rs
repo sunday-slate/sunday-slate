@@ -1,7 +1,5 @@
 use std::time::Duration;
 
-use utils::Secret;
-
 #[derive(Debug, Clone)]
 pub struct NflDataConfig {
     pub nflverse_database_url: String,
@@ -12,7 +10,6 @@ pub struct NflDataConfig {
     pub season: nfl_model::Season,
     /// Datasets fetch seasons >= this.
     pub earliest_season: u16,
-    pub github_token: Option<Secret>,
     pub github_api_base: String,
     /// Background refresh cadence; `None` disables it.
     pub refresh_interval: Option<Duration>,
@@ -34,7 +31,6 @@ impl From<NflDataConfig> for nflverse_data::NflverseDataConfig {
         Self {
             database_url: config.nflverse_database_url,
             earliest_season: config.earliest_season,
-            github_token: config.github_token,
             github_api_base: config.github_api_base,
         }
     }
@@ -49,7 +45,6 @@ impl Default for NflDataConfig {
             database_url: "sqlite://./storage/nfl-data.db".to_owned(),
             season: nfl_model::Season::default(),
             earliest_season: config.earliest_season,
-            github_token: config.github_token,
             github_api_base: config.github_api_base,
             refresh_interval: None,
             tank01: None,
@@ -63,7 +58,6 @@ impl Default for NflDataConfig {
 #[cfg(test)]
 mod tests {
     use super::NflDataConfig;
-    use utils::Secret;
 
     #[test]
     fn config_defaults_to_manual_refresh() {
@@ -89,7 +83,6 @@ mod tests {
             database_url: "sqlite://nfl-data.db".into(),
             season: nfl_model::Season(2025),
             earliest_season: 2020,
-            github_token: Some(Secret::new("sentinel")),
             github_api_base: "https://api.example.test".into(),
             refresh_interval: Some(std::time::Duration::from_secs(30)),
             tank01: None,
@@ -100,7 +93,6 @@ mod tests {
         .into();
         assert_eq!(nflverse.database_url, "sqlite://cache.db");
         assert_eq!(nflverse.earliest_season, 2020);
-        assert_eq!(nflverse.github_token.unwrap().expose(), "sentinel");
         assert_eq!(nflverse.github_api_base, "https://api.example.test");
     }
 }
