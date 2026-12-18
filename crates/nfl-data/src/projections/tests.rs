@@ -222,6 +222,10 @@ mod backfill {
         season: Season(2025),
         week: Week(14),
     };
+    const FILLS: SeasonWeek = SeasonWeek {
+        season: Season(2026),
+        week: Week(2),
+    };
     const STORED: SeasonWeek = SeasonWeek {
         season: Season(2026),
         week: Week(3),
@@ -286,13 +290,14 @@ mod backfill {
     }
 
     #[tokio::test]
-    async fn missing_weeks_are_fetched_once_and_stored_weeks_never() {
+    async fn missing_weeks_of_the_season_are_fetched_once_and_stored_weeks_never() {
         let server = MockServer::start().await;
-        respond(&server, PAST_SEASON, body(PAST_SEASON, "100"), 1).await;
+        respond(&server, FILLS, body(FILLS, "100"), 1).await;
+        respond(&server, PAST_SEASON, body(PAST_SEASON, "100"), 0).await;
         respond(&server, STORED, body(STORED, "50"), 0).await;
         let no_rows = json!({"body": {"playerProjections": {}, "teamDefenseProjections": {}}});
         respond(&server, EMPTY, no_rows, 1).await;
-        let nfl = handle(&server, &[PAST_SEASON, STORED, EMPTY]).await;
+        let nfl = handle(&server, &[PAST_SEASON, FILLS, STORED, EMPTY]).await;
         let stored = ProjectionUpdate {
             subject: mack(),
             points: 1.0,
@@ -311,19 +316,16 @@ mod backfill {
             },
             "a week Tank01 has no rows for still counts as fetched"
         );
-        let season_2025 = projections::for_season(nfl.store.reader(), Season(2025))
+        let season = projections::for_season(nfl.store.reader(), Season(2026))
             .await
             .unwrap();
         assert_eq!(
-            season_2025.get(&(PAST_SEASON, mack())),
+            season.get(&(FILLS, mack())),
             Some(&10.0),
-            "a past season's week fills"
+            "a missing week fills"
         );
-        let season_2026 = projections::for_season(nfl.store.reader(), Season(2026))
-            .await
-            .unwrap();
         assert_eq!(
-            season_2026.get(&(STORED, mack())),
+            season.get(&(STORED, mack())),
             Some(&1.0),
             "a week with rows is never refetched"
         );
@@ -370,8 +372,8 @@ mod backfill {
     #[tokio::test]
     async fn the_admin_action_fills_missing_weeks() {
         let server = MockServer::start().await;
-        respond(&server, PAST_SEASON, body(PAST_SEASON, "100"), 1).await;
-        let nfl = std::sync::Arc::new(handle(&server, &[PAST_SEASON]).await);
+        respond(&server, FILLS, body(FILLS, "100"), 1).await;
+        let nfl = std::sync::Arc::new(handle(&server, &[PAST_SEASON, FILLS]).await);
         let admin = axum_test::TestServer::new(axum::Router::new().nest(
             "/nfl-data-admin",
             crate::web::router::<()>(

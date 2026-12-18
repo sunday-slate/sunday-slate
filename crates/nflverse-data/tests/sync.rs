@@ -105,7 +105,7 @@ async fn mock_nflverse(assets: &[FakeAsset]) -> MockServer {
 fn config(server: &MockServer, dir: &tempfile::TempDir) -> NflverseDataConfig {
     NflverseDataConfig {
         database_url: format!("sqlite://{}/nflverse-cache.db", dir.path().display()),
-        earliest_season: 2025,
+        season: Season(2025),
         github_api_base: server.uri(),
     }
 }
@@ -172,7 +172,7 @@ async fn fresh_sync_populates_every_dataset() {
     let report = nfl.sync().await.unwrap();
     assert_all_updated(&report);
 
-    // Games: 1999 and 2024 rows filtered out; kickoff in UTC; SB mapped to Post.
+    // Games: other seasons' rows filtered out; kickoff in UTC; SB mapped to Post.
     let games = nfl.games(Season(2025)).await.unwrap();
     assert_eq!(games.len(), 3);
     let sf_la = games.iter().find(|g| g.game_id == "2025_05_SF_LA").unwrap();
@@ -378,73 +378,13 @@ async fn failing_dataset_is_isolated_and_keeps_previous_data() {
 }
 
 #[tokio::test]
-async fn one_bad_season_does_not_block_other_seasons_in_the_same_dataset() {
-    // Two seasons in the window for a per-season dataset (weekly rosters):
-    // 2024's asset is malformed and fails to parse, 2025's asset is valid.
-    // Before the fix, the ascending-season loop tried 2024 first, hit `?`, and
-    // aborted before ever attempting 2025 — so 2025's perfectly good data
-    // never got stored. After the fix, both assets are attempted, so 2025's
-    // weekly roster is stored even though the dataset is reported Failed
-    // overall.
+async fn sync_event_keeps_sibling_commits_despite_failed_dataset() {
     let mut assets = fixtures();
-    assets.push(FakeAsset {
-        tag: "weekly_rosters",
-        name: "roster_weekly_2024.csv",
-        updated_at: "2026-06-19T00:00:00Z",
-        body: malformed_body(),
-    });
-    let server = mock_nflverse(&assets).await;
-    let dir = tempfile::tempdir().unwrap();
-    let nfl = NflverseData::connect(NflverseDataConfig {
-        earliest_season: 2024,
-        ..config(&server, &dir)
-    })
-    .await
-    .unwrap();
-
-    let report = nfl.sync().await.unwrap();
-    assert!(!report.all_ok());
-    for d in &report.datasets {
-        match d.dataset.name() {
-            "weekly_rosters" => assert!(
-                matches!(d.status, DatasetStatus::Failed(_)),
-                "expected weekly_rosters Failed, got {:?}",
-                d.status
-            ),
-            name => assert!(
-                matches!(d.status, DatasetStatus::Updated { .. }),
-                "expected {name} updated, got {:?}",
-                d.status
-            ),
-        }
-    }
-
-    // The good 2025 season was still attempted and stored, despite the
-    // dataset-level status being Failed because of the bad 2024 asset.
-    let min_13 = nfl
-        .weekly_roster(week(2025, 13), &TeamAbbr::MIN)
-        .await
-        .unwrap();
-    assert_eq!(min_13.len(), 1);
-    assert_eq!(min_13[0].full_name, "Adam Thielen");
-}
-
-#[tokio::test]
-async fn sync_event_reports_commits_despite_failed_dataset() {
-    // The 2025 stats asset is malformed and fails while the 2026 one commits:
-    // the dataset is Failed, yet the 2026 commit still reaches the event.
-    let mut assets = fixtures();
-    assets.push(FakeAsset {
-        tag: "stats_player",
-        name: "stats_player_week_2026.csv",
-        updated_at: "2026-01-20T00:00:00Z",
-        body: include_bytes!("fixtures/stats_player_week_2026.csv").to_vec(),
-    });
-    let stats_2025 = assets
+    let stats = assets
         .iter_mut()
         .find(|a| a.name == "stats_player_week_2025.csv")
         .unwrap();
-    stats_2025.body = malformed_body();
+    stats.body = malformed_body();
     let server = mock_nflverse(&assets).await;
     let dir = tempfile::tempdir().unwrap();
     let (nfl, mut events) = connect_with_events(config(&server, &dir)).await;
@@ -453,23 +393,6 @@ async fn sync_event_reports_commits_despite_failed_dataset() {
     let event = events.try_recv().expect("one completion event per sync");
 
     assert!(!event.all_ok);
-    assert!(
-        event.updates.contains(&AssetUpdate {
-            dataset: Dataset::PlayerWeekStats,
-            season: Some(Season(2026)),
-        }),
-        "the committing 2026 asset must be reported despite the failed dataset: {:?}",
-        event.updates
-    );
-    assert!(
-        !event.updates.contains(&AssetUpdate {
-            dataset: Dataset::PlayerWeekStats,
-            season: Some(Season(2025)),
-        }),
-        "the failed 2025 asset must not be reported: {:?}",
-        event.updates
-    );
-    // The failed dataset did not erase its siblings' updates.
     assert_updates(
         &event,
         &[
@@ -489,44 +412,23 @@ async fn sync_event_reports_commits_despite_failed_dataset() {
                 dataset: Dataset::Pbp,
                 season: Some(Season(2025)),
             },
-            AssetUpdate {
-                dataset: Dataset::PlayerWeekStats,
-                season: Some(Season(2026)),
-            },
         ],
     );
-
     let stats_report = dataset_report(&report, Dataset::PlayerWeekStats);
     assert!(
         matches!(stats_report.status, DatasetStatus::Failed(_)),
         "expected player_week_stats failed, got {:?}",
         stats_report.status
     );
-
-    // The committed 2026 rows are stored.
-    let stored_2026_stats = nfl.player_week_stats(week(2026, 1)).await.unwrap();
-    assert!(!stored_2026_stats.is_empty());
     assert!(events.try_recv().is_err(), "exactly one event per sync");
 }
 
 #[tokio::test]
 async fn sync_event_reports_unchanged_completion() {
-    // A 2024 roster asset joins the 2025 fixtures: each historical import
-    // reports its own year, shared datasets report none.
-    let mut assets = fixtures();
-    assets.push(FakeAsset {
-        tag: "weekly_rosters",
-        name: "roster_weekly_2024.csv",
-        updated_at: "2026-06-19T00:00:00Z",
-        body: include_bytes!("fixtures/roster_weekly_2024.csv").to_vec(),
-    });
-    let server = mock_nflverse(&assets).await;
+    // Per-season imports report their season, shared datasets report none.
+    let server = mock_nflverse(&fixtures()).await;
     let dir = tempfile::tempdir().unwrap();
-    let (nfl, mut events) = connect_with_events(NflverseDataConfig {
-        earliest_season: 2024,
-        ..config(&server, &dir)
-    })
-    .await;
+    let (nfl, mut events) = connect_with_events(config(&server, &dir)).await;
 
     let report = nfl.sync().await.unwrap();
     assert_all_updated(&report);
@@ -542,10 +444,6 @@ async fn sync_event_reports_unchanged_completion() {
             AssetUpdate {
                 dataset: Dataset::Players,
                 season: None,
-            },
-            AssetUpdate {
-                dataset: Dataset::WeeklyRosters,
-                season: Some(Season(2024)),
             },
             AssetUpdate {
                 dataset: Dataset::WeeklyRosters,
@@ -733,4 +631,105 @@ async fn sync_notify_channel_keeps_success_only_semantics() {
         notify.try_recv().is_err(),
         "partial failures must not notify the legacy channel"
     );
+}
+
+#[tokio::test]
+async fn sync_keeps_only_the_configured_season() {
+    // 2026 has player stats upstream but no rosters, pbp or games.
+    let mut assets = fixtures();
+    assets.push(FakeAsset {
+        tag: "stats_player",
+        name: "stats_player_week_2026.csv",
+        updated_at: "2026-01-20T00:00:00Z",
+        body: include_bytes!("fixtures/stats_player_week_2026.csv").to_vec(),
+    });
+    let server = mock_nflverse(&assets).await;
+    let dir = tempfile::tempdir().unwrap();
+    let config_2025 = config(&server, &dir);
+    let nfl = NflverseData::connect(config_2025.clone()).await.unwrap();
+    assert_all_updated(&nfl.sync().await.unwrap());
+    let pool = sqlx::SqlitePool::connect(&config_2025.database_url)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE games SET kickoff_override = 1 WHERE game_id = '2025_05_SF_LA'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    drop(nfl);
+
+    let nfl = NflverseData::connect(NflverseDataConfig {
+        season: Season(2026),
+        ..config_2025.clone()
+    })
+    .await
+    .unwrap();
+    let report = nfl.sync().await.unwrap();
+    for (dataset, missing) in [
+        (Dataset::Schedules, "no games for the 2026 season"),
+        (Dataset::WeeklyRosters, "roster_weekly_2026.csv"),
+        (Dataset::Pbp, "play_by_play_2026.csv"),
+    ] {
+        let status = &dataset_report(&report, dataset).status;
+        assert!(
+            matches!(status, DatasetStatus::Failed(e) if e.to_string().contains(missing)),
+            "expected {} to fail for want of 2026 data, got {status:?}",
+            dataset.name()
+        );
+    }
+    assert!(
+        !nfl.player_week_stats(week(2026, 1))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        nfl.player_week_stats(week(2025, 1))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(nfl.team_week_stats(week(2025, 1)).await.unwrap().is_empty());
+    assert!(
+        nfl.weekly_roster(week(2025, 13), &TeamAbbr::MIN)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let games: Vec<_> = nfl
+        .games(Season(2025))
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|g| g.game_id)
+        .collect();
+    assert_eq!(
+        games,
+        ["2025_05_SF_LA"],
+        "only the kickoff override is kept"
+    );
+    let wal = dir.path().join("nflverse-cache.db-wal");
+    assert_eq!(
+        std::fs::metadata(wal).unwrap().len(),
+        0,
+        "compaction leaves no WAL behind"
+    );
+    drop(nfl);
+
+    // The pruned assets were forgotten, so switching back downloads them again.
+    let nfl = NflverseData::connect(config_2025).await.unwrap();
+    let report = nfl.sync().await.unwrap();
+    for dataset in [
+        Dataset::Schedules,
+        Dataset::WeeklyRosters,
+        Dataset::PlayerWeekStats,
+        Dataset::Pbp,
+    ] {
+        let status = &dataset_report(&report, dataset).status;
+        assert!(
+            matches!(status, DatasetStatus::Updated { .. }),
+            "expected {} downloaded again, got {status:?}",
+            dataset.name()
+        );
+    }
 }

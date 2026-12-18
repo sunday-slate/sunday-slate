@@ -16,6 +16,7 @@ use sqlx::{
 };
 
 use crate::error::NflDataError;
+use crate::model::{Dataset, Season};
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
@@ -67,6 +68,16 @@ impl Store {
         })
     }
 
+    /// Rebuilds the file, then truncates the WAL, which VACUUM fills with a
+    /// copy of the whole database.
+    pub(crate) async fn compact(&self) -> Result<(), NflDataError> {
+        sqlx::query("VACUUM").execute(&self.write).await?;
+        sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+            .execute(&self.write)
+            .await?;
+        Ok(())
+    }
+
     pub(crate) fn reader(&self) -> &SqlitePool {
         &self.read
     }
@@ -90,4 +101,52 @@ impl Store {
             }
         }
     }
+}
+
+/// Deletes every other season's rows, keeping games with a kickoff override,
+/// and forgets their assets so a later sync downloads them again. Returns the
+/// number of rows deleted.
+pub(crate) async fn prune_other_seasons(
+    conn: &mut SqliteConnection,
+    season: Season,
+) -> Result<u64, NflDataError> {
+    let games = sqlx::query("DELETE FROM games WHERE season != ? AND NOT kickoff_override")
+        .bind(season)
+        .execute(&mut *conn)
+        .await?
+        .rows_affected();
+    // games.csv holds every season, so it must be read again for a new one.
+    // Kickoff overrides alone, which a migration seeds, are no import.
+    sqlx::query(
+        "DELETE FROM sync_state WHERE release_tag = ?
+           AND NOT EXISTS (SELECT 1 FROM games WHERE season = ? AND NOT kickoff_override)",
+    )
+    .bind(Dataset::Schedules.release_tag())
+    .bind(season)
+    .execute(&mut *conn)
+    .await?;
+    let mut pruned = games;
+    for delete in [
+        "DELETE FROM player_week_stats WHERE season != ?",
+        "DELETE FROM team_week_stats WHERE season != ?",
+        "DELETE FROM weekly_roster_entries WHERE season != ?",
+    ] {
+        pruned += sqlx::query(delete)
+            .bind(season)
+            .execute(&mut *conn)
+            .await?
+            .rows_affected();
+    }
+    for dataset in [
+        Dataset::WeeklyRosters,
+        Dataset::PlayerWeekStats,
+        Dataset::Pbp,
+    ] {
+        sqlx::query("DELETE FROM sync_state WHERE release_tag = ? AND asset_name NOT GLOB ?")
+            .bind(dataset.release_tag())
+            .bind(format!("*_{season}.csv*"))
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(pruned)
 }

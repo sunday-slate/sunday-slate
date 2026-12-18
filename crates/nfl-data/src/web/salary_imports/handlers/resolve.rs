@@ -17,7 +17,7 @@ pub async fn resolve(
     Path((encoded, fd_player_id)): Path<(u32, u32)>,
     axum::Form(form): axum::Form<ResolveForm>,
 ) -> Result<impl IntoResponse, SalaryAdminError> {
-    let season_week = crate::SeasonWeek::decode(encoded).ok_or(SalaryAdminError::NotFound)?;
+    let season_week = super::route_week(&state, encoded)?;
     let identities = state
         .nfl
         .identify(&[nfl_model::NflPlayerId(form.gsis_player_id.clone())])

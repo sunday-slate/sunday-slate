@@ -141,8 +141,7 @@ pub(crate) async fn for_team_week(
 }
 
 /// The most recent roster entry for one player, or None. Used to name a player
-/// the `players` table does not carry — 144 of 2025's 3,133 rostered players
-/// are absent from it.
+/// the `players` table does not carry.
 pub(crate) async fn by_gsis(
     pool: &SqlitePool,
     gsis_id: &str,

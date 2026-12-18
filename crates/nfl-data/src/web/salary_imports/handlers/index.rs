@@ -52,6 +52,7 @@ async fn salary_week_summaries(
 
     Ok(summaries
         .into_iter()
+        .filter(|summary| summary.season_week.season == state.config.season)
         .map(|summary| {
             (
                 summary.season_week,

@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::io::Read;
 
 use crate::client::{GithubClient, Release, ReleaseAsset};
@@ -22,6 +21,9 @@ pub(crate) async fn run(
     config: &NflDataConfig,
 ) -> Result<SyncOutcome, NflDataError> {
     let client = GithubClient::new(config.github_api_base.clone())?;
+    let pruned = store
+        .write_tx(async |conn| store::prune_other_seasons(conn, config.season).await)
+        .await?;
     let mut updates = Vec::new();
     let mut datasets = Vec::with_capacity(Dataset::ALL.len());
     for dataset in Dataset::ALL {
@@ -43,6 +45,13 @@ pub(crate) async fn run(
             .write_tx(async |conn| sync_state::record_check(conn).await)
             .await?;
     }
+    // Deleting rows only frees pages; the file shrinks once it is rebuilt. A
+    // failure must not hide the commits above from the sync event.
+    if pruned != 0
+        && let Err(error) = store.compact().await
+    {
+        tracing::warn!(%error, "compacting the cache after pruning failed");
+    }
     Ok(SyncOutcome {
         report: SyncReport { datasets },
         updates,
@@ -58,69 +67,28 @@ async fn sync_dataset(
 ) -> Result<DatasetStatus, NflDataError> {
     let tag = dataset.release_tag();
     let release = client.release(tag).await?;
-    let selected = select_assets(dataset, &release, config.earliest_season)?;
-
-    let mut updated_assets = 0u32;
-    let mut total_rows = 0u64;
-    let mut first_error: Option<NflDataError> = None;
-    for SelectedAsset { asset, season } in selected {
-        match sync_one_asset(store, client, config, dataset, asset, season, tag).await {
-            Ok(Some(rows)) => {
-                updated_assets += 1;
-                total_rows += rows;
+    let SelectedAsset { asset, season } = select_asset(dataset, &release, config.season)?;
+    Ok(
+        match sync_one_asset(store, client, config, dataset, asset, tag).await? {
+            Some(rows) => {
                 // Recorded only after the asset's transaction committed.
-                updates.push(AssetUpdate {
-                    dataset,
-                    season: season.map(Season),
-                });
+                updates.push(AssetUpdate { dataset, season });
+                DatasetStatus::Updated { assets: 1, rows }
             }
-            Ok(None) => {}
-            Err(error) => {
-                tracing::warn!(
-                    dataset = dataset.name(),
-                    asset = %asset.name,
-                    %error,
-                    "asset sync failed; continuing with remaining assets in this dataset"
-                );
-                if first_error.is_none() {
-                    first_error = Some(error);
-                }
-            }
-        }
-    }
-
-    if let Some(error) = first_error {
-        tracing::warn!(
-            dataset = dataset.name(),
-            updated_assets,
-            total_rows,
-            "dataset sync partially failed: {updated_assets} asset(s) updated ({total_rows} rows) before the failure"
-        );
-        return Ok(DatasetStatus::Failed(error));
-    }
-
-    Ok(if updated_assets == 0 {
-        DatasetStatus::Unchanged
-    } else {
-        DatasetStatus::Updated {
-            assets: updated_assets,
-            rows: total_rows,
-        }
-    })
+            None => DatasetStatus::Unchanged,
+        },
+    )
 }
 
 /// Downloads, parses and stores a single asset. Returns `Ok(None)` when the
 /// asset was already current (skipped), `Ok(Some(rows))` on a successful
-/// store, or `Err` on any failure. Errors here are per-asset — the caller
-/// isolates them so one bad season doesn't block the others in the same
-/// dataset.
+/// store, or `Err` on any failure.
 async fn sync_one_asset(
     store: &Store,
     client: &GithubClient,
     config: &NflDataConfig,
     dataset: Dataset,
     asset: &ReleaseAsset,
-    season: Option<u16>,
     tag: &str,
 ) -> Result<Option<u64>, NflDataError> {
     if sync_state::is_current(store.reader(), tag, &asset.name, &asset.updated_at).await? {
@@ -135,7 +103,13 @@ async fn sync_one_asset(
     };
     let rows = match dataset {
         Dataset::Schedules => {
-            let games = ingest::schedules::parse(&asset.name, &bytes, config.earliest_season)?;
+            let games = ingest::schedules::parse(&asset.name, &bytes, config.season)?;
+            if games.is_empty() {
+                return Err(NflDataError::NoSeasonGames {
+                    asset: asset.name.clone(),
+                    season: config.season,
+                });
+            }
             store::games::replace(store, &synced, &games).await?
         }
         Dataset::Players => {
@@ -144,18 +118,15 @@ async fn sync_one_asset(
         }
         Dataset::WeeklyRosters => {
             let entries = ingest::weekly_rosters::parse(&asset.name, &bytes)?;
-            let season = season.expect("per-season datasets always carry a season");
-            store::weekly_rosters::replace(store, &synced, Season(season), &entries).await?
+            store::weekly_rosters::replace(store, &synced, config.season, &entries).await?
         }
         Dataset::PlayerWeekStats => {
             let stats = ingest::player_stats::parse(&asset.name, &bytes)?;
-            let season = season.expect("per-season datasets always carry a season");
-            store::player_stats::replace(store, &synced, Season(season), &stats).await?
+            store::player_stats::replace(store, &synced, config.season, &stats).await?
         }
         Dataset::Pbp => {
-            let season = season.expect("per-season datasets always carry a season");
             let stats = ingest::pbp::parse(&asset.name, &bytes)?;
-            store::team_stats::replace(store, &synced, Season(season), &stats).await?
+            store::team_stats::replace(store, &synced, config.season, &stats).await?
         }
     };
     Ok(Some(rows))
@@ -163,38 +134,23 @@ async fn sync_one_asset(
 
 struct SelectedAsset<'a> {
     asset: &'a ReleaseAsset,
-    season: Option<u16>,
+    season: Option<Season>,
 }
 
-fn select_assets<'a>(
+/// The dataset's one asset for `season`, .csv.gz preferred over .csv (the
+/// rosters release, for one, publishes no .csv.gz).
+fn select_asset(
     dataset: Dataset,
-    release: &'a Release,
-    earliest_season: u16,
-) -> Result<Vec<SelectedAsset<'a>>, NflDataError> {
-    match dataset {
-        Dataset::Schedules => single_asset(release, dataset, "games"),
-        Dataset::Players => single_asset(release, dataset, "players"),
-        Dataset::WeeklyRosters => Ok(per_season_assets(
-            release,
-            "roster_weekly_",
-            earliest_season,
-        )),
-        Dataset::PlayerWeekStats => Ok(per_season_assets(
-            release,
-            "stats_player_week_",
-            earliest_season,
-        )),
-        Dataset::Pbp => Ok(per_season_assets(release, "play_by_play_", earliest_season)),
-    }
-}
-
-/// Single-file datasets: prefer the gzipped asset, fall back to plain csv
-/// (the rosters release, for one, publishes no .csv.gz).
-fn single_asset<'a>(
-    release: &'a Release,
-    dataset: Dataset,
-    stem: &str,
-) -> Result<Vec<SelectedAsset<'a>>, NflDataError> {
+    release: &Release,
+    season: Season,
+) -> Result<SelectedAsset<'_>, NflDataError> {
+    let (stem, season) = match dataset {
+        Dataset::Schedules => ("games".to_owned(), None),
+        Dataset::Players => ("players".to_owned(), None),
+        Dataset::WeeklyRosters => (format!("roster_weekly_{season}"), Some(season)),
+        Dataset::PlayerWeekStats => (format!("stats_player_week_{season}"), Some(season)),
+        Dataset::Pbp => (format!("play_by_play_{season}"), Some(season)),
+    };
     let gz = format!("{stem}.csv.gz");
     let plain = format!("{stem}.csv");
     release
@@ -202,56 +158,11 @@ fn single_asset<'a>(
         .iter()
         .find(|a| a.name == gz)
         .or_else(|| release.assets.iter().find(|a| a.name == plain))
-        .map(|asset| {
-            vec![SelectedAsset {
-                asset,
-                season: None,
-            }]
-        })
+        .map(|asset| SelectedAsset { asset, season })
         .ok_or_else(|| NflDataError::MissingAsset {
             release_tag: dataset.release_tag().to_string(),
             name: plain,
         })
-}
-
-/// Per-season datasets: whatever seasons exist upstream in the window, one
-/// asset each, .csv.gz preferred over .csv. An empty result is legal (e.g. a
-/// window entirely in the future).
-fn per_season_assets<'a>(
-    release: &'a Release,
-    prefix: &str,
-    earliest_season: u16,
-) -> Vec<SelectedAsset<'a>> {
-    let mut by_season: BTreeMap<u16, &'a ReleaseAsset> = BTreeMap::new();
-    for gz_pass in [false, true] {
-        for asset in &release.assets {
-            if let Some((season, gzipped)) = season_of(&asset.name, prefix)
-                && gzipped == gz_pass
-                && season >= earliest_season
-            {
-                by_season.insert(season, asset);
-            }
-        }
-    }
-    by_season
-        .into_iter()
-        .map(|(season, asset)| SelectedAsset {
-            asset,
-            season: Some(season),
-        })
-        .collect()
-}
-
-fn season_of(name: &str, prefix: &str) -> Option<(u16, bool)> {
-    let rest = name.strip_prefix(prefix)?;
-    let (digits, gzipped) = match rest.strip_suffix(".csv.gz") {
-        Some(d) => (d, true),
-        None => (rest.strip_suffix(".csv")?, false),
-    };
-    if digits.len() != 4 {
-        return None;
-    }
-    digits.parse().ok().map(|season| (season, gzipped))
 }
 
 fn maybe_gunzip(name: &str, bytes: Vec<u8>) -> Result<Vec<u8>, NflDataError> {
@@ -281,41 +192,33 @@ mod tests {
     }
 
     #[test]
-    fn per_season_prefers_gz_and_filters_window() {
+    fn selects_the_seasons_asset_preferring_gz() {
         let release = Release {
             assets: vec![
-                asset("stats_player_week_2023.csv"),
-                asset("stats_player_week_2024.csv"),
                 asset("stats_player_week_2024.csv.gz"),
                 asset("stats_player_week_2025.csv"),
+                asset("stats_player_week_2025.csv.gz"),
                 asset("stats_player_week_2025.parquet"),
-                asset("timestamp.json"),
+                asset("games.csv"),
+                asset("games.parquet"),
             ],
         };
-        let selected = per_season_assets(&release, "stats_player_week_", 2024);
-        let names: Vec<_> = selected.iter().map(|s| s.asset.name.as_str()).collect();
-        assert_eq!(
-            names,
-            [
-                "stats_player_week_2024.csv.gz",
-                "stats_player_week_2025.csv"
-            ]
-        );
-        assert_eq!(selected[0].season, Some(2024));
+        let stats = select_asset(Dataset::PlayerWeekStats, &release, Season(2025)).unwrap();
+        assert_eq!(stats.asset.name, "stats_player_week_2025.csv.gz");
+        assert_eq!(stats.season, Some(Season(2025)));
+        let games = select_asset(Dataset::Schedules, &release, Season(2025)).unwrap();
+        assert_eq!(games.asset.name, "games.csv");
+        assert_eq!(games.season, None);
     }
 
     #[test]
-    fn single_asset_falls_back_to_plain_csv_and_errors_when_absent() {
+    fn a_season_without_an_asset_is_missing() {
         let release = Release {
-            assets: vec![asset("games.csv"), asset("games.parquet")],
+            assets: vec![asset("roster_weekly_2025.csv")],
         };
-        let selected = single_asset(&release, Dataset::Schedules, "games").unwrap();
-        assert_eq!(selected[0].asset.name, "games.csv");
-
-        let empty = Release { assets: vec![] };
         assert!(matches!(
-            single_asset(&empty, Dataset::Schedules, "games"),
-            Err(NflDataError::MissingAsset { .. })
+            select_asset(Dataset::WeeklyRosters, &release, Season(2026)),
+            Err(NflDataError::MissingAsset { name, .. }) if name == "roster_weekly_2026.csv"
         ));
     }
 

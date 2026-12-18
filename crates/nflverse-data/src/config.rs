@@ -1,11 +1,10 @@
-use time::OffsetDateTime;
+use crate::model::Season;
 
 #[derive(Debug, Clone)]
 pub struct NflDataConfig {
     pub database_url: String,
-    /// Per-season datasets fetch seasons >= this. Lower bound only, so the
-    /// exact NFL season boundary doesn't matter.
-    pub earliest_season: u16,
+    /// The only season the cache holds; a sync deletes every other one.
+    pub season: Season,
     /// Overridable so tests can point at a mock server.
     pub github_api_base: String,
 }
@@ -27,7 +26,7 @@ impl Default for NflDataConfig {
     fn default() -> Self {
         Self {
             database_url: format!("sqlite://storage/{CACHE_FILE}"),
-            earliest_season: (OffsetDateTime::now_utc().year() - 2) as u16,
+            season: Season::default(),
             github_api_base: "https://api.github.com".into(),
         }
     }

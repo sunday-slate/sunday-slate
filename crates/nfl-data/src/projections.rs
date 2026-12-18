@@ -211,7 +211,7 @@ impl NflData {
         }));
     }
 
-    /// Salaried weeks, in any season, with no stored projection, in order.
+    /// The configured season's salaried weeks with no stored projection, in order.
     pub(crate) async fn weeks_without_projections(&self) -> Result<Vec<SeasonWeek>, NflDataError> {
         let stored = projections::weeks(self.store.reader()).await?;
         Ok(self
@@ -219,7 +219,7 @@ impl NflData {
             .weekly_salary_counts()
             .await?
             .into_keys()
-            .filter(|week| !stored.contains(week))
+            .filter(|week| week.season == self.season && !stored.contains(week))
             .collect())
     }
 

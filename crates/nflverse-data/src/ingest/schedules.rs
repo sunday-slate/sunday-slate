@@ -21,13 +21,9 @@ struct RawGame {
     home_score: Option<i32>,
 }
 
-pub(crate) fn parse(
-    asset: &str,
-    bytes: &[u8],
-    earliest_season: u16,
-) -> Result<Vec<Game>, NflDataError> {
+pub(crate) fn parse(asset: &str, bytes: &[u8], season: Season) -> Result<Vec<Game>, NflDataError> {
     parse_csv(asset, bytes, |raw: RawGame| {
-        if raw.season < earliest_season {
+        if Season(raw.season) != season {
             return Ok(None);
         }
         parse_season_type(&raw.game_type)?;
@@ -85,10 +81,10 @@ game_id,season,game_type,week,gameday,weekday,gametime,away_team,away_score,home
 ";
 
     #[test]
-    fn parses_games_in_window_and_converts_kickoff_to_utc() {
-        let games = parse("games.csv", GAMES_CSV.as_bytes(), 2025).unwrap();
+    fn parses_the_seasons_games_and_converts_kickoff_to_utc() {
+        let games = parse("games.csv", GAMES_CSV.as_bytes(), Season(2025)).unwrap();
 
-        assert_eq!(games.len(), 2); // the 1999 row is outside the window
+        assert_eq!(games.len(), 2); // the 1999 row is another season
 
         let thursday = &games[0];
         assert_eq!(thursday.game_id, "2025_05_SF_LA");
@@ -111,8 +107,9 @@ game_id,season,game_type,week,gameday,weekday,gametime,away_team,away_score,home
     }
 
     #[test]
-    fn empty_gametime_gives_null_kickoff() {
-        let games = parse("games.csv", GAMES_CSV.as_bytes(), 1999).unwrap();
+    fn empty_gametime_gives_null_kickoff_and_later_seasons_are_skipped() {
+        let games = parse("games.csv", GAMES_CSV.as_bytes(), Season(1999)).unwrap();
+        assert_eq!(games.len(), 1);
         assert_eq!(games[0].game_id, "1999_01_MIN_ATL");
         assert_eq!(games[0].kickoff, None);
     }
@@ -121,7 +118,7 @@ game_id,season,game_type,week,gameday,weekday,gametime,away_team,away_score,home
     fn unknown_game_type_fails_the_asset_with_row_number() {
         let csv = "game_id,season,game_type,week,gameday,weekday,gametime,away_team,away_score,home_team,home_score\n\
 2025_01_A_B,2025,BOWL,1,2025-09-07,Sunday,13:00,A,,B,\n";
-        let err = parse("games.csv", csv.as_bytes(), 2025).unwrap_err();
+        let err = parse("games.csv", csv.as_bytes(), Season(2025)).unwrap_err();
         let rendered = err.to_string();
         assert!(rendered.contains("games.csv"), "{rendered}");
         assert!(rendered.contains("row 2"), "{rendered}");

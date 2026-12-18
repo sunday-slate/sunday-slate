@@ -15,6 +15,12 @@ pub enum NflDataError {
     #[error("release {release_tag} has no usable asset named {name}")]
     MissingAsset { release_tag: String, name: String },
 
+    #[error("{asset} has no games for the {season} season")]
+    NoSeasonGames {
+        asset: String,
+        season: crate::model::Season,
+    },
+
     #[error("failed to parse {asset} at row {row}: {source}")]
     Parse {
         asset: String,

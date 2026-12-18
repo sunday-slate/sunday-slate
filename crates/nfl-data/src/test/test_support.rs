@@ -67,7 +67,22 @@ pub(crate) struct NflverseMock {
 impl NflverseMock {
     pub(crate) async fn start() -> Self {
         let server = MockServer::start().await;
-        let releases: Arc<Mutex<BTreeMap<String, Vec<MockAsset>>>> = Arc::default();
+        // Empty 2026 assets, so the per-season datasets sync unless a test replaces them.
+        let releases: Arc<Mutex<BTreeMap<String, Vec<MockAsset>>>> = Arc::new(Mutex::new(
+            [
+                ("weekly_rosters", "roster_weekly_2026.csv"),
+                ("stats_player", "stats_player_week_2026.csv"),
+                ("pbp", "play_by_play_2026.csv"),
+            ]
+            .into_iter()
+            .map(|(tag, name)| {
+                (
+                    tag.to_owned(),
+                    vec![MockAsset::csv(name, "2026-01-01T00:00:00Z", "")],
+                )
+            })
+            .collect(),
+        ));
         let base = server.uri();
 
         // Asset downloads are any top-level path; release listings live under
@@ -185,6 +200,7 @@ async fn mock_nfl_setup(
         nflverse_database_url: "sqlite::memory:".into(),
         fanduel_database_url: "sqlite::memory:".into(),
         database_url: "sqlite::memory:".into(),
+        season: crate::Season(2025),
         github_api_base: server.uri(),
         refresh_interval,
         ..Default::default()
