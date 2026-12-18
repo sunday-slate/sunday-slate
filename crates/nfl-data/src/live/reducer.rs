@@ -13,8 +13,8 @@ use super::{Coverage, GAME_REGULATION_MINUTES, GameClock, PickScore, ScoreSource
 use crate::scoring;
 use crate::slates::SlateId;
 use crate::{
-    Game, LiveGame, LiveGamePhase, LiveGameSnapshot, LivePlayerStats, LiveTeamStats,
-    PlayerWeekStats, ProviderOutcome, TeamAbbr,
+    Game, InjuryDesignation, LiveGame, LiveGamePhase, LiveGameSnapshot, LivePlayerStats,
+    LiveTeamStats, PlayerWeekStats, ProviderOutcome, TeamAbbr,
 };
 
 /// How long an in-progress game's last observation stays fresh.
@@ -150,6 +150,14 @@ impl LiveGameState {
             // minutes would false-red every entry.
             LiveGamePhase::Scheduled | LiveGamePhase::Unknown => GAME_REGULATION_MINUTES,
             LiveGamePhase::Final => 0.0,
+            LiveGamePhase::InProgress
+                if self
+                    .period
+                    .as_deref()
+                    .is_some_and(|period| period.eq_ignore_ascii_case("halftime")) =>
+            {
+                GAME_REGULATION_MINUTES / 2.0
+            }
             LiveGamePhase::InProgress => {
                 let period = period_number(self.period.as_deref());
                 let clock = clock_seconds(self.clock.as_deref());
@@ -177,10 +185,10 @@ impl LiveGameState {
         GAME_REGULATION_MINUTES * (1.0 - drained)
     }
 
-    /// A pick's projected final. Before kickoff, or until the pick has a
-    /// box-score row, it is the pregame projection; once final, its points.
-    /// In between it is the points so far plus the provider's rest-of-game
-    /// estimate, or else the remaining minutes' share of the pregame line.
+    /// A pick's projected final. Before kickoff it is the pregame projection;
+    /// once final, its points. In between it is the points so far plus the
+    /// provider's rest-of-game estimate, or else the remaining minutes' share
+    /// of the pregame line.
     fn projection(
         &self,
         points: Option<f64>,
@@ -189,17 +197,34 @@ impl LiveGameState {
         now: OffsetDateTime,
     ) -> Option<f64> {
         match (self.phase, row) {
+            (_, Row::Out) if self.kicked_off(now) => Some(0.0),
+            (LiveGamePhase::Scheduled, _) | (_, Row::Out) => pregame,
+            (LiveGamePhase::Final, Row::NoStats) => Some(0.0),
+            (_, Row::NoStats) => self.remaining_share(pregame, now),
             (LiveGamePhase::Final, _) => points,
-            (LiveGamePhase::Scheduled, _) | (_, Row::Missing) => pregame,
+            (_, Row::Missing) => pregame,
             (_, Row::Observed { rest_of_game }) => {
-                let rest = rest_of_game.or_else(|| {
-                    pregame.map(|pregame| {
-                        pregame * self.minutes_remaining(now) / GAME_REGULATION_MINUTES
-                    })
-                });
+                let rest = rest_of_game.or_else(|| self.remaining_share(pregame, now));
                 points.map(|points| points + rest.unwrap_or(0.0))
             }
         }
+    }
+
+    /// A provider's pregame status wins over the schedule; without a known
+    /// phase the scheduled kickoff decides.
+    fn kicked_off(&self, now: OffsetDateTime) -> bool {
+        match self.phase {
+            LiveGamePhase::InProgress | LiveGamePhase::Final => true,
+            LiveGamePhase::Scheduled if self.status_observed => false,
+            LiveGamePhase::Scheduled | LiveGamePhase::Unknown => self
+                .game
+                .kickoff_eastern()
+                .is_some_and(|kickoff| now >= kickoff),
+        }
+    }
+
+    fn remaining_share(&self, pregame: Option<f64>, now: OffsetDateTime) -> Option<f64> {
+        pregame.map(|pregame| pregame * self.minutes_remaining(now) / GAME_REGULATION_MINUTES)
     }
 
     /// Before the game is under way a pick scores a known zero, unless its
@@ -282,11 +307,13 @@ impl LiveSlateSnapshot {
         })
     }
 
-    /// `pregame` is the player's stored pregame projection.
+    /// `pregame` is the player's stored pregame projection and `injury` his
+    /// latest report designation.
     pub(crate) fn player_score(
         &self,
         id: &NflPlayerId,
         pregame: Option<f64>,
+        injury: Option<InjuryDesignation>,
         now: OffsetDateTime,
     ) -> PickScore {
         let state = self
@@ -326,8 +353,10 @@ impl LiveSlateSnapshot {
                     Row::Observed {
                         rest_of_game: state.rest_of_game.get(id).copied(),
                     }
+                } else if injury == Some(InjuryDesignation::Out) {
+                    Row::Out
                 } else {
-                    Row::Missing
+                    Row::NoStats
                 };
                 state.projection(points, row, pregame, now)
             }
@@ -411,8 +440,16 @@ impl LiveSlateSnapshot {
 /// points it has still to score.
 #[derive(Debug, Clone, Copy)]
 enum Row {
+    /// A defense's row has not arrived: a data gap, so its pregame line stands.
     Missing,
-    Observed { rest_of_game: Option<f64> },
+    /// Tank01 lists a player only once he records a stat, so a player without
+    /// a row has scored nothing yet.
+    NoStats,
+    /// A player with no row whom the injury report rules Out.
+    Out,
+    Observed {
+        rest_of_game: Option<f64>,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]

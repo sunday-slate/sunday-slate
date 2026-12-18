@@ -3,21 +3,21 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use nfl_model::NflPlayerId;
+use nfl_model::{InjuryReport, NflPlayerId};
 use tank01_data::{PollEvent, PollRequest};
 use time::macros::datetime;
 use time::{Date, OffsetDateTime};
 
 use super::identity::LiveIdentityIndex;
-use super::reducer::SnapshotReducer;
+use super::reducer::{LiveSlateSnapshot, SnapshotReducer};
 use super::{Coverage, ScoreSource, ScoreStatus, coordinator, live_game};
 use crate::slates::SlateId;
 use crate::test::factories;
 use crate::{
-    EspnPlayerId, Game, LiveGame, LiveGamePhase, LiveGameSnapshot, LivePlayerStats,
-    LiveProviderError, LiveScoreProvider, LiveScoreboard, LiveScoreboardGame, LiveTeamStats,
-    NflData, Player, PlayerWeekStats, ProviderOutcome, ProviderResponse, Season, SeasonWeek,
-    TeamAbbr, TeamWeekStats, Week,
+    EspnPlayerId, Game, InjuryDesignation, InjuryEntry, LiveGame, LiveGamePhase, LiveGameSnapshot,
+    LivePlayerStats, LiveProviderError, LiveScoreProvider, LiveScoreboard, LiveScoreboardGame,
+    LiveTeamStats, NflData, Player, PlayerWeekStats, ProviderOutcome, ProviderResponse, Season,
+    SeasonWeek, TeamAbbr, TeamWeekStats, Week,
 };
 
 const SEASON: Season = Season(2026);
@@ -141,6 +141,21 @@ fn reducer(players: &[Player], now: OffsetDateTime) -> (SnapshotReducer, LiveGam
     )
 }
 
+/// The reducer's snapshot with the game's phase, period and clock overridden.
+fn at_clock(
+    reducer: &SnapshotReducer,
+    phase: LiveGamePhase,
+    period: Option<&str>,
+    clock: Option<&str>,
+) -> LiveSlateSnapshot {
+    let mut snapshot = reducer.snapshot();
+    let state = snapshot.game_states.get_mut("live").expect("live game");
+    state.phase = phase;
+    state.period = period.map(Into::into);
+    state.clock = clock.map(Into::into);
+    snapshot
+}
+
 fn runner() -> NflPlayerId {
     NflPlayerId("p1".into())
 }
@@ -191,7 +206,7 @@ fn omitted_sections_preserve_last_good_data_and_errors_mark_it_stale() {
         std::slice::from_ref(&game),
     );
     let snapshot = reducer.snapshot();
-    let player = snapshot.player_score(&runner(), None, second_at);
+    let player = snapshot.player_score(&runner(), None, None, second_at);
     assert_eq!(
         player.points,
         Some(13.0),
@@ -215,7 +230,7 @@ fn omitted_sections_preserve_last_good_data_and_errors_mark_it_stale() {
         std::slice::from_ref(&game),
     );
     let snapshot = reducer.snapshot();
-    let player = snapshot.player_score(&runner(), None, error_at);
+    let player = snapshot.player_score(&runner(), None, None, error_at);
     assert_eq!(
         player.points,
         Some(13.0),
@@ -232,7 +247,7 @@ fn scheduled_picks_are_zero_but_a_missing_live_defense_is_unavailable() {
     let (mut reducer, game) = reducer(&[kc_rb("p1", Some("e1"), "A Runner")], scheduled_at);
     let scheduled = reducer
         .snapshot()
-        .player_score(&runner(), None, scheduled_at);
+        .player_score(&runner(), None, None, scheduled_at);
     assert_eq!(
         (scheduled.points, scheduled.coverage),
         (Some(0.0), Coverage::Complete)
@@ -331,7 +346,7 @@ fn absent_player_scores_zero_unless_an_unmatched_row_could_be_them() {
             &box_event(&game, ProviderOutcome::Value(live), now),
             std::slice::from_ref(&game),
         );
-        let score = reducer.snapshot().player_score(&runner(), None, now);
+        let score = reducer.snapshot().player_score(&runner(), None, None, now);
         assert_eq!(score.points, case.expected, "{}", case.label);
         assert_eq!(score.stats, None, "{}: no row of their own", case.label);
     }
@@ -383,7 +398,7 @@ fn live_projections_correct_tank01_for_bonuses_and_fall_back_to_pregame() {
     let at = kickoff - time::Duration::minutes(5);
     assert_eq!(
         scheduled
-            .player_score(&runner(), PLAYER_PREGAME, at)
+            .player_score(&runner(), PLAYER_PREGAME, None, at)
             .projected_points,
         PLAYER_PREGAME,
         "before kickoff a player projects their pregame line"
@@ -410,7 +425,7 @@ fn live_projections_correct_tank01_for_bonuses_and_fall_back_to_pregame() {
         );
         reducer
             .snapshot()
-            .player_score(&runner(), PLAYER_PREGAME, now)
+            .player_score(&runner(), PLAYER_PREGAME, None, now)
             .projected_points
             .expect("projected")
     };
@@ -439,14 +454,16 @@ fn live_projections_correct_tank01_for_bonuses_and_fall_back_to_pregame() {
         std::slice::from_ref(&game),
     );
     let snapshot = reducer.snapshot();
-    let runner_score = snapshot.player_score(&runner(), PLAYER_PREGAME, now);
-    assert_eq!(runner_score.points, Some(0.0));
     assert_eq!(
-        runner_score.projected_points, PLAYER_PREGAME,
-        "a player without a box-score row keeps the pregame line"
+        snapshot
+            .player_score(&runner(), PLAYER_PREGAME, None, now)
+            .points,
+        Some(0.0)
     );
     assert_eq!(
-        snapshot.player_score(&back, None, now).projected_points,
+        snapshot
+            .player_score(&back, None, None, now)
+            .projected_points,
         Some(0.0),
         "an unprojected player projects their points so far"
     );
@@ -461,7 +478,7 @@ fn live_projections_correct_tank01_for_bonuses_and_fall_back_to_pregame() {
         .game_states
         .values_mut()
         .for_each(|state| state.phase = LiveGamePhase::Final);
-    let back_score = finished.player_score(&back, PLAYER_PREGAME, now);
+    let back_score = finished.player_score(&back, PLAYER_PREGAME, None, now);
     assert_eq!(back_score.projected_points, back_score.points);
     let defense = finished.defense_score(&TeamAbbr::KC, DEFENSE_PREGAME, now);
     assert_eq!(
@@ -472,10 +489,100 @@ fn live_projections_correct_tank01_for_bonuses_and_fall_back_to_pregame() {
 }
 
 #[test]
+fn players_without_a_row_project_the_unplayed_share_of_their_pregame_line() {
+    const PREGAME: Option<f64> = Some(12.0);
+    const OUT: Option<InjuryDesignation> = Some(InjuryDesignation::Out);
+    let players = [
+        kc_rb("p1", Some("e1"), "A Runner"),
+        kc_rb("p2", Some("e2"), "B Back"),
+    ];
+    let back = NflPlayerId("p2".into());
+    let kickoff = datetime!(2025-09-07 17:00 UTC);
+    let (mut reducer, game) = reducer(&players, kickoff - time::Duration::hours(1));
+    let now = kickoff + time::Duration::minutes(10);
+    let before_any_box_score = |phase, injury, at| {
+        at_clock(&reducer, phase, None, None)
+            .player_score(&back, PREGAME, injury, at)
+            .projected_points
+    };
+    use LiveGamePhase::{Final, InProgress, Scheduled, Unknown};
+    for phase in [Scheduled, Unknown] {
+        assert_eq!(
+            before_any_box_score(phase, OUT, kickoff - time::Duration::minutes(5)),
+            PREGAME,
+            "before kickoff even an Out player keeps the pregame line ({phase:?})"
+        );
+    }
+    assert_eq!(
+        before_any_box_score(Scheduled, OUT, now),
+        Some(0.0),
+        "with no status ever seen, the scheduled kickoff starts the game"
+    );
+    for injury in [OUT, None] {
+        assert_eq!(
+            before_any_box_score(Final, injury, now),
+            Some(0.0),
+            "a final game with no player section leaves nothing to score ({injury:?})"
+        );
+    }
+
+    let tank01 = LivePlayerStats {
+        fantasy_points: Some(1.0),
+        fantasy_points_projection: Some(4.0),
+        ..runner_row(Some("e1"), "A Runner", 10)
+    };
+    reducer.apply(
+        &box_event(
+            &game,
+            ProviderOutcome::Value(in_progress(&game, now, Some(vec![tank01]), None)),
+            now,
+        ),
+        std::slice::from_ref(&game),
+    );
+    let projected = |phase, period, clock, id: &NflPlayerId, injury| {
+        at_clock(&reducer, phase, Some(period), clock)
+            .player_score(id, PREGAME, injury, now)
+            .projected_points
+    };
+    assert_eq!(
+        projected(InProgress, "1", Some("15:00"), &back, OUT),
+        Some(0.0),
+        "Out once kicked off"
+    );
+    assert_eq!(
+        projected(InProgress, "Halftime", None, &back, None),
+        Some(6.0),
+        "half the pregame line at halftime, whatever the wall clock"
+    );
+    assert_eq!(
+        projected(InProgress, "5", Some("08:00"), &back, None),
+        Some(0.0),
+        "nothing left in overtime"
+    );
+    assert_eq!(
+        projected(Final, "4", Some("00:00"), &back, None),
+        Some(0.0),
+        "nothing left once final"
+    );
+    assert_eq!(
+        at_clock(&reducer, Final, None, None)
+            .player_score(&back, None, None, now)
+            .projected_points,
+        Some(0.0),
+        "a final game projects its known zero even without a pregame line"
+    );
+    assert_eq!(
+        projected(InProgress, "2", Some("00:00"), &runner(), OUT),
+        Some(4.0),
+        "a player with a row keeps Tank01's projection, Out or not"
+    );
+}
+
+#[test]
 fn a_due_game_without_any_status_is_unavailable() {
     let now = datetime!(2025-09-07 18:00 UTC);
     let (reducer, _) = reducer(&[kc_rb("p1", Some("e1"), "A Runner")], now);
-    let score = reducer.snapshot().player_score(&runner(), None, now);
+    let score = reducer.snapshot().player_score(&runner(), None, None, now);
     assert_eq!(
         (score.points, score.coverage),
         (None, Coverage::Unavailable)
@@ -490,13 +597,10 @@ fn a_due_game_without_any_status_is_unavailable() {
 fn minutes_remaining_follow_phase_and_clock() {
     let now = datetime!(2025-09-07 18:00 UTC);
     let (reducer, _) = reducer(&[kc_rb("p1", Some("e1"), "A Runner")], now);
-    let minutes = |phase, period: Option<&str>, clock: Option<&str>, at| {
-        let mut snapshot = reducer.snapshot();
-        let state = snapshot.game_states.get_mut("live").expect("live game");
-        state.phase = phase;
-        state.period = period.map(Into::into);
-        state.clock = clock.map(Into::into);
-        snapshot.player_score(&runner(), None, at).minutes_remaining
+    let minutes = |phase, period, clock, at| {
+        at_clock(&reducer, phase, period, clock)
+            .player_score(&runner(), None, None, at)
+            .minutes_remaining
     };
     use LiveGamePhase::{Final, InProgress, Scheduled, Unknown};
     let cases = [
@@ -566,7 +670,7 @@ fn minutes_remaining_follow_phase_and_clock() {
     }
     let unknown = reducer
         .snapshot()
-        .player_score(&NflPlayerId("nobody".into()), None, now);
+        .player_score(&NflPlayerId("nobody".into()), None, None, now);
     assert_eq!(
         unknown.minutes_remaining, 60.0,
         "a pick without a game has it all"
@@ -738,7 +842,29 @@ async fn live_picks_project_from_the_stored_pregame_line() {
     };
 
     nfl.apply_live_box_score_for_test(in_progress(&game, DURING, Some(Vec::new()), None));
-    assert_eq!(projected(&nfl), Some(14.0), "no box-score row yet");
+    assert_eq!(
+        projected(&nfl),
+        Some(14.0 * 55.0 / 60.0),
+        "no box-score row yet at Q1 10:00"
+    );
+    nfl.retain_injury_report_for_test(InjuryReport {
+        report_date: None,
+        entries: vec![InjuryEntry {
+            espn_id: Some(EspnPlayerId("ESPN-MACK".into())),
+            name: "Mack Runner".into(),
+            team: None,
+            position: None,
+            designation: InjuryDesignation::Out,
+        }],
+    });
+    nfl.rebuild_snapshot()
+        .await
+        .expect("rebuild with the report");
+    assert_eq!(
+        projected(&nfl),
+        Some(0.0),
+        "the report's Out reaches the pick"
+    );
 
     nfl.apply_live_box_score_for_test(in_progress(
         &game,
