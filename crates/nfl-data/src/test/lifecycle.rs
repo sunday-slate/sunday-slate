@@ -169,7 +169,6 @@ mod tests {
     const WEEK_NUM: u8 = 14;
     /// 13:00 Eastern on the fixture's Sunday: inside the main slate window.
     const KICKOFF: OffsetDateTime = datetime!(2030-01-06 18:00 UTC);
-    const PREVIOUS_SEASON: Season = Season(2025);
     /// Release `updated_at` stamps the fixtures advance between syncs.
     const RELEASE_AT_1: &str = "2026-03-01T00:00:00Z";
     const RELEASE_AT_2: &str = "2026-03-02T00:00:00Z";
@@ -270,7 +269,6 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
                 fanduel_database_url: "sqlite::memory:".into(),
                 database_url: "sqlite::memory:".into(),
                 season: Season(2026),
-                earliest_season: 2020,
                 github_api_base: mock.uri(),
                 refresh_interval,
                 ..NflDataConfig::default()
@@ -345,10 +343,10 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
     }
 
     #[tokio::test]
-    async fn a_relevant_sync_publishes_committed_assets_and_historical_ones_do_not() {
+    async fn a_partial_sync_publishes_its_committed_assets() {
         let mock = NflverseMock::start().await;
-        // The 2025 stats sibling fails: the event reports a failed dataset
-        // despite its committed 2026 rows.
+        // pbp fails: the event reports a failed dataset alongside the
+        // committed schedules, players and stats.
         mock.set_release(
             "schedules",
             vec![MockAsset::csv(
@@ -367,14 +365,19 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
         );
         mock.set_release(
             "stats_player",
-            vec![
-                MockAsset::failing("stats_player_week_2025.csv", RELEASE_AT_1, 500),
-                MockAsset::csv(
-                    "stats_player_week_2026.csv",
-                    RELEASE_AT_1,
-                    mock_stats_csv(2026, WEEK_NUM - 1, "00-MACK", "KC", "BUF", 300),
-                ),
-            ],
+            vec![MockAsset::csv(
+                "stats_player_week_2026.csv",
+                RELEASE_AT_1,
+                mock_stats_csv(2026, WEEK_NUM - 1, "00-MACK", "KC", "BUF", 300),
+            )],
+        );
+        mock.set_release(
+            "pbp",
+            vec![MockAsset::failing(
+                "play_by_play_2026.csv",
+                RELEASE_AT_1,
+                500,
+            )],
         );
 
         let nfl = mock_nfl_data(&mock, None).await;
@@ -412,50 +415,10 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
                 .contains_key("4000001"),
             "the sync filled Mack's missing ESPN id before publishing"
         );
-        let published = nfl.snapshot();
-        assert_eq!(published.slates().count(), 1, "only the configured season");
-
-        // Now only the 2025 stats asset advances: the historical rows commit
-        // and the slates reconcile without a rebuild.
-        mock.set_release(
-            "stats_player",
-            vec![
-                MockAsset::csv(
-                    "stats_player_week_2025.csv",
-                    RELEASE_AT_2,
-                    mock_stats_csv(2025, 1, "00-2025RB", "KC", "BUF", 20),
-                ),
-                MockAsset::csv(
-                    "stats_player_week_2026.csv",
-                    RELEASE_AT_1,
-                    mock_stats_csv(2026, WEEK_NUM - 1, "00-MACK", "KC", "BUF", 300),
-                ),
-            ],
-        );
-        assert!(
-            nfl.nflverse
-                .request_refresh()
-                .await
-                .expect("request refresh"),
-            "the runner was idle"
-        );
-        wait_for_successful_sync(&nfl, "the historical-only sync succeeded").await;
-        let stats_2025 = nfl
-            .player_week_stats(SeasonWeek::new(PREVIOUS_SEASON, Week(1)).unwrap())
-            .await
-            .expect("read 2025 stats");
         assert_eq!(
-            (stats_2025.len(), stats_2025[0].rushing_yards),
-            (1, 20),
-            "the historical asset committed"
-        );
-
-        // Give the notification time to settle: it reconciles, finds no
-        // visible slate change, and leaves the publication alone.
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        assert!(
-            Arc::ptr_eq(&published, &nfl.snapshot()),
-            "a historical-only sync republished nothing"
+            nfl.snapshot().slates().count(),
+            1,
+            "only the configured season"
         );
         nfl.stop_background_tasks();
     }
@@ -548,14 +511,14 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
             )],
         );
         let tank01 = wiremock::MockServer::start().await;
-        let archive = SeasonWeek::new(PREVIOUS_SEASON, Week(3)).unwrap();
+        let archive = SeasonWeek::new(Season(2026), Week(3)).unwrap();
         Mock::given(method("GET"))
             .and(path("/getNFLProjections"))
             .and(query_param("week", "3"))
-            .and(query_param("archiveSeason", "2025"))
+            .and(query_param("archiveSeason", "2026"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "body": {
-                    "season": "2025",
+                    "season": "2026",
                     "week": "3",
                     "playerProjections": {},
                     "teamDefenseProjections": {"BUF": {"teamAbv": "BUF", "sacks": "2"}}
@@ -570,7 +533,6 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
                 fanduel_database_url: "sqlite::memory:".into(),
                 database_url: "sqlite::memory:".into(),
                 season: Season(2026),
-                earliest_season: 2020,
                 github_api_base: mock.uri(),
                 tank01: Some(
                     tank01_data::Tank01Config::new(utils::Secret::new("key"))

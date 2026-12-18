@@ -64,7 +64,7 @@ To build a fresh cache, run this from the repo root:
 ```sh
 mkdir -p storage
 just db-migrate
-just nfl-sync --earliest-season 2025
+just nfl-sync
 ```
 
 ## Application Settings
@@ -79,7 +79,9 @@ each dataset last synced and has a button to sync right away.
 
 ## Command-Line Refresh
 
-`just nfl-sync` runs one nflverse sync and exits. By default it fetches the
-current year and the two before it. If a dataset fails, the others still
+`just nfl-sync` runs one nflverse sync and exits. The cache holds only the
+server's season (`season` in `config.toml`, `SUNDAY_SLATE_SEASON`, or the date),
+and each sync deletes every other season except games with a manual kickoff
+override. If a dataset fails, the others still
 update, but the command exits with a nonzero status. See `just nfl-sync --help`
 for its options.

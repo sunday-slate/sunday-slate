@@ -270,7 +270,7 @@ async fn dashboard_lists_source_counts_and_resolves_roster_only_players_directly
 }
 
 #[tokio::test]
-async fn dashboard_groups_sources_by_season_type_and_week() {
+async fn dashboard_and_week_routes_cover_only_the_configured_season() {
     let state = admin_state().await;
     for season_week in [
         crate::SeasonWeek {
@@ -298,11 +298,31 @@ async fn dashboard_groups_sources_by_season_type_and_week() {
     }
     let root = state.server.get("/nfl-data-admin/salary-imports").await;
     root.assert_status_ok();
-    for encoded in [2025001, 2025121, 2026001] {
+    for encoded in [2025001, 2025121] {
         root.assert_text_contains(format!("/nfl-data-admin/salary-imports/{encoded}"));
     }
-    assert_eq!(root.text().matches("4 salaries").count(), 3);
-    assert_eq!(root.text().matches("3 unresolved").count(), 3);
+    assert!(
+        !root
+            .text()
+            .contains("/nfl-data-admin/salary-imports/2026001")
+    );
+    assert_eq!(root.text().matches("4 salaries").count(), 2);
+    assert_eq!(root.text().matches("3 unresolved").count(), 2);
+    for route in ["", "/players/999", "/players/999/search?q=Allen"] {
+        state
+            .server
+            .get(&format!("/nfl-data-admin/salary-imports/2026001{route}"))
+            .await
+            .assert_status_not_found();
+    }
+    state
+        .server
+        .post("/nfl-data-admin/salary-imports/2026001/players/999/resolve")
+        .form(&[("gsis_player_id", "00-1")])
+        .await
+        .assert_status_not_found();
+    let links = player_link::links(state.nfl.store.reader()).await.unwrap();
+    assert!(!links.contains_key(&999));
 }
 
 #[tokio::test]

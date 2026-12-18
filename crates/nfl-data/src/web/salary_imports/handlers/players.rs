@@ -36,7 +36,7 @@ pub async fn players(
     Path((encoded, fd_player_id)): Path<(u32, u32)>,
     Query(query): Query<PlayerSearch>,
 ) -> Result<Html<String>, SalaryAdminError> {
-    let season_week = crate::SeasonWeek::decode(encoded).ok_or(SalaryAdminError::NotFound)?;
+    let season_week = super::route_week(&state, encoded)?;
     let row = unmatched_salary(&state, &season_week, fd_player_id).await?;
     let reconciled = player_link::gsis_ids(state.nfl.store.reader()).await?;
     let results = crate::salaries::candidates::search(

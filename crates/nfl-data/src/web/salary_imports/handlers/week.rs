@@ -63,7 +63,7 @@ pub async fn week(
     State(state): State<AdminState>,
     Path(encoded): Path<u32>,
 ) -> Result<Html<String>, SalaryAdminError> {
-    let season_week = crate::SeasonWeek::decode(encoded).ok_or(SalaryAdminError::NotFound)?;
+    let season_week = super::route_week(&state, encoded)?;
     let overview = salary_imports::salary_week_overview(&state, season_week).await?;
     Ok(Html(WeekTemplate::new(overview).render()?))
 }

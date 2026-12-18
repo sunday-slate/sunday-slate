@@ -235,7 +235,18 @@ mod tests {
                         "players.csv",
                         include_bytes!("../tests/fixtures/players.csv").as_slice(),
                     )),
-                    _ => None,
+                    "weekly_rosters" => Some((
+                        "roster_weekly_2025.csv",
+                        include_bytes!("../tests/fixtures/roster_weekly_2025.csv").as_slice(),
+                    )),
+                    "stats_player" => Some((
+                        "stats_player_week_2025.csv",
+                        include_bytes!("../tests/fixtures/stats_player_week_2025.csv").as_slice(),
+                    )),
+                    _ => Some((
+                        "play_by_play_2025.csv",
+                        include_bytes!("../tests/fixtures/play_by_play_2025.csv").as_slice(),
+                    )),
                 };
                 let mut assets = Vec::new();
                 if let Some((name, body)) = asset {
@@ -268,6 +279,7 @@ mod tests {
         // Configure before any handle is cloned or timer started.
         let mut nflverse = nflverse;
         Arc::get_mut(&mut nflverse.inner).unwrap().config = NflverseDataConfig {
+            season: crate::Season(2025),
             github_api_base: server.uri(),
             ..Default::default()
         };
@@ -354,8 +366,8 @@ mod tests {
         let open = async |server: &MockServer| {
             NflverseData::connect(NflverseDataConfig {
                 database_url: format!("sqlite://{}/cache.db", dir.path().display()),
+                season: crate::Season(2025),
                 github_api_base: server.uri(),
-                ..Default::default()
             })
             .await
             .unwrap()

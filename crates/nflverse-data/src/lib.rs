@@ -142,8 +142,8 @@ impl NflverseData {
     /// no entry are absent from the map rather than an error.
     ///
     /// Complements [`Self::players_by_gsis`]: candidate lists are built from
-    /// weekly rosters, and 144 of 2025's 3,133 rostered players have no row in
-    /// the `players` table, so a pick cannot always be named from there.
+    /// weekly rosters, and a rostered player may have no row in the `players`
+    /// table, so a pick cannot always be named from there.
     pub async fn weekly_roster_entries_by_gsis<I: AsRef<str>>(
         &self,
         ids: &[I],
@@ -293,12 +293,10 @@ impl NflverseData {
             .collect())
     }
 
-    /// Fetch all datasets from nflverse, skipping assets whose upstream
-    /// updated_at matches the cache. Failures are isolated per dataset and
-    /// reported in the SyncReport; Err is reserved for setup-level failures.
-    /// For per-season datasets, isolation is finer still: a bad season's
-    /// asset doesn't block the other seasons in the same dataset from
-    /// updating.
+    /// Delete every other season's data, then fetch the configured season's
+    /// datasets from nflverse, skipping assets whose upstream updated_at
+    /// matches the cache. Failures are isolated per dataset and reported in
+    /// the SyncReport; Err is reserved for setup-level failures.
     pub async fn sync(&self) -> Result<SyncReport, NflverseDataError> {
         complete_sync(
             sync::run(&self.inner.store, &self.inner.config).await,

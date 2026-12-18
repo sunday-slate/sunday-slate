@@ -68,14 +68,8 @@ pub struct DatasetReport {
 /// Outcome of syncing one dataset.
 #[derive(Debug)]
 pub enum DatasetStatus {
-    Updated {
-        assets: u32,
-        rows: u64,
-    },
+    Updated { assets: u32, rows: u64 },
     Unchanged,
-    /// The dataset's first per-asset error. For per-season datasets this
-    /// does not mean nothing changed: other seasons' assets in the same
-    /// dataset may have updated successfully before this error occurred.
     Failed(NflDataError),
 }
 

@@ -9,6 +9,7 @@ mod week;
 pub(crate) use default_week::default_season_week;
 
 use crate::web::AdminState;
+use crate::web::salary_imports::SalaryAdminError;
 use axum::{
     Router,
     routing::{get, post},
@@ -27,4 +28,11 @@ pub fn router() -> Router<AdminState> {
         .route("/{week}/players/{fd_player_id}", get(players))
         .route("/{week}/players/{fd_player_id}/search", get(player_search))
         .route("/{week}/players/{fd_player_id}/resolve", post(resolve))
+}
+
+/// The week a route names, if it is in the configured season.
+fn route_week(state: &AdminState, encoded: u32) -> Result<crate::SeasonWeek, SalaryAdminError> {
+    crate::SeasonWeek::decode(encoded)
+        .filter(|week| week.season == state.config.season)
+        .ok_or(SalaryAdminError::NotFound)
 }

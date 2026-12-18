@@ -96,7 +96,6 @@ mod tests {
             fanduel_database_url: "sqlite::memory:".into(),
             database_url: "sqlite::memory:".into(),
             season: nfl_model::Season(2025),
-            earliest_season: 2025,
             github_api_base: server.uri(),
             refresh_interval: None,
             tank01: None,

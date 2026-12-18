@@ -5,11 +5,9 @@ pub struct NflDataConfig {
     pub nflverse_database_url: String,
     pub fanduel_database_url: String,
     pub database_url: String,
-    /// Application season carried by connected [`NflData`](crate::NflData) handles; the
-    /// nflverse source's `earliest_season` fetch bound is separate.
+    /// Application season carried by connected [`NflData`](crate::NflData) handles,
+    /// and the only season the nflverse cache holds.
     pub season: nfl_model::Season,
-    /// Datasets fetch seasons >= this.
-    pub earliest_season: u16,
     pub github_api_base: String,
     /// Background refresh cadence; `None` disables it.
     pub refresh_interval: Option<Duration>,
@@ -30,7 +28,7 @@ impl From<NflDataConfig> for nflverse_data::NflverseDataConfig {
     fn from(config: NflDataConfig) -> Self {
         Self {
             database_url: config.nflverse_database_url,
-            earliest_season: config.earliest_season,
+            season: config.season,
             github_api_base: config.github_api_base,
         }
     }
@@ -43,8 +41,7 @@ impl Default for NflDataConfig {
             nflverse_database_url: config.database_url,
             fanduel_database_url: "sqlite://./storage/fanduel-data.db".to_owned(),
             database_url: "sqlite://./storage/nfl-data.db".to_owned(),
-            season: nfl_model::Season::default(),
-            earliest_season: config.earliest_season,
+            season: config.season,
             github_api_base: config.github_api_base,
             refresh_interval: None,
             tank01: None,
@@ -82,7 +79,6 @@ mod tests {
             fanduel_database_url: "sqlite://fanduel.db".into(),
             database_url: "sqlite://nfl-data.db".into(),
             season: nfl_model::Season(2025),
-            earliest_season: 2020,
             github_api_base: "https://api.example.test".into(),
             refresh_interval: Some(std::time::Duration::from_secs(30)),
             tank01: None,
@@ -92,7 +88,7 @@ mod tests {
         }
         .into();
         assert_eq!(nflverse.database_url, "sqlite://cache.db");
-        assert_eq!(nflverse.earliest_season, 2020);
+        assert_eq!(nflverse.season, nfl_model::Season(2025));
         assert_eq!(nflverse.github_api_base, "https://api.example.test");
     }
 }
