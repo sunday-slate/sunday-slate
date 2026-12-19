@@ -62,9 +62,10 @@ details.dropdown:not([open]) > .dropdown-content {
 .pick-row-link { position: absolute; inset: 0; z-index: 1; cursor: pointer;
   -webkit-tap-highlight-color: transparent; }
 .pick-row-link:active { background-color: transparent; }
+/* Inset so the next row's border and the list's edges do not clip the ring. */
+.pick-row-link:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
 .pick-row--detail > .pick-action { position: relative; z-index: 2;
   display: grid; place-items: center; }
-.pick-name-link:hover { text-decoration: underline; }
 .pick-shot { width: 62px; align-self: stretch; overflow: hidden;
   background: var(--color-base-300); display: grid; place-items: center; }
 .pick-shot img { width: 100%; height: 100%; object-fit: cover; object-position: top center; }

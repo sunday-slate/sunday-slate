@@ -16,6 +16,7 @@ use wiremock::MockServer;
 use crate::tests::TestApp;
 use crate::tests::factories::{self, GeneratedTeam, TeamOptions};
 use crate::tests::nfl::mocked_nfl;
+use crate::tests::utils::{href_before, text_after};
 use crate::tests::{publish_slate, upload_slate};
 
 const KICKOFF: OffsetDateTime = datetime!(2025-09-21 17:00 UTC);
@@ -193,16 +194,8 @@ async fn unknown_players_and_slates_are_not_found(pool: SqlitePool) {
 }
 
 #[sqlx::test]
-async fn pregame_lineup_pages_link_player_names(pool: SqlitePool) {
+async fn pregame_lineup_rows_link_to_player_pages(pool: SqlitePool) {
     let (app, _mock, slate, entry_id) = setup(&pool, BEFORE_KICKOFF).await;
-    let href = |back: &str| {
-        format!(
-            "href=\"/contests/{}/players/00-A?back={}\"",
-            slate.0,
-            urlencoding::encode(back)
-        )
-    };
-
     let editor_path = format!("/contests/{}/draft-entry", slate.0);
     let editor = app.get(&editor_path).await.text();
     let editor_link = format!(
@@ -210,14 +203,10 @@ async fn pregame_lineup_pages_link_player_names(pool: SqlitePool) {
         slate.0,
         urlencoding::encode(&editor_path)
     );
-    assert!(editor.contains(&editor_link), "{editor}");
+    assert_eq!(editor.matches(&editor_link).count(), 1, "{editor}");
     assert!(
         editor.contains("class=\"pick-row-link\""),
         "the whole lineup card links to the player page: {editor}"
-    );
-    assert!(
-        !editor.contains("pick-name-link"),
-        "the lineup no longer links only the name: {editor}"
     );
 
     let picker_path = format!("{editor_path}/RB1");
@@ -228,23 +217,39 @@ async fn pregame_lineup_pages_link_player_names(pool: SqlitePool) {
             slate.0,
             urlencoding::encode(&picker_path)
         );
-        assert!(
-            picker.contains(&link),
-            "picked or not, {candidate} links with its slot: {picker}"
+        assert_eq!(
+            picker.matches(&link).count(),
+            1,
+            "picked or not, {candidate} links once with its slot: {picker}"
         );
     }
     assert!(
         picker.contains("class=\"pick-row-link\""),
         "the whole card links to the player page: {picker}"
     );
-    assert!(
-        !picker.contains("pick-name-link"),
-        "the picker no longer links only the name: {picker}"
-    );
 
     let entry_path = format!("/entries/{entry_id}");
     let preview = app.get(&entry_path).await.text();
-    assert!(preview.contains(&href(&entry_path)), "{preview}");
+    let lineup = text_after(&preview, "<div class=\"pick-list\">", "</main>");
+    let rows: Vec<&str> = lineup.split("<div class=\"pick ").skip(1).collect();
+    let (defense, players) = rows.split_last().expect("lineup rows");
+    assert!(defense.contains("DST"), "{defense}");
+    assert!(!defense.contains("<a "), "a DST has no page: {defense}");
+    assert_eq!(players.len(), 8, "{preview}");
+    assert!(defense.starts_with("pick-row\">"), "{defense}");
+    for row in players {
+        assert!(row.starts_with("pick-row pick-row--detail\">"), "{row}");
+        assert_eq!(row.matches("<a ").count(), 1, "one link per row: {row}");
+        assert!(row.contains("class=\"pick-row-link\""), "{row}");
+    }
+    assert_eq!(
+        href_before(lineup, "aria-label=\"View Alpha Runner\""),
+        format!(
+            "/contests/{}/players/00-A?back={}",
+            slate.0,
+            urlencoding::encode(&entry_path)
+        )
+    );
 }
 
 #[sqlx::test]

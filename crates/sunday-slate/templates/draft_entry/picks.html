@@ -70,12 +70,10 @@
     {% if c.is_picked %}
     <div class="pick pick-row pick-row--detail bg-primary/5"
          data-game="{{ c.info.game_id() }}" data-name="{{ c.info.name()|lower }}" x-show="matches($el.dataset)">
-      {% if let Some(href) = self.detail_href(c.info) %}
-      <a href="{{ href }}" class="pick-row-link" aria-label="View {{ c.info.name() }}"></a>
-      {% endif %}
+      {% call info::row_link(self.detail_href(c.info), c.info.name()) %}{% endcall %}
       {% call info::pick_media(c.info) %}{% endcall %}
       <div class="pick-body">
-        {% call info::pick_header("bg-primary/15 text-primary", c.info.badge(), c.info, c.over_cap, None::<String>) %}{% endcall %}
+        {% call info::pick_header("bg-primary/15 text-primary", c.info.badge(), c.info, c.over_cap) %}{% endcall %}
         {% call info::info_columns(c.info) %}{% endcall %}
       </div>
       <form method="post" action="/contests/{{ contest_id }}/draft-entry/{{ slot }}/clear" class="pick-action">
@@ -87,12 +85,10 @@
     {% else %}
     <div class="pick pick-row pick-row--detail hover:bg-base-200"
          data-game="{{ c.info.game_id() }}" data-name="{{ c.info.name()|lower }}" x-show="matches($el.dataset)">
-      {% if let Some(href) = self.detail_href(c.info) %}
-      <a href="{{ href }}" class="pick-row-link" aria-label="View {{ c.info.name() }}"></a>
-      {% endif %}
+      {% call info::row_link(self.detail_href(c.info), c.info.name()) %}{% endcall %}
       {% call info::pick_media(c.info) %}{% endcall %}
       <div class="pick-body">
-        {% call info::pick_header("bg-base-300 text-base-content/70", c.info.badge(), c.info, c.over_cap, None::<String>) %}{% endcall %}
+        {% call info::pick_header("bg-base-300 text-base-content/70", c.info.badge(), c.info, c.over_cap) %}{% endcall %}
         {% call info::info_columns(c.info) %}{% endcall %}
       </div>
       <form class="pick-action" method="post" action="/contests/{{ contest_id }}/draft-entry/{{ slot }}">
