@@ -6,25 +6,32 @@
 <div class="pick-shot{% if info.avatar_is_logo() %} pick-shot--logo{% endif %}"><img src="{{ info.avatar_url() }}" alt="" loading="lazy"></div>
 {% endmacro %}
 
+{# The overlay that makes a whole `.pick-row--detail` row one link to the player page. #}
+{% macro row_link(href, name) %}
+{% if let Some(href) = href %}
+<a href="{{ href }}" class="pick-row-link" aria-label="View {{ name }}"></a>
+{% endif %}
+{% endmacro %}
+
 {# "BUF 13 @ KC 20" with the pick's team in bold. #}
 {% macro matchup(g) -%}
 {% if g.home_is_pick %}{{ g.away_str() }} @ <b class="font-bold text-base-content">{{ g.home_str() }}</b>{% else %}<b class="font-bold text-base-content">{{ g.away_str() }}</b> @ {{ g.home_str() }}{% endif %}
 {%- endmacro %}
 
-{# The full and abbreviated name; a link to the player page when `href` is set. #}
-{% macro name_text(info, href) %}
-{% if let Some(href) = href %}<a href="{{ href }}" class="pick-name-link" data-navigation-link>{% endif %}<span class="pick-name-full text-[17px] font-medium text-accent">{{ info.name() }}</span><span class="pick-name-abbr text-[17px] font-medium text-accent">{{ info.abbreviated_name() }}</span>{% if href.is_some() %}</a>{% endif %}
+{# The full and abbreviated name. #}
+{% macro name_text(info) %}
+<span class="pick-name-full text-[17px] font-medium text-accent">{{ info.name() }}</span><span class="pick-name-abbr text-[17px] font-medium text-accent">{{ info.abbreviated_name() }}</span>
 {% endmacro %}
 
 {# The header line: position badge, name, and right-aligned salary. #}
-{% macro pick_name(badge_class, badge, info, href) %}
-<span class="pick-name{% if info.is_long_name() %} pick-name--long{% endif %}"><span class="mr-1 rounded px-1.5 py-0.5 text-[11px] font-bold tracking-wide {{ badge_class }}">{{ badge }}</span>{% call name_text(info, href) %}{% endcall %}</span>
+{% macro pick_name(badge_class, badge, info) %}
+<span class="pick-name{% if info.is_long_name() %} pick-name--long{% endif %}"><span class="mr-1 rounded px-1.5 py-0.5 text-[11px] font-bold tracking-wide {{ badge_class }}">{{ badge }}</span>{% call name_text(info) %}{% endcall %}</span>
 {% endmacro %}
-{% macro pick_header(badge_class, badge, info, over_cap, href) %}
+{% macro pick_header(badge_class, badge, info, over_cap) %}
 <div class="pick-header flex items-baseline justify-between gap-2">
   <div class="flex min-w-0 items-baseline gap-1">
     <div class="min-w-0 truncate">
-      {% call pick_name(badge_class, badge, info, href) %}{% endcall %}
+      {% call pick_name(badge_class, badge, info) %}{% endcall %}
     </div>
     {% match info.injury() %}{% when Some with (c) %}{% call injuries::chip(c) %}{% endcall %}{% when None %}{% endmatch %}
   </div>
