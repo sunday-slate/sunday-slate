@@ -406,13 +406,24 @@ fn normalize_scoreboard_game(
     Ok(LiveScoreboardGame {
         tank01_game_id,
         phase: game_phase(object),
-        period: optional_display(object, PERIOD_KEYS)?,
+        period: scoreboard_period(object)?,
         clock: optional_display(object, CLOCK_KEYS)?,
         home_team,
         away_team,
         home_score: optional_score(object, HOME_SCORE_KEYS)?,
         away_score: optional_score(object, AWAY_SCORE_KEYS)?,
     })
+}
+
+/// Tank01's scoreboard nests the period in `lineScore`, which it sends only once a game starts.
+fn scoreboard_period(object: &Map<String, Value>) -> Result<Option<String>, NormalizeError> {
+    if let Some(period) = optional_display(object, PERIOD_KEYS)? {
+        return Ok(Some(period));
+    }
+    match direct_value(object, &["lineScore"]).and_then(Value::as_object) {
+        Some(line_score) => optional_display(line_score, PERIOD_KEYS),
+        None => Ok(None),
+    }
 }
 
 fn scoreboard_records(body: &Value) -> Result<Vec<(Option<String>, &Value)>, NormalizeError> {

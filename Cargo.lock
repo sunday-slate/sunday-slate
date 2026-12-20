@@ -3573,6 +3573,8 @@ dependencies = [
 name = "tank01-data"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "clap",
  "nfl-model",
  "reqwest",
  "serde",
@@ -3582,6 +3584,7 @@ dependencies = [
  "time",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "utils",
  "wiremock",
 ]
