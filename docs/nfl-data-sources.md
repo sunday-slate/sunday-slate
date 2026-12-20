@@ -85,3 +85,13 @@ and each sync deletes every other season except games with a manual kickoff
 override. If a dataset fails, the others still
 update, but the command exits with a nonzero status. See `just nfl-sync --help`
 for its options.
+
+`just tank01-capture NAME --game GAME_ID,TANK01_GAME_ID,KICKOFF` records live
+games' Tank01 scoreboards and box scores through the live poller into
+`storage/captures/NAME-<time>/`, for building test fixtures. Repeat `--game` for
+each game on one Eastern date, for example
+`--game 2026_15_SF_LAC,20261217_SF@LAC,2026-12-18T01:15:00Z`. It needs
+`SUNDAY_SLATE_TANK01_API_KEY`, starts 10 minutes before the first kickoff, and
+stops after every game's final follow-ups. A capture keeps response headers
+such as RapidAPI request ids, so copy only the response bodies into fixtures.
+See `cargo run -p tank01-data --bin tank01-capture -- --help` for its options.

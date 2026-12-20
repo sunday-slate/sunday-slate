@@ -80,6 +80,16 @@ pub struct CaptureWriter {
 
 impl CaptureWriter {
     pub fn create(root: impl AsRef<Path>, slate: &LiveSlate) -> Result<Self, CaptureError> {
+        Self::create_with_cadence(root, slate, POLL_INTERVAL_SECONDS)
+    }
+
+    /// Records a poller run at a cadence other than the live poller's. Replay
+    /// accepts only the live cadence, so such a capture is for inspection.
+    pub fn create_with_cadence(
+        root: impl AsRef<Path>,
+        slate: &LiveSlate,
+        cadence_seconds: u64,
+    ) -> Result<Self, CaptureError> {
         if slate.games.is_empty() {
             return Err(CaptureError::Invalid("slate has no games".into()));
         }
@@ -154,8 +164,8 @@ impl CaptureWriter {
             slate_date: slate.date,
             games: manifest_games,
             policy: ManifestPolicy {
-                scoreboard_cadence_seconds: POLL_INTERVAL_SECONDS,
-                box_score_cadence_seconds: POLL_INTERVAL_SECONDS,
+                scoreboard_cadence_seconds: cadence_seconds,
+                box_score_cadence_seconds: cadence_seconds,
                 every_fifth_play_by_play: EVERY_FIFTH_PLAY_BY_PLAY,
                 final_followups: FINAL_FOLLOWUPS,
                 final_followup_interval_seconds: FINAL_FOLLOWUP_INTERVAL_SECONDS,

@@ -103,6 +103,15 @@ db-browser:
 nfl-sync *ARGS:
     cargo run -p nflverse-data --bin nfl-sync -- {{ARGS}}
 
+# Polls every 5 minutes from 10 minutes before the first kickoff until every
+# game's final follow-ups; repeat --game for each game on one Eastern date, e.g.
+# `just tank01-capture 2026_15_SF_LAC --game 2026_15_SF_LAC,20261217_SF@LAC,2026-12-18T01:15:00Z`
+#
+# Record Tank01 box scores through the live poller into storage/captures/NAME-<time>/.
+[group('nfl')]
+tank01-capture NAME *ARGS:
+    cargo run -p tank01-data --bin tank01-capture -- --out "storage/captures/{{NAME}}-$(date -u +%Y%m%dT%H%M%SZ)" {{ARGS}}
+
 # Update dependencies and run tests
 [group('deps')]
 update-deps: && test

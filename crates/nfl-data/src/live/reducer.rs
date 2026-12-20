@@ -150,17 +150,12 @@ impl LiveGameState {
             // minutes would false-red every entry.
             LiveGamePhase::Scheduled | LiveGamePhase::Unknown => GAME_REGULATION_MINUTES,
             LiveGamePhase::Final => 0.0,
-            LiveGamePhase::InProgress
-                if self
-                    .period
-                    .as_deref()
-                    .is_some_and(|period| period.eq_ignore_ascii_case("halftime")) =>
-            {
-                GAME_REGULATION_MINUTES / 2.0
-            }
             LiveGamePhase::InProgress => {
-                let period = period_number(self.period.as_deref());
-                let clock = clock_seconds(self.clock.as_deref());
+                let label = self.period.as_deref();
+                let (period, clock) = match label.and_then(quarter_break) {
+                    Some(period) => (Some(period), Some(0)),
+                    None => (period_number(label), clock_seconds(self.clock.as_deref())),
+                };
                 match (period, clock) {
                     (Some(n), _) if n >= 5 => 0.0,
                     (Some(n), Some(secs)) if (1..=4).contains(&n) => {
@@ -246,6 +241,19 @@ impl LiveGameState {
 fn period_number(period: Option<&str>) -> Option<u32> {
     let digits: String = period?.chars().filter(char::is_ascii_digit).collect();
     digits.parse().ok()
+}
+
+/// The quarter just ended when Tank01 reports a break, which comes with an
+/// empty clock: "Halftime" or "End of 1st".
+fn quarter_break(period: &str) -> Option<u32> {
+    if period.eq_ignore_ascii_case("halftime") {
+        return Some(2);
+    }
+    period
+        .get(..6)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("end of"))
+        .then(|| period_number(Some(period)))
+        .flatten()
 }
 
 fn clock_seconds(clock: Option<&str>) -> Option<u32> {
