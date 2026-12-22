@@ -35,6 +35,6 @@ rustPlatform.buildRustPackage {
     homepage = "https://github.com/sunday-slate/sunday-slate";
     license = lib.licenses.agpl3Plus;
     mainProgram = "sunday-slate";
-    platforms = [ "x86_64-linux" ];
+    platforms = [ "x86_64-linux" "aarch64-linux" ];
   };
 }

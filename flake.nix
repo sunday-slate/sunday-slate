@@ -5,10 +5,17 @@
 
   outputs = { self, nixpkgs }:
     let
-      pkgs = nixpkgs.legacyPackages.x86_64-linux;
-      sunday-slate = pkgs.callPackage ./nix/package.nix {
-        src = self;
-        tailwindcss = pkgs.tailwindcss_4;
+      lib = nixpkgs.lib;
+      linuxSystems = [ "x86_64-linux" "aarch64-linux" ];
+      # tailwindcss runs during the build, so a cross build takes it from the
+      # build machine's package set; pkgsCross's buildPackages copy wraps it in
+      # the target's bash.
+      mkPackages = { pkgs, buildPkgs ? pkgs }: rec {
+        sunday-slate = pkgs.callPackage ./nix/package.nix {
+          src = self;
+          tailwindcss = buildPkgs.tailwindcss_4;
+        };
+        container = pkgs.callPackage ./nix/container.nix { inherit sunday-slate; };
       };
     in {
       devShells = nixpkgs.lib.genAttrs [
@@ -42,16 +49,24 @@
         }
       );
 
-      packages.x86_64-linux = {
-        inherit sunday-slate;
-        default = sunday-slate;
-      };
+      packages = lib.genAttrs linuxSystems (system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          packages = mkPackages { inherit pkgs; };
+        in
+        packages // { default = packages.sunday-slate; }
+        # Builds the arm64 image on an amd64 machine without emulation.
+        // lib.optionalAttrs (system == "x86_64-linux") {
+          container-aarch64 = (mkPackages {
+            pkgs = pkgs.pkgsCross.aarch64-multiplatform;
+            buildPkgs = pkgs;
+          }).container;
+        });
 
       nixosModules.default = import ./nix/module.nix;
 
       checks.x86_64-linux =
         let
-          lib = nixpkgs.lib;
           system = module: (lib.nixosSystem {
             system = "x86_64-linux";
             modules = [

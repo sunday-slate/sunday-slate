@@ -1,0 +1,31 @@
+# Example Compose file for Sunday Slate. See docs/deploy-with-docker.md.
+services:
+  sunday-slate:
+    image: sunday-slate:latest
+    restart: unless-stopped
+    ports:
+      # Only this machine until the admin account exists; see the docs.
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - storage:/data
+    environment:
+      # The address people use to reach the server.
+      SUNDAY_SLATE_BASE_URL: http://localhost:3000
+      # Email (optional). Without it, admins read outgoing mail at /_dev/mail.
+      # SUNDAY_SLATE_SMTP_HOST: smtp.example.com
+      # SUNDAY_SLATE_SMTP_USERNAME: slate@example.com
+      # SUNDAY_SLATE_SMTP_PASSWORD_FILE: /run/secrets/smtp_password
+      # Live scoring (optional).
+      # SUNDAY_SLATE_TANK01_API_KEY_FILE: /run/secrets/tank01_api_key
+    # secrets:
+    #   - smtp_password
+    #   - tank01_api_key
+
+volumes:
+  storage:
+
+# secrets:
+#   smtp_password:
+#     file: ./smtp_password.txt
+#   tank01_api_key:
+#     file: ./tank01_api_key.txt

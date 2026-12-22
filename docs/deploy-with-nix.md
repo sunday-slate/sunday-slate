@@ -1,8 +1,8 @@
 # Deploy with Nix
 
-The flake provides a Sunday Slate package and a NixOS service module for
-**x86-64 Linux only**. There is no binary cache for the project, so the first
-build compiles from source.
+The flake provides a Sunday Slate package for **x86-64 and arm64 Linux** and a
+NixOS service module, which is checked on x86-64 only. There is no binary cache
+for the project, so the first build compiles from source.
 
 ## NixOS service
 
