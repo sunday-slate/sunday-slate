@@ -41,3 +41,22 @@ jobs:
         run: nix flake check -L
       - name: Build the package
         run: nix build .#sunday-slate -L
+      - name: Build the container image
+        run: nix build .#container -L
+      - name: Smoke test the container image
+        run: |
+          docker load < result
+          docker run -d --name sunday-slate -p 3000:3000 sunday-slate:latest
+          # Waits for the image's own health check, so its command and user are tested too.
+          for _ in $(seq 30); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' sunday-slate)
+            if [ "$status" = healthy ]; then
+              curl -fsS http://127.0.0.1:3000/healthz
+              # Data must land in the /data volume.
+              docker cp sunday-slate:/data/sunday-slate.db - > /dev/null
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs sunday-slate
+          exit 1

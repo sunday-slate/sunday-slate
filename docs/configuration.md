@@ -14,6 +14,9 @@ Each setting uses the first value it finds:
    (see [config.example.toml](https://github.com/sunday-slate/sunday-slate/blob/main/config.example.toml))
 3. the built-in default
 
+The [container image](deploy-with-docker.md#configuration) presets some of
+these variables.
+
 An empty variable counts as unset. `config.toml` is for non-secret settings
 only. The server refuses to start, and says why, if it finds an unknown key in
 `config.toml`, an unknown `SUNDAY_SLATE_*` variable, or an old setting name.

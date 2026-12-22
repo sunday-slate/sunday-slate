@@ -1,5 +1,12 @@
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "healthcheck")
+    {
+        return sunday_slate::health::probe(&sunday_slate::Config::load()?.bind_addr).await;
+    }
+
     sunday_slate::init_tracing()?;
 
     let config = match sunday_slate::Config::load() {

@@ -10,7 +10,9 @@ edit_uri: edit/main/docs/
 nav:
   - Home: index.md
   - Configuration: configuration.md
-  - Deploying: deploy-with-nix.md
+  - Deploying:
+      - Docker: deploy-with-docker.md
+      - Nix: deploy-with-nix.md
   - NFL Data: nfl-data-sources.md  
   - Rust API:
       - fanduel-data: https://docs.sundayslate.org/rustdoc/fanduel_data/
