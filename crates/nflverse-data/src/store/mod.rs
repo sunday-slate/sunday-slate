@@ -8,6 +8,7 @@ pub(crate) mod weekly_rosters;
 use std::{str::FromStr, time::Duration};
 
 use sqlx::{
+    Connection,
     migrate::Migrator,
     sqlite::{
         SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePool, SqlitePoolOptions,
@@ -42,6 +43,13 @@ impl Store {
         let write = SqlitePoolOptions::new()
             .max_connections(1)
             .acquire_timeout(Duration::from_secs(30))
+            // SQLite can roll back by itself; sqlx would still count the transaction as open.
+            .after_release(|conn, _| {
+                Box::pin(async move {
+                    conn.ping().await?;
+                    Ok(!conn.is_in_transaction())
+                })
+            })
             .connect_with(base.clone())
             .await?;
 
@@ -87,19 +95,10 @@ impl Store {
         &self,
         f: impl AsyncFnOnce(&mut SqliteConnection) -> Result<T, NflDataError>,
     ) -> Result<T, NflDataError> {
-        let mut conn = self.write.acquire().await?;
-        sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
-
-        match f(&mut *conn).await {
-            Ok(v) => {
-                sqlx::query("COMMIT").execute(&mut *conn).await?;
-                Ok(v)
-            }
-            Err(e) => {
-                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
-                Err(e)
-            }
-        }
+        let mut tx = self.write.begin_with("BEGIN IMMEDIATE").await?;
+        let value = f(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(value)
     }
 }
 
@@ -149,4 +148,71 @@ pub(crate) async fn prune_other_seasons(
             .await?;
     }
     Ok(pruned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn asset(asset_name: &str) -> sync_state::SyncedAsset<'_> {
+        sync_state::SyncedAsset {
+            release_tag: "players",
+            asset_name,
+            updated_at: "2026-09-13T00:00:00Z",
+        }
+    }
+
+    #[tokio::test]
+    async fn dropping_a_write_rolls_it_back_and_frees_the_connection() {
+        let store = Store::in_memory().await.unwrap();
+
+        let (inserted, wait_for_insert) = tokio::sync::oneshot::channel();
+        let abandoned = store.write_tx(async |conn| -> Result<(), NflDataError> {
+            sync_state::record(conn, &asset("abandoned.csv")).await?;
+            inserted.send(()).unwrap();
+            std::future::pending().await
+        });
+        tokio::select! {
+            result = abandoned => panic!("the write ended early: {result:?}"),
+            signal = wait_for_insert => signal.unwrap(),
+        }
+
+        store
+            .write_tx(async |conn| sync_state::record(conn, &asset("saved.csv")).await)
+            .await
+            .expect("the next write succeeds");
+        let names: Vec<String> = sqlx::query_scalar("SELECT asset_name FROM sync_state")
+            .fetch_all(store.reader())
+            .await
+            .unwrap();
+        assert_eq!(names, ["saved.csv"]);
+    }
+
+    #[tokio::test]
+    async fn writes_continue_after_sqlite_rolls_back_by_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nflverse.db");
+        let store = Store::open(&format!("sqlite:{}", path.display()))
+            .await
+            .unwrap();
+
+        store
+            .write_tx(async |conn| {
+                sqlx::query(
+                    "INSERT OR ROLLBACK INTO sync_state
+                         (release_tag, asset_name, upstream_updated_at)
+                     VALUES ('players', 'a.csv', ''), ('players', 'a.csv', '')",
+                )
+                .execute(conn)
+                .await?;
+                Ok(())
+            })
+            .await
+            .expect_err("the duplicate asset is rejected");
+
+        store
+            .write_tx(async |conn| sync_state::record(conn, &asset("saved.csv")).await)
+            .await
+            .expect("the next write succeeds");
+    }
 }
