@@ -116,6 +116,7 @@ it stops and names the replacement. It never prints the old value.
 | `nflverse_github_token`, `SUNDAY_SLATE__NFLVERSE_GITHUB_TOKEN` | Removed; nflverse data needs no token. Only warns. |
 | `GITHUB_TOKEN` (`nfl-sync`) | Removed |
 | `NFLVERSE_DATABASE_URL`, `--database-url` (`nfl-sync`) | `--storage-dir`, `SUNDAY_SLATE_STORAGE_DIR`, or `storage_dir` in `config.toml` |
+| `--earliest-season`, `NFLVERSE_EARLIEST_SEASON` (`nfl-sync`) | `--season` or `SUNDAY_SLATE_SEASON`; the cache keeps only that season |
 | `tank01_api_key` in `config.toml`, `SUNDAY_SLATE__TANK01_API_KEY` | `SUNDAY_SLATE_TANK01_API_KEY` or `SUNDAY_SLATE_TANK01_API_KEY_FILE` |
 | `smtp.password` in `config.toml`, `SUNDAY_SLATE__SMTP__PASSWORD` | `SUNDAY_SLATE_SMTP_PASSWORD` or `SUNDAY_SLATE_SMTP_PASSWORD_FILE` |
 | `SUNDAY_SLATE__SMTP__HOST`, `__PORT`, `__USERNAME` | `SUNDAY_SLATE_SMTP_HOST`, `_PORT`, `_USERNAME` |

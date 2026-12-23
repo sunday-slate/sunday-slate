@@ -7,7 +7,7 @@
 
 rustPlatform.buildRustPackage {
   pname = "sunday-slate";
-  version = (builtins.fromTOML (builtins.readFile ../crates/sunday-slate/Cargo.toml)).package.version;
+  version = (builtins.fromTOML (builtins.readFile ../Cargo.toml)).workspace.package.version;
   # Keep only build inputs; docs, CI, and the mold linker config must not enter the source.
   src = lib.cleanSourceWith {
     inherit src;
@@ -31,7 +31,7 @@ rustPlatform.buildRustPackage {
   doCheck = false;
 
   meta = {
-    description = "Season-long DFS-style fantasy football, community-owned and privacy-first";
+    description = "Season-long fantasy football for friends and family";
     homepage = "https://github.com/sunday-slate/sunday-slate";
     license = lib.licenses.agpl3Plus;
     mainProgram = "sunday-slate";
