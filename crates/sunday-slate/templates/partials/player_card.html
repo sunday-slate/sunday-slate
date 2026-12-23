@@ -34,7 +34,8 @@
   {% let delta = row.score_delta() %}
   {% if projected.is_some() || !delta.is_empty() %}
   <span class="pick-pts-meta">
-    {% if let Some(projected) = projected %}<span class="pick-pts-proj {% if row.projection_tone() == "over" %}text-success{% else if row.projection_tone() == "under" %}text-error{% endif %}" title="Projected final">{{ projected }}</span>{% endif %}
+    {% let tone = row.projection_tone() %}
+    {% if let Some(projected) = projected %}<span class="pick-pts-proj {% if tone == "over" %}text-success{% else if tone == "under" %}text-error{% else if tone == "final" %}text-base-content/50{% endif %}" title="{{ row.projection_title() }}">{{ projected }}</span>{% endif %}
     <span class="pick-pts-delta{{ row.score_flash_class() }}">{{ delta }}</span>
   </span>
   {% endif %}

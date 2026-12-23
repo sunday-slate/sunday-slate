@@ -466,10 +466,16 @@ impl SlotRow {
         self.points.is_some()
     }
 
-    /// The completed page shows the original pregame projection; live pages
-    /// show the pick's current projected final.
+    /// Official scores and final games are settled, so their projection row
+    /// shows the original pregame projection.
+    fn is_final(&self) -> bool {
+        self.official || self.phase == Some(LiveGamePhase::Final)
+    }
+
+    /// A final game shows the original pregame projection; other games show
+    /// the pick's current projected final.
     pub fn projection_str(&self) -> Option<String> {
-        let projection = if self.official {
+        let projection = if self.is_final() {
             self.pregame_projection
         } else {
             self.live_projection.or(self.pregame_projection)
@@ -477,16 +483,24 @@ impl SlotRow {
         projection.map(scoring::format_points)
     }
 
-    /// Live projections are tinted against the original pregame projection;
-    /// completed pages are neutral.
+    /// `"final"` for a final game's pregame projection; live projections are
+    /// `"over"` or `"under"` the original pregame projection, or empty.
     pub fn projection_tone(&self) -> &'static str {
-        if self.official {
-            ""
+        if self.is_final() {
+            "final"
         } else {
             live::projection_tone(
                 self.live_projection.or(self.pregame_projection),
                 self.pregame_projection,
             )
+        }
+    }
+
+    pub fn projection_title(&self) -> &'static str {
+        if self.is_final() {
+            "Pregame projection"
+        } else {
+            "Projected final"
         }
     }
 
@@ -1853,14 +1867,56 @@ mod tests {
     }
 
     #[test]
-    fn completed_row_shows_original_projection_without_tone() {
+    fn final_row_shows_the_pregame_projection_with_the_final_tone() {
         let mut picks = picks();
         let row = &mut picks.rows[0];
         assert!(row.official);
         row.pregame_projection = Some(18.4);
         row.live_projection = Some(20.0);
         assert_eq!(row.projection_str().as_deref(), Some("18.40"));
-        assert_eq!(row.projection_tone(), "");
+        assert_eq!(row.projection_tone(), "final");
+
+        row.official = false;
+        row.phase = Some(LiveGamePhase::Final);
+        assert_eq!(row.projection_str().as_deref(), Some("18.40"));
+        assert_eq!(row.projection_tone(), "final");
+    }
+
+    #[test]
+    fn mixed_slate_renders_pregame_projections_for_final_games_only() {
+        let mut picks = picks();
+        for row in &mut picks.rows {
+            row.official = false;
+            row.phase = Some(LiveGamePhase::InProgress);
+            row.pregame_projection = Some(18.4);
+            row.live_projection = Some(21.0);
+            row.points = Some(12.0);
+        }
+        picks.rows[0].phase = Some(LiveGamePhase::Final);
+        picks.rows[0].live_projection = Some(24.7);
+        picks.rows[0].points = Some(24.7);
+        let dom_ids: Vec<String> = picks.rows.iter().map(SlotRow::dom_id).collect();
+
+        let html = crate::entries::handlers::render_score_regions(page_with_picks(Some(picks)));
+        let points = |dom_id: &str| {
+            html.split_once(&format!("entry-7-{dom_id}-points"))
+                .and_then(|(_, rest)| rest.split_once("</div>"))
+                .map(|(points, _)| points.to_owned())
+                .expect("points region")
+        };
+
+        let final_game = points(&dom_ids[0]);
+        assert!(
+            final_game.contains(r#"title="Pregame projection">18.40</span>"#)
+                && final_game.contains("text-base-content/50"),
+            "{final_game}"
+        );
+        let live_game = points(&dom_ids[1]);
+        assert!(
+            live_game.contains(r#"title="Projected final">21.00</span>"#)
+                && live_game.contains("text-success"),
+            "{live_game}"
+        );
     }
 
     #[test]
@@ -1899,7 +1955,7 @@ mod tests {
         );
 
         assert_eq!(picks.rows[1].projection_str().as_deref(), Some("18.40"));
-        assert_eq!(picks.rows[1].projection_tone(), "");
+        assert_eq!(picks.rows[1].projection_tone(), "final");
         assert_eq!(picks.rows[8].projection_str().as_deref(), Some("7.50"));
     }
 
