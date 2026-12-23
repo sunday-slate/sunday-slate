@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "created_at": "2026-09-11 00:25:00.0 +00:00:00",
+  "completed_at": "2026-09-11 04:10:00.5 +00:00:00",
+  "slate_date": "2026-09-10",
+  "games": [
+    {
+      "game_id": "2026_01_SF_LAR",
+      "tank01_game_id": "20260910_SF@LAR",
+      "file_name": "games/20260910_SF_at_LAR.ndjson"
+    }
+  ],
+  "policy": {
+    "scoreboard_cadence_seconds": 20,
+    "box_score_cadence_seconds": 20,
+    "every_fifth_play_by_play": true,
+    "final_followups": 3,
+    "final_followup_interval_seconds": 300
+  },
+  "completion_reason": "final_followups_complete",
+  "terminal_sequence": 2
+}
