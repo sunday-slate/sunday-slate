@@ -74,6 +74,17 @@ fix:
     cargo fmt --all
     cargo clippy --workspace --all-targets --fix --allow-dirty --allow-staged
 
+# Check TAG (e.g. v0.2.0) against the workspace version and CHANGELOG.md, then print its release notes.
+[group('release')]
+[positional-arguments]
+release-notes TAG:
+    scripts/release_notes.py "$1"
+
+# Test the release notes script
+[group('release')]
+test-scripts:
+    python3 -m unittest discover -s scripts -p 'test_*.py'
+
 # Refresh the sqlx offline query cache (consolidated at the workspace-root .sqlx).
 [group('db')]
 sqlx-cache:

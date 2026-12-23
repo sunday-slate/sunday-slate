@@ -72,8 +72,10 @@ stay in memory until restart, and only a signed-in admin can read them at
 
 `environmentFile` has been removed, and evaluation fails if it is still set.
 
-1. Put each secret in its own file, set `smtpPasswordFile` and
-   `tank01ApiKeyFile`, and remove `environmentFile`.
+1. Put each secret in its own file and set `smtpPasswordFile` and
+   `tank01ApiKeyFile`. Move any other settings the environment file set, such
+   as `base_url` or the SMTP host and username, into `settings` under their new
+   names. Then remove `environmentFile`.
 2. Remove `SUNDAY_SLATE__NFLVERSE_GITHUB_TOKEN`; no token is needed.
 3. Remove `database_url`, `media_dir` and the other `*_database_url` keys from
    `settings`. If they used the default `./storage` paths, the data stays where

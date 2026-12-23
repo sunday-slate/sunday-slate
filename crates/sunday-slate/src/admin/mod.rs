@@ -17,6 +17,8 @@ use crate::auth::AdminUser;
 use crate::chrome::Chrome;
 use crate::{AppError, AppState};
 
+pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 #[derive(Template)]
 #[template(path = "admin/index.html")]
 struct IndexTemplate {
@@ -94,6 +96,7 @@ mod tests {
         page.assert_status_ok();
         page.assert_text_contains("Admin Tools");
         page.assert_text_contains("/admin/avatars");
+        page.assert_text_contains(concat!("Sunday Slate ", env!("CARGO_PKG_VERSION")));
     }
 
     #[tokio::test]
