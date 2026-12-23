@@ -10,10 +10,13 @@
 {% block content %}
 <div id="draft-root" class="-mx-4 -mt-5">
 
-  {# Sticky salary band under the top bar #}
+  {# Sticky salary band under the top bar. With a projected total, the total
+     takes the top right and the cap note shares the small line with a short
+     open count; the team name truncates first and the right side never wraps. #}
+  {% let projection = page.projection() %}
   <div class="sticky top-14 z-10 border-b border-base-300 bg-base-100 px-4 py-3 shadow-md">
     <div class="flex items-baseline justify-between gap-2">
-      <div class="min-w-0">
+      <div class="shrink-0 whitespace-nowrap">
         <span class="text-lg font-semibold tracking-tight{% if page.over_cap() %} text-error{% endif %}">
           {{ page.remaining_str() }}
         </span>
@@ -23,16 +26,25 @@
         <span class="text-sm text-base-content/50"> salary remaining</span>
         {% endif %}
       </div>
-      {% if let Some(note) = page.cap_note() %}
-      <div class="shrink-0 text-sm tabular-nums text-base-content/50">
+      {% if let Some(projection) = projection %}
+      {% call info::amount(projection.title(), projection.total_str(), "text-lg font-bold") %}{% endcall %}
+      {% else if let Some(note) = page.cap_note() %}
+      <div class="shrink-0 whitespace-nowrap text-sm tabular-nums text-base-content/50">
         {{ note }}
       </div>
       {% endif %}
     </div>
     <div class="mt-0.5 flex items-baseline justify-between gap-2">
       <div class="min-w-0 truncate text-xs text-base-content/50">{{ page.contest_name }} · {{ page.team_name }}</div>
-      {% if let Some(hint) = page.save_hint() %}
-      <div class="shrink-0 text-xs text-base-content/50">{{ hint }}</div>
+      {% let note = page.cap_note() %}
+      {% let open = page.open_count() %}
+      {% if projection.is_some() && (note.is_some() || open.is_some()) %}
+      <div class="shrink-0 whitespace-nowrap text-xs tabular-nums text-base-content/50">
+        {%- if let Some(note) = note %}{{ note }}{% endif -%}
+        {%- if let Some(open) = open %}{% if note.is_some() %} · {% endif %}<span aria-hidden="true">{{ open.short }}</span><span class="sr-only">{{ open.full }}</span>{% endif -%}
+      </div>
+      {% else if let Some(open) = open %}
+      <div class="shrink-0 whitespace-nowrap text-xs text-base-content/50">{{ open.full }}</div>
       {% endif %}
     </div>
   </div>
@@ -62,7 +74,7 @@
           </div>
           <div class="text-base font-bold tnum">{{ n.salary_str() }}</div>
         </div>
-        {% call info::info_columns(n) %}{% endcall %}
+        {% call info::info_columns(n, true) %}{% endcall %}
       </div>
       {% if !page.locked %}
       <a href="/contests/{{ contest_id }}/draft-entry/{{ row.slot }}" data-navigation-link

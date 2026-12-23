@@ -988,6 +988,107 @@ async fn final_entry_shows_its_stored_pregame_projection(pool: SqlitePool) {
         body.contains(r#"title="Pregame projection for 2 of 9 picks">Proj 25.75*</div>"#),
         "the RB and DST projections replace the word points: {body}"
     );
+    assert!(
+        !body.contains(r#"<span class="sr-only">Pregame projection"#),
+        "the started contest drops the preview's projected total: {body}"
+    );
+}
+
+#[sqlx::test]
+async fn preview_header_totals_the_projections_the_rows_show(pool: SqlitePool) {
+    let (app, _mock) = app_at(&pool, BEFORE_KICKOFF).await;
+    let a = factories::team(&pool, TeamOptions::default()).await;
+    let mut players = stored_lineup_players();
+    players[0].espn_id = Some("ESPN-A".into());
+    let slate = publish_slate(&app, week1(), &[scheduled_game()], &players).await;
+    let alpha = factories::full_entry(&pool, slate, a.team.id, "00-A").await;
+    app.login_as(&a.owner).await;
+
+    let unprojected = app.get(&format!("/entries/{alpha}")).await.text();
+    assert!(
+        unprojected.contains(r#"<div class="shrink-0 whitespace-nowrap tnum text-lg font-bold" title="Salary remaining"><span class="sr-only">Salary remaining </span>$17,000</div>"#),
+        "without projections the salary takes the bold line: {unprojected}"
+    );
+    assert!(
+        !unprojected.contains(r#"<span class="sr-only">Pregame projection"#),
+        "{unprojected}"
+    );
+
+    app.nfl
+        .seed_projections_for_test(
+            week1(),
+            &HashMap::from([("ESPN-A", 18.44)]),
+            &HashMap::from([(TeamAbbr::KC, 7.24)]),
+        )
+        .await
+        .unwrap();
+    upload_slate(&app, week1(), &[scheduled_game()], &players).await;
+
+    let body = app.get(&format!("/entries/{alpha}")).await.text();
+    let proj = |class: &str, value: &str| {
+        format!(
+            "<div class=\"text-sm tabular-nums text-base-content/80{class}\">{value}</div>\n    <div class=\"text-[11px] text-base-content/50\">Proj</div>"
+        )
+    };
+    assert!(body.contains(&proj(" font-bold", "18.4")), "RB row: {body}");
+    assert!(body.contains(&proj(" font-bold", "7.2")), "DST row: {body}");
+    assert!(
+        body.contains(&proj("", "—")),
+        "an unprojected row keeps a plain dash: {body}"
+    );
+    let owner_marker = r#"<div class="flex items-baseline gap-3 text-sm text-base-content/50">"#;
+    let team_row = text_after(
+        &body,
+        "truncate text-lg font-semibold tracking-tight",
+        owner_marker,
+    );
+    let owner_row = text_after(&body, owner_marker, r#"<div class="pick-list">"#);
+    // The raw 25.68 would round to 25.7, not the rows' 18.4 + 7.2.
+    assert!(
+        team_row.contains(r#"<div class="shrink-0 whitespace-nowrap tnum text-lg font-bold" title="Pregame projection for 2 of 9 picks"><span class="sr-only">Pregame projection for 2 of 9 picks </span>25.6*"#),
+        "the team's row carries the bold total of the shown projections: {team_row}"
+    );
+    assert!(
+        owner_row.contains(
+            r#"title="Salary remaining"><span class="sr-only">Salary remaining </span>$17,000"#
+        ),
+        "the owner's muted row carries the salary: {owner_row}"
+    );
+
+    let editor = app
+        .get(&format!("/contests/{}/draft-entry", slate.0))
+        .await
+        .text();
+    assert!(editor.contains(&proj(" font-bold", "18.4")), "{editor}");
+    assert!(editor.contains(&proj("", "—")), "{editor}");
+    let band_total = |html: &str| {
+        text_after(
+            html,
+            r#"<span class="sr-only">Pregame projection"#,
+            "</div>",
+        )
+        .rsplit("</span>")
+        .next()
+        .unwrap_or_default()
+        .to_string()
+    };
+    assert_eq!(band_total(&editor), "25.6*", "{editor}");
+
+    let editor_path = format!("/contests/{}/draft-entry", slate.0);
+    app.post(&format!("{editor_path}/RB1/clear"), "").await;
+    let cleared = app.get(&editor_path).await.text();
+    assert_eq!(
+        band_total(&cleared),
+        "7.2*",
+        "the removed pick leaves the total: {cleared}"
+    );
+    app.post(&format!("{editor_path}/RB1"), "value=00-A").await;
+    let readded = app.get(&editor_path).await.text();
+    assert_eq!(
+        band_total(&readded),
+        "25.6*",
+        "the added pick rejoins it: {readded}"
+    );
 }
 
 #[sqlx::test]

@@ -242,7 +242,11 @@ mod tests {
                 per_open: 6_666,
             },
             slots: RosterSlot::iter()
-                .map(|slot| EditorSlotRow { slot, info: None })
+                .map(|slot| EditorSlotRow {
+                    slot,
+                    picked: false,
+                    info: None,
+                })
                 .collect(),
             locked: false,
             entry_id: None,
@@ -279,6 +283,68 @@ mod tests {
         );
     }
 
+    fn render_band(page: EditorPage) -> String {
+        let html = EditorView {
+            page,
+            chrome: Chrome::focused("Edit Lineup", "/contests/1"),
+            contest_id: 1,
+        }
+        .render()
+        .expect("editor renders");
+        crate::tests::utils::text_after(&html, "sticky top-14", r#"<div class="pick-list">"#)
+            .to_string()
+    }
+
+    #[test]
+    fn editor_band_totals_the_picks_so_far_beside_the_salary() {
+        let pick = |row: &mut EditorSlotRow, projected: Option<f64>| {
+            let mut player = salaried("A", DfsPosition::Qb, 5_000, None);
+            player.projected_points = projected;
+            row.picked = true;
+            row.info = Some(PickInfo::new(player, None));
+        };
+        let mut page = empty_page();
+        pick(&mut page.slots[0], Some(18.44));
+        pick(&mut page.slots[1], Some(7.24));
+        page.cap.filled = 2;
+        page.cap.remaining = 50_000;
+        page.cap.per_open = 7_142;
+        let band = render_band(page);
+        assert!(
+            band.contains(r#"title="Pregame projection"><span class="sr-only">Pregame projection </span>25.6</div>"#),
+            "the open positions do not star the shown projections' total: {band}"
+        );
+        assert!(
+            band.contains(r#"$7,142 per open · <span aria-hidden="true">7 left</span><span class="sr-only">7 positions left to fill</span>"#),
+            "the cap note shares the small line with the short count: {band}"
+        );
+
+        let mut page = empty_page();
+        pick(&mut page.slots[0], Some(18.44));
+        pick(&mut page.slots[1], None);
+        // A stored pick the slate no longer prices is still a pick.
+        page.slots[2].picked = true;
+        page.cap.filled = 3;
+        let band = render_band(page);
+        assert!(
+            band.contains(r#"title="Pregame projection for 1 of 3 picks"><span class="sr-only">Pregame projection for 1 of 3 picks </span>18.4*</div>"#),
+            "unprojected picks star the total: {band}"
+        );
+
+        let mut page = empty_page();
+        for row in &mut page.slots {
+            pick(row, Some(10.0));
+        }
+        page.cap.filled = 9;
+        page.cap.remaining = 0;
+        let band = render_band(page);
+        assert!(band.contains(">90.0</div>"), "{band}");
+        assert!(
+            band.contains(r#"tabular-nums text-base-content/50">All positions filled</div>"#),
+            "a full lineup's small line says so: {band}"
+        );
+    }
+
     #[test]
     fn editor_hides_the_header_save_until_saveable() {
         let html = EditorView {
@@ -296,6 +362,11 @@ mod tests {
             html.contains("9 positions left to fill"),
             "the save blocker echoes in the salary band: {html}"
         );
+        assert!(
+            html.contains("$6,666 per open"),
+            "with no total the cap note keeps the top right: {html}"
+        );
+        assert!(!html.contains("Pregame projection"), "{html}");
     }
 
     #[test]
@@ -319,6 +390,7 @@ mod tests {
         page.slots = RosterSlot::iter()
             .map(|slot| EditorSlotRow {
                 slot,
+                picked: true,
                 info: Some(player_info(
                     &format!("Player {slot}"),
                     6_800,

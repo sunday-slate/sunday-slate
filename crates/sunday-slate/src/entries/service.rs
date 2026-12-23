@@ -311,7 +311,15 @@ impl PickInfo {
     pub fn projected_str(&self) -> String {
         self.salaried
             .projected_points
-            .map_or_else(|| "—".into(), |points| format!("{points:.1}"))
+            .map_or_else(|| "—".into(), scoring::format_projection)
+    }
+
+    /// The projection at the precision `projected_str` shows, so totals add up
+    /// to the rows.
+    pub fn displayed_projection(&self) -> Option<f64> {
+        self.salaried
+            .projected_points
+            .map(scoring::displayed_projection)
     }
 
     /// `"18.4"` for the info column.
@@ -832,6 +840,22 @@ impl EntryPreview {
     pub fn remaining_str(&self) -> String {
         format!("${}", scoring::format_thousands(SALARY_CAP - self.spent))
     }
+
+    pub fn projection(&self) -> Option<PregameProjection> {
+        picks_projection(self.rows.iter().map(|row| row.info.as_ref()))
+    }
+}
+
+/// The picks' displayed projections summed over those that have one, so the
+/// total adds up to the rows; a pick with no priced row counts as unprojected.
+pub fn picks_projection<'a>(
+    picks: impl IntoIterator<Item = Option<&'a PickInfo>>,
+) -> Option<PregameProjection> {
+    PregameProjection::sum(
+        picks
+            .into_iter()
+            .map(|pick| pick.and_then(PickInfo::displayed_projection)),
+    )
 }
 
 /// One preview row: the slot and who fills it, `None` when the slate has no
@@ -1303,10 +1327,12 @@ mod tests {
         let full = Some(PregameProjection {
             points: 112.4,
             projected_picks: 9,
+            picks: 9,
         });
         let partial = Some(PregameProjection {
             points: 98.2,
             projected_picks: 8,
+            picks: 9,
         });
 
         let caption = score_summary(Official, Some(picks()), full);

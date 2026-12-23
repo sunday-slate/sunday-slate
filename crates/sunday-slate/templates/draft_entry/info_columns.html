@@ -39,8 +39,14 @@
 </div>
 {% endmacro %}
 
-{# Two info lines: game over kickoff, then projection, FPPG and GP. #}
-{% macro info_columns(info) %}
+{# A header amount that never wraps, labelled for screen readers and on hover. #}
+{% macro amount(label, value, class) %}
+<div class="shrink-0 whitespace-nowrap tnum {{ class }}" title="{{ label }}"><span class="sr-only">{{ label }} </span>{{ value }}</div>
+{% endmacro %}
+
+{# Two info lines: game over kickoff, then projection, FPPG and GP. A lineup's
+   own rows, in the editor and the pregame preview, bold their projections. #}
+{% macro info_columns(info, bold_projection = false) %}
 <div class="mt-1 flex items-end gap-4">
   <div class="min-w-0 flex-1">
     <div class="truncate text-sm tabular-nums text-base-content/80">
@@ -52,7 +58,7 @@
     </div>
   </div>
   <div class="text-right">
-    <div class="text-sm tabular-nums text-base-content/80">{{ info.projected_str() }}</div>
+    <div class="text-sm tabular-nums text-base-content/80{% if bold_projection && info.displayed_projection().is_some() %} font-bold{% endif %}">{{ info.projected_str() }}</div>
     <div class="text-[11px] text-base-content/50">Proj</div>
   </div>
   <div class="text-right">
