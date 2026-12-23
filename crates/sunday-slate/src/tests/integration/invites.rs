@@ -213,6 +213,22 @@ async fn invitee_to_second_league_lands_in_that_league() {
     let loc = loc.to_str().unwrap();
     assert!(loc.starts_with("/invite/create-user?token="), "loc: {loc}");
 
+    let form = app.get(loc).await;
+    form.assert_status_ok();
+    let body = form.text();
+    assert!(
+        body.contains(r#"action="/invite/create-user""#) && body.contains(r#"name="password""#),
+        "password form: {body}"
+    );
+    assert!(
+        body.contains(r#"value="newbie@test.local""#),
+        "invited email: {body}"
+    );
+    assert!(
+        body.contains(&format!(r#"name="token" value="{token}""#)),
+        "invite token: {body}"
+    );
+
     // Set a password. This logs the new user in.
     let password: String = Password(8..16).fake();
     let body = form_body(&[

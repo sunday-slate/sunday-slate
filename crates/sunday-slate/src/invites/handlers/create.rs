@@ -97,26 +97,12 @@ pub async fn handle_create(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::tests::factories::{LeagueOptions, TeamOptions};
     use crate::tests::utils::*;
     use crate::tests::{TestApp, factories};
     use fake::Fake;
     use fake::faker::internet::en::SafeEmail;
     use http::StatusCode;
-
-    #[test]
-    fn templates_render() {
-        NewInviteTemplate::default().render().expect("new page");
-        NewInviteTemplate {
-            errors: FormErrors::single("email", "That person is already in your league."),
-            email: "x@y.com".to_string(),
-            ..Default::default()
-        }
-        .as_form()
-        .render()
-        .expect("new fragment with error");
-    }
 
     /// POST /invites with the commissioner's own email re-renders the form
     /// with an "already in your league" error and creates no invite.

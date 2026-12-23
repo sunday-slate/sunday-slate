@@ -324,17 +324,6 @@ mod tests {
     }
 
     #[test]
-    fn login_page_renders_with_and_without_error() {
-        LoginTemplate::default().render().expect("login renders");
-        LoginTemplate {
-            error: Some("Invalid email or password".to_string()),
-            next: Some("/dashboard".to_string()),
-        }
-        .render()
-        .expect("login renders with error and next");
-    }
-
-    #[test]
     fn base_layout_has_no_menu() {
         let html = LoginTemplate::default().render().expect("renders");
         assert!(

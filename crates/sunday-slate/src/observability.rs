@@ -287,7 +287,7 @@ mod tests {
     use std::collections::VecDeque;
     use std::io::Write;
     use std::pin::Pin;
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, LazyLock, Mutex};
     use std::task::{Context as TaskContext, Poll};
 
     use axum::Router;
@@ -298,7 +298,9 @@ mod tests {
     use futures_util::stream;
     use http_body_util::BodyExt;
     use tower::ServiceExt;
+    use tracing::Dispatch;
     use tracing::instrument::WithSubscriber;
+    use tracing::subscriber::NoSubscriber;
     use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt};
 
     use super::{INPUT_CAPTURE_LIMIT, request_logging};
@@ -326,7 +328,13 @@ mod tests {
         }
     }
 
+    /// While only one subscriber exists, tracing decides whether a line is ever
+    /// logged from the first thread to reach it. A second one makes it ask all.
+    static SECOND_SUBSCRIBER: LazyLock<Dispatch> =
+        LazyLock::new(|| Dispatch::new(NoSubscriber::default()));
+
     fn subscriber(filter: &str, captured: Captured) -> impl tracing::Subscriber + Send + Sync {
+        LazyLock::force(&SECOND_SUBSCRIBER);
         tracing_subscriber::registry()
             .with(EnvFilter::new(filter))
             .with(
@@ -469,6 +477,22 @@ mod tests {
         let rest = &logs[start..];
         let end = rest.find('"')?;
         Some(rest[..end].to_string())
+    }
+
+    #[test]
+    fn captures_a_line_first_logged_from_another_thread() {
+        fn log_line() {
+            tracing::info!("shared line");
+        }
+
+        let captured = Captured::default();
+        tracing::subscriber::with_default(http_subscriber(captured.clone()), || {
+            std::thread::spawn(log_line).join().unwrap();
+            log_line();
+        });
+
+        let logs = captured.text();
+        assert_eq!(logs.matches("shared line").count(), 1, "log: {logs}");
     }
 
     #[tokio::test]

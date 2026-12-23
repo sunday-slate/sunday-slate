@@ -199,14 +199,14 @@ async fn name_editor_prefills_validates_and_updates() {
     let valid = app
         .post(
             &edit_path,
-            &form_body(&[("name", "  New   Team  "), ("owner_name", "  New   Owner ")]),
+            &form_body(&[("name", "  4th   &  Long  "), ("owner_name", "  José ")]),
         )
         .await;
     valid.assert_status(StatusCode::SEE_OTHER);
     assert_eq!(valid.header("location"), format!("/teams/{team_id}"));
     assert_eq!(
         stored_names(&app.pool, team).await,
-        ("New Team".to_owned(), "New Owner".to_owned())
+        ("4th & Long".to_owned(), "José".to_owned())
     );
 }
 

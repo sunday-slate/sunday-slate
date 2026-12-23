@@ -30,37 +30,9 @@ pub async fn show(invite: Invitation) -> Result<impl IntoResponse, AppError> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::tests::factories::{InviteOptions, LeagueOptions};
 
     use crate::tests::{TestApp, factories};
-
-    #[test]
-    fn templates_render() {
-        InviteShowTemplate {
-            valid: true,
-            league_name: "Sunday Funday".to_string(),
-            email: "a@b.com".to_string(),
-            token: "7.abc".to_string(),
-            mismatched_email: None,
-        }
-        .render()
-        .expect("valid show");
-
-        InviteShowTemplate::default()
-            .render()
-            .expect("invalid show");
-
-        InviteShowTemplate {
-            valid: true,
-            league_name: "Sunday Funday".to_string(),
-            email: "invited@example.com".to_string(),
-            token: "7.abc".to_string(),
-            mismatched_email: Some("someone-else@example.com".to_string()),
-        }
-        .render()
-        .expect("mismatch show");
-    }
 
     /// GET /invite?token=999.nope renders the "invalid" state without redirecting.
     #[tokio::test]

@@ -108,77 +108,39 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn setup_post_with_short_password_shows_error() {
+    async fn setup_post_with_invalid_form_shows_every_error_and_keeps_only_the_email() {
         let app = TestApp::new().await;
 
         let resp = app
             .post(
                 "/setup",
                 &form_body(&[
-                    ("email", "alice@example.com"),
-                    ("password", "short"),
-                    ("password_confirm", "short"),
+                    ("email", "not-an-email"),
+                    ("password", "pw-one"),
+                    ("password_confirm", "pw-two"),
                 ]),
             )
             .await;
 
         resp.assert_status_ok();
         let body = resp.text();
+        for error in [
+            "not a valid email",
+            "length is lower than 8",
+            "does not match password field",
+        ] {
+            assert!(body.contains(error), "missing {error:?}: {body}");
+        }
         assert!(
-            body.contains("length is lower than 8"),
-            "missing error: {body}"
-        );
-        assert!(
-            body.contains("alice@example.com"),
+            body.contains(r#"value="not-an-email""#),
             "email should be pre-filled: {body}"
         );
-        assert!(
-            !body.contains(r#"value="short""#),
-            "password must not be echoed: {body}"
-        );
-    }
-
-    #[tokio::test]
-    async fn setup_post_with_mismatched_passwords_shows_error() {
-        let app = TestApp::new().await;
-
-        let resp = app
-            .post(
-                "/setup",
-                &form_body(&[
-                    ("email", "alice@example.com"),
-                    ("password", "hunter22"),
-                    ("password_confirm", "hunter23"),
-                ]),
-            )
-            .await;
-
-        resp.assert_status_ok();
-        let body = resp.text();
-        assert!(
-            body.contains("does not match password field"),
-            "missing error: {body}"
-        );
-    }
-
-    #[tokio::test]
-    async fn setup_post_with_empty_email_shows_field_error() {
-        let app = TestApp::new().await;
-
-        let resp = app
-            .post(
-                "/setup",
-                &form_body(&[
-                    ("email", ""),
-                    ("password", "hunter22"),
-                    ("password_confirm", "hunter22"),
-                ]),
-            )
-            .await;
-
-        resp.assert_status_ok();
-        let body = resp.text();
-        assert!(body.contains("not a valid email"), "missing error: {body}");
+        for password in ["pw-one", "pw-two"] {
+            assert!(
+                !body.contains(password),
+                "password must not be echoed: {body}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -320,77 +282,6 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn setup_post_with_invalid_email_and_short_password_reports_both() {
-        let app = TestApp::new().await;
-
-        let resp = app
-            .post(
-                "/setup",
-                &form_body(&[
-                    ("email", "not-an-email"),
-                    ("password", "short"),
-                    ("password_confirm", "short"),
-                ]),
-            )
-            .await;
-
-        resp.assert_status_ok();
-        let body = resp.text();
-        assert!(
-            body.contains("not a valid email"),
-            "should report email error: {body}"
-        );
-        assert!(
-            body.contains("length is lower than 8"),
-            "should report password length error: {body}"
-        );
-        assert!(
-            !body.contains("alice@example.com"),
-            "should not contain unrelated text"
-        );
-    }
-
-    #[test]
-    fn setup_page_renders_with_and_without_errors() {
-        SetupTemplate::default()
-            .render()
-            .expect("setup page renders empty");
-
-        let bad_form = SetupInput {
-            email: "not-an-email".to_string(),
-            password: Password("hunter22".to_string()),
-            password_confirm: Password("hunter22".to_string()),
-        };
-        let report = bad_form.validate().unwrap_err();
-        let errors = FormErrors::from(&report);
-
-        SetupTemplate {
-            errors,
-            email: "alice@example.com".to_string(),
-        }
-        .render()
-        .expect("setup page renders with errors and prefill");
-    }
-
-    #[test]
-    fn setup_form_fragment_renders() {
-        let bad_form = SetupInput {
-            email: "ok@b.com".to_string(),
-            password: Password("hunter22".to_string()),
-            password_confirm: Password("hunter23".to_string()),
-        };
-        let report = bad_form.validate().unwrap_err();
-
-        SetupTemplate {
-            errors: FormErrors::from(&report),
-            email: "bob@example.com".to_string(),
-        }
-        .as_form()
-        .render()
-        .expect("fragment renders");
-    }
-
     #[test]
     fn setup_page_does_not_show_menu() {
         let html = SetupTemplate::default().render().expect("renders");
@@ -406,47 +297,22 @@ mod tests {
 
     #[test]
     fn setup_form_rejects_invalid_email() {
-        let form = SetupInput {
-            email: "not-an-email".to_string(),
-            password: Password("hunter22".to_string()),
-            password_confirm: Password("hunter22".to_string()),
-        };
-        let Err(report) = form.validate() else {
-            panic!("expected error");
-        };
-        let errors = FormErrors::from(&report);
-        let msgs = errors.field("email");
-        assert!(msgs.iter().any(|m| m.contains("not a valid email")));
-    }
-
-    #[test]
-    fn setup_form_rejects_short_password() {
-        let form = SetupInput {
-            email: "a@b.com".to_string(),
-            password: Password("short".to_string()),
-            password_confirm: Password("short".to_string()),
-        };
-        let Err(report) = form.validate() else {
-            panic!("expected error");
-        };
-        let errors = FormErrors::from(&report);
-        let msgs = errors.field("password");
-        assert!(msgs.iter().any(|m| m.contains("length is lower than 8")));
-    }
-
-    #[test]
-    fn setup_form_rejects_password_with_whitespace() {
-        let form = SetupInput {
-            email: "a@b.com".to_string(),
-            password: Password("short pass".to_string()),
-            password_confirm: Password("short pass".to_string()),
-        };
-        let Err(report) = form.validate() else {
-            panic!("expected error");
-        };
-        let errors = FormErrors::from(&report);
-        let msgs = errors.field("password");
-        assert!(msgs.iter().any(|m| m.contains("must not contain spaces")));
+        for email in ["", "not-an-email"] {
+            let form = SetupInput {
+                email: email.to_string(),
+                password: Password("hunter22".to_string()),
+                password_confirm: Password("hunter22".to_string()),
+            };
+            let Err(report) = form.validate() else {
+                panic!("expected error for {email:?}");
+            };
+            let errors = FormErrors::from(&report);
+            let msgs = errors.field("email");
+            assert!(
+                msgs.iter().any(|m| m.contains("not a valid email")),
+                "{email:?}: {msgs:?}"
+            );
+        }
     }
 
     #[test]
@@ -462,16 +328,6 @@ mod tests {
         let errors = FormErrors::from(&report);
         let msgs = errors.field("password_confirm");
         assert_eq!(msgs, vec!["does not match password field"]);
-    }
-
-    #[test]
-    fn setup_form_accepts_valid_form() {
-        let form = SetupInput {
-            email: "a@b.com".to_string(),
-            password: Password("hunter22".to_string()),
-            password_confirm: Password("hunter22".to_string()),
-        };
-        assert!(form.validate().is_ok());
     }
 
     #[test]

@@ -281,576 +281,86 @@ async fn refresh_fixed_kickoffs(
     Ok(())
 }
 
-#[cfg(any())]
+#[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use time::OffsetDateTime;
     use time::macros::datetime;
 
-    use super::{by_id, for_week, game_ids, is_fixed, reconcile};
+    use super::{for_season, for_week, game_ids, is_fixed, reconcile};
     use crate::slates::{SlateId, SlateProposal};
     use crate::store::Store;
-    use crate::store::player_link::{links, save_links};
-    use crate::{Game, PlayerLink, Season, SeasonWeek, Week};
+    use crate::{Season, SeasonWeek, Week};
 
-    async fn store() -> Store {
-        Store::in_memory().await.expect("in-memory store")
-    }
+    const KICKOFF: OffsetDateTime = datetime!(2025-10-05 17:00 UTC);
 
-    fn reg_week(week: u8) -> SeasonWeek {
+    fn week(week: u8) -> SeasonWeek {
         SeasonWeek {
             season: Season(2025),
             week: Week(week),
-        }
-    }
-
-    fn post_week(week: u8) -> SeasonWeek {
-        SeasonWeek {
-            season: Season(2025),
-            week: Week(week),
-        }
-    }
-
-    fn game(id: &str, kickoff: Option<OffsetDateTime>) -> Game {
-        Game {
-            game_id: id.into(),
-            season_week: SeasonWeek {
-                season: Season(2025),
-                week: Week(5),
-            },
-            kickoff,
-            away_team: "KC".parse().unwrap(),
-            home_team: "BUF".parse().unwrap(),
-            home_score: None,
-            away_score: None,
         }
     }
 
     fn proposal(
-        week: SeasonWeek,
+        id: i64,
         name: &str,
         kickoff: Option<OffsetDateTime>,
-        ids: &[&str],
+        game_ids: &[&str],
     ) -> SlateProposal {
         SlateProposal {
-            id: SlateId(i64::from(week.encode()) * 10 + kind(name)),
+            id: SlateId(id),
             name: name.into(),
             kickoff,
             multiday: false,
-            game_ids: ids.iter().map(|id| id.to_string()).collect(),
-        }
-    }
-
-    fn kind(name: &str) -> i64 {
-        match name {
-            "Thanksgiving" | "Christmas" => 0,
-            _ => 1,
+            game_ids: game_ids.iter().map(ToString::to_string).collect(),
         }
     }
 
     #[tokio::test]
-    async fn metadata_roundtrips_without_nflverse_or_games() {
-        let store = store().await;
-        let week = reg_week(5);
-
-        let first = reconcile(
-            &store,
-            week,
-            &[proposal(week, "Week 5", None, &[])],
-            &[],
-            false,
-        )
-        .await
-        .expect("reconcile");
-        assert_eq!(first.len(), 1, "the proposal's metadata is stored");
-
-        let slate = by_id(store.reader(), first[0].id)
-            .await
-            .expect("by id")
-            .expect("stored slate");
-        assert_eq!(slate.id, first[0].id);
-        assert_eq!(slate.season_week, week);
-        assert_eq!(slate.name, "Week 5");
-        assert_eq!(
-            slate.kickoff, None,
-            "the unknown kickoff survives the round trip"
-        );
-    }
-
-    #[tokio::test]
-    async fn repeated_reconciliation_preserves_assigned_ids() {
-        let store = store().await;
-
-        let week = reg_week(5);
-        let proposals = [proposal(week, "Week 5", None, &[])];
-        let first = reconcile(&store, week, &proposals, &[], false)
-            .await
-            .expect("first reconcile");
-        let second = reconcile(&store, week, &proposals, &[], false)
-            .await
-            .expect("second reconcile");
-        assert_eq!(first[0].id, second[0].id);
-        assert_eq!(
-            first[0].id,
-            SlateId(20250051),
-            "REG 2025 week 5's main slate carries its derived id"
-        );
-
-        let week_13 = reg_week(13);
-        let established = reconcile(
-            &store,
-            week_13,
-            &[
-                proposal(week_13, "Week 13", None, &[]),
-                proposal(week_13, "Thanksgiving", None, &[]),
-            ],
-            &[],
-            false,
-        )
-        .await
-        .expect("week 13 reconcile");
-        assert_eq!(
-            established
-                .iter()
-                .find(|slate| slate.name == "Week 13")
-                .expect("the main slate")
-                .id,
-            SlateId(20250131)
-        );
-        assert_eq!(
-            established
-                .iter()
-                .find(|slate| slate.name == "Thanksgiving")
-                .expect("the holiday slate")
-                .id,
-            SlateId(20250130)
-        );
-
-        let other_week = reconcile(
-            &store,
-            reg_week(6),
-            &[proposal(reg_week(6), "Week 6", None, &[])],
-            &[],
-            false,
-        )
-        .await
-        .expect("other week reconcile");
-        assert_eq!(other_week.len(), 1);
-        assert_eq!(other_week[0].id, SlateId(20250061));
-        assert_ne!(
-            first[0].id, other_week[0].id,
-            "a different week gets its own id"
-        );
-
-        let other_name = reconcile(
-            &store,
-            week,
-            &[proposal(week, "Thanksgiving", None, &[])],
-            &[],
-            false,
-        )
-        .await
-        .expect("other name reconcile");
-        let thanksgiving = other_name
-            .iter()
-            .find(|slate| slate.name == "Thanksgiving")
-            .expect("the thanksgiving slate");
-        assert_eq!(thanksgiving.id, SlateId(20250050));
-        assert_ne!(
-            first[0].id, thanksgiving.id,
-            "a different name gets its own id"
-        );
-    }
-
-    #[tokio::test]
-    async fn metadata_queries_are_week_scoped_and_chronological() {
-        let store = store().await;
-
-        let week = reg_week(13);
-        reconcile(
-            &store,
-            week,
-            &[
-                proposal(week, "Week 13", Some(datetime!(2025-11-27 18:00 UTC)), &[]),
-                proposal(
-                    week,
-                    "Thanksgiving",
-                    Some(datetime!(2025-11-30 17:00 UTC)),
-                    &[],
-                ),
-            ],
-            &[],
-            false,
-        )
-        .await
-        .expect("reconcile");
-        let got = for_week(store.reader(), week).await.expect("for week");
-        let names: Vec<&str> = got.iter().map(|slate| slate.name.as_str()).collect();
-        assert_eq!(names, ["Thanksgiving", "Week 13"], "slate id ascending");
-
-        let tie_week = reg_week(12);
-        reconcile(
-            &store,
-            tie_week,
-            &[
-                proposal(
-                    tie_week,
-                    "Sunday Night",
-                    Some(datetime!(2025-11-27 18:00 UTC)),
-                    &[],
-                ),
-                proposal(
-                    tie_week,
-                    "Thanksgiving",
-                    Some(datetime!(2025-11-27 18:00 UTC)),
-                    &[],
-                ),
-            ],
-            &[],
-            false,
-        )
-        .await
-        .expect("tie reconcile");
-        let tied = for_week(store.reader(), tie_week).await.expect("tie week");
-        assert_eq!(
-            tied.iter()
-                .map(|slate| slate.name.as_str())
-                .collect::<Vec<_>>(),
-            ["Thanksgiving", "Sunday Night"],
-            "the derived ids break the tie: holiday kind first"
-        );
-        assert_eq!(tied[0].kickoff, tied[1].kickoff, "both share a kickoff");
-        assert!(tied[0].id < tied[1].id, "the id breaks the kickoff tie");
-
-        let unknown_week = reg_week(11);
-        reconcile(
-            &store,
-            unknown_week,
-            &[
-                proposal(
-                    unknown_week,
-                    "Week 11",
-                    Some(datetime!(2025-11-27 18:00 UTC)),
-                    &[],
-                ),
-                proposal(unknown_week, "Thanksgiving", None, &[]),
-            ],
-            &[],
-            false,
-        )
-        .await
-        .expect("unknown reconcile");
-        let unknown = for_week(store.reader(), unknown_week)
-            .await
-            .expect("unknown week");
-        assert_eq!(
-            unknown
-                .iter()
-                .map(|slate| slate.name.as_str())
-                .collect::<Vec<_>>(),
-            ["Thanksgiving", "Week 11"],
-            "slate id ascending"
-        );
-
-        reconcile(
-            &store,
-            reg_week(18),
-            &[proposal(reg_week(18), "Week 18", None, &[])],
-            &[],
-            false,
-        )
-        .await
-        .expect("regular reconcile");
-        reconcile(
-            &store,
-            post_week(19),
-            &[proposal(post_week(19), "Wild Card", None, &[])],
-            &[],
-            false,
-        )
-        .await
-        .expect("postseason reconcile");
-        let reg = for_week(store.reader(), reg_week(18))
-            .await
-            .expect("reg week");
-        let post = for_week(store.reader(), post_week(19))
-            .await
-            .expect("post week");
-        assert_eq!(
-            reg.iter()
-                .map(|slate| slate.name.as_str())
-                .collect::<Vec<_>>(),
-            ["Week 18"]
-        );
-        assert_eq!(
-            post.iter()
-                .map(|slate| slate.name.as_str())
-                .collect::<Vec<_>>(),
-            ["Wild Card"]
-        );
-        assert_ne!(
-            reg[0].id, post[0].id,
-            "the last regular week and the first postseason week stay distinct"
-        );
-    }
-
-    #[tokio::test]
-    async fn metadata_without_memberships_reads_unfixed() {
-        let store = store().await;
-        let week = reg_week(5);
-
-        reconcile(
-            &store,
-            week,
-            &[proposal(week, "Week 5", None, &[])],
-            &[],
-            false,
-        )
-        .await
-        .expect("tentative reconcile");
-        assert!(
-            !for_week(store.reader(), week)
-                .await
-                .expect("for week")
-                .is_empty(),
-            "the metadata row is stored"
-        );
-        assert!(
-            !is_fixed(store.reader(), week).await.unwrap(),
-            "no membership rows exist, so the week reads unfixed"
-        );
-    }
-
-    #[tokio::test]
-    async fn fixed_week_ignores_replacement_proposals() {
-        let store = store().await;
-        let week = reg_week(5);
-        let games = [
-            game("a", Some(datetime!(2025-10-05 17:00 UTC))),
-            game("b", Some(datetime!(2025-10-05 20:25 UTC))),
+    async fn slates_with_equal_or_unknown_kickoffs_are_ordered_by_id() {
+        let store = Store::in_memory().await.expect("in-memory store");
+        let proposals = [
+            proposal(20250052, "A", Some(KICKOFF), &[]),
+            proposal(20250051, "B", None, &[]),
+            proposal(20250050, "C", Some(KICKOFF), &[]),
         ];
-        let initial = [proposal(
-            week,
-            "Week 5",
-            Some(datetime!(2025-10-05 17:00 UTC)),
-            &["a", "b"],
-        )];
-
-        let first = reconcile(&store, week, &initial, &games, true)
+        let reconciled = reconcile(&store, week(5), &proposals, &[], false)
             .await
-            .expect("fix");
-        assert_eq!(first.len(), 1);
-        let id = first[0].id;
-        assert_eq!(game_ids(store.reader(), id).await.unwrap(), vec!["a", "b"]);
-        assert!(is_fixed(store.reader(), week).await.unwrap());
+            .expect("reconcile");
 
-        let replacement = [proposal(
-            week,
-            "Week 5",
-            Some(datetime!(2025-10-05 16:00 UTC)),
-            &["b", "c"],
-        )];
-        let schedule = [
-            game("a", Some(datetime!(2025-10-05 17:00 UTC))),
-            game("b", Some(datetime!(2025-10-05 20:25 UTC))),
-            game("c", Some(datetime!(2025-10-05 16:00 UTC))),
-        ];
-        let second = reconcile(&store, week, &replacement, &schedule, false)
+        let slates = for_season(store.reader(), Season(2025))
             .await
-            .expect("replacement reconcile");
-        assert_eq!(second.len(), 1, "no replacement slate was created");
-        assert_eq!(second[0].id, id, "the stored slate keeps its id");
-        assert_eq!(
-            game_ids(store.reader(), id).await.unwrap(),
-            vec!["a", "b"],
-            "the replacement proposal did not change the snapshot"
-        );
-        assert!(is_fixed(store.reader(), week).await.unwrap());
-    }
-
-    #[tokio::test]
-    async fn fixed_kickoff_tracks_members_not_new_rule_matches() {
-        let store = store().await;
-        let week = reg_week(5);
-        let initial = [
-            game("a", Some(datetime!(2025-10-05 17:00 UTC))),
-            game("b", Some(datetime!(2025-10-05 20:25 UTC))),
-        ];
-        let proposals = [proposal(
-            week,
-            "Week 5",
-            Some(datetime!(2025-10-05 17:00 UTC)),
-            &["a", "b"],
-        )];
-
-        let first = reconcile(&store, week, &proposals, &initial, true)
-            .await
-            .expect("fix");
-        assert_eq!(first[0].kickoff, Some(datetime!(2025-10-05 17:00 UTC)));
-
-        let current = [
-            game("a", Some(datetime!(2025-10-05 21:30 UTC))),
-            game("b", Some(datetime!(2025-10-05 20:25 UTC))),
-            game("c", Some(datetime!(2025-10-05 16:00 UTC))),
-        ];
-        let replacement = [proposal(
-            week,
-            "Week 5",
-            Some(datetime!(2025-10-05 16:00 UTC)),
-            &["b", "c"],
-        )];
-        let second = reconcile(&store, week, &replacement, &current, false)
-            .await
-            .expect("reconcile after fix");
-
-        assert_eq!(
-            second[0].kickoff,
-            Some(datetime!(2025-10-05 20:25 UTC)),
-            "the stored kickoff follows members a and b, not the new nonmember"
-        );
-        assert_eq!(
-            game_ids(store.reader(), second[0].id).await.unwrap(),
-            vec!["a", "b"]
-        );
-    }
-
-    #[tokio::test]
-    async fn omitted_proposal_keeps_identity_and_clears_stale_kickoff() {
-        let store = store().await;
-        let week = reg_week(16);
-
-        let before = [
-            game("xmas", Some(datetime!(2025-12-25 18:00 UTC))),
-            game("sun_1", Some(datetime!(2025-12-28 17:00 UTC))),
-            game("sun_2", Some(datetime!(2025-12-28 20:25 UTC))),
-        ];
-        let established = reconcile(
-            &store,
-            week,
-            &[
-                proposal(
-                    week,
-                    "Week 16",
-                    Some(datetime!(2025-12-28 17:00 UTC)),
-                    &["sun_1", "sun_2"],
-                ),
-                proposal(
-                    week,
-                    "Christmas",
-                    Some(datetime!(2025-12-25 18:00 UTC)),
-                    &["xmas"],
-                ),
-            ],
-            &before,
-            false,
-        )
-        .await
-        .expect("establish");
-        let christmas_id = established
-            .iter()
-            .find(|slate| slate.name == "Christmas")
-            .expect("christmas slate")
-            .id;
-
-        let after = [
-            game("xmas", Some(datetime!(2025-12-27 18:00 UTC))),
-            game("sun_1", Some(datetime!(2025-12-28 17:00 UTC))),
-            game("sun_2", Some(datetime!(2025-12-28 20:25 UTC))),
-        ];
-        let current = [proposal(
-            week,
-            "Week 16",
-            Some(datetime!(2025-12-28 17:00 UTC)),
-            &["sun_1", "sun_2"],
-        )];
-
-        let unfixed = reconcile(&store, week, &current, &after, false)
-            .await
-            .expect("unfixed reconcile");
-        let leftover = unfixed
-            .iter()
-            .find(|slate| slate.name == "Christmas")
-            .expect("the omitted row survives");
-        assert_eq!(leftover.id, christmas_id, "the assigned id is preserved");
-        assert_eq!(leftover.kickoff, None, "the stale kickoff cleared");
-        assert_eq!(
-            by_id(store.reader(), christmas_id)
-                .await
-                .expect("by id")
-                .expect("stored slate")
-                .kickoff,
-            None,
-            "by-id access agrees with the listing"
-        );
-
-        let fixed = reconcile(&store, week, &current, &after, true)
-            .await
-            .expect("fixing reconcile");
-        let fixed_leftover = fixed
-            .iter()
-            .find(|slate| slate.name == "Christmas")
-            .expect("the omitted row survives fixation");
-        assert_eq!(fixed_leftover.id, christmas_id);
-        assert_eq!(fixed_leftover.kickoff, None);
-        assert!(is_fixed(store.reader(), week).await.unwrap());
-        assert!(
-            game_ids(store.reader(), christmas_id)
-                .await
-                .unwrap()
-                .is_empty(),
-            "the omitted proposal gained no membership"
-        );
-
-        let later = reconcile(&store, week, &[], &after, false)
-            .await
-            .expect("fixed refresh");
-        let later_leftover = later
-            .iter()
-            .find(|slate| slate.name == "Christmas")
-            .expect("the omitted row survives");
-        assert_eq!(later_leftover.id, christmas_id);
-        assert_eq!(later_leftover.kickoff, None);
+            .expect("for season");
+        assert_eq!(reconciled, slates);
+        let ids: Vec<i64> = slates.iter().map(|slate| slate.id.0).collect();
+        assert_eq!(ids, [20250050, 20250051, 20250052]);
     }
 
     #[tokio::test]
     async fn failed_snapshot_rolls_back_metadata_and_memberships() {
-        let store = store().await;
-        let week = reg_week(5);
-        let proposals = [
-            proposal(
-                week,
-                "Week 5",
-                Some(datetime!(2025-10-05 17:00 UTC)),
-                &["a"],
-            ),
-            proposal(
-                week,
-                "Week 5",
-                Some(datetime!(2025-10-05 17:00 UTC)),
-                &["a", "b"],
-            ),
-        ];
-
-        let err = reconcile(&store, week, &proposals, &[], true)
+        let store = Store::in_memory().await.expect("in-memory store");
+        let week = week(5);
+        let tentative = [proposal(20250051, "Week 5", Some(KICKOFF), &["a"])];
+        let before = reconcile(&store, week, &tentative, &[], false)
             .await
-            .expect_err("the primary-key violation fails the transaction");
+            .expect("tentative snapshot");
+
+        let duplicate_game = [proposal(20250051, "Week 5", None, &["b", "b"])];
+        let error = reconcile(&store, week, &duplicate_game, &[], true)
+            .await
+            .expect_err("a game can join a slate only once");
         assert!(
-            err.to_string().to_lowercase().contains("unique"),
-            "expected a membership primary-key violation, got: {err}"
+            error
+                .as_database_error()
+                .is_some_and(|error| error.is_unique_violation()),
+            "{error}"
         );
 
-        assert!(
-            for_week(store.reader(), week)
-                .await
-                .expect("for week")
-                .is_empty(),
-            "the metadata upserts rolled back"
+        assert_eq!(for_week(store.reader(), week).await.unwrap(), before);
+        assert_eq!(
+            game_ids(store.reader(), &SlateId(20250051)).await.unwrap(),
+            ["a"]
         );
-        assert!(
-            !is_fixed(store.reader(), week).await.unwrap(),
-            "no membership rows were written"
-        );
+        assert!(!is_fixed(store.reader(), week).await.unwrap());
     }
 
     #[tokio::test]
@@ -859,130 +369,30 @@ mod tests {
         let url = format!("sqlite:{}", dir.path().join("slates.db").display());
         let store_a = Store::open(&url).await.expect("first store");
         let store_b = Store::open(&url).await.expect("second store");
-
-        let week = reg_week(5);
-        let games_a = [
-            game("a", Some(datetime!(2025-10-05 17:00 UTC))),
-            game("b", Some(datetime!(2025-10-05 20:25 UTC))),
-        ];
-        let games_b = [
-            game("c", Some(datetime!(2025-10-05 17:00 UTC))),
-            game("d", Some(datetime!(2025-10-05 20:25 UTC))),
-        ];
-        let proposals_a = [proposal(
-            week,
-            "Week 5",
-            Some(datetime!(2025-10-05 17:00 UTC)),
-            &["a", "b"],
-        )];
-        let proposals_b = [proposal(
-            week,
-            "Week 5",
-            Some(datetime!(2025-10-05 17:00 UTC)),
-            &["c", "d"],
-        )];
+        let week = week(5);
+        let proposals_a = [proposal(20250051, "Week 5", None, &["a", "b"])];
+        let proposals_b = [proposal(20250050, "Thanksgiving", None, &["c", "d"])];
 
         let (from_a, from_b) = tokio::join!(
-            reconcile(&store_a, week, &proposals_a, &games_a, true),
-            reconcile(&store_b, week, &proposals_b, &games_b, true),
+            reconcile(&store_a, week, &proposals_a, &[], true),
+            reconcile(&store_b, week, &proposals_b, &[], true),
         );
         let from_a = from_a.expect("first reconcile");
         let from_b = from_b.expect("second reconcile");
 
-        assert!(is_fixed(store_a.reader(), week).await.unwrap());
-        assert_eq!(
-            for_week(store_a.reader(), week)
-                .await
-                .expect("for week")
-                .len(),
-            1,
-            "one slate, not a union"
-        );
-        assert_eq!(from_a.len(), 1);
-        assert_eq!(from_b.len(), 1);
-        assert_eq!(
-            from_a[0].id, from_b[0].id,
-            "both connections report one winning snapshot, not a replacement"
-        );
-
-        let id = from_a[0].id;
-        let got = game_ids(store_a.reader(), id).await.expect("membership");
-        assert!(
-            got == vec!["a", "b"] || got == vec!["c", "d"],
-            "one complete winning snapshot, not a union: {got:?}"
-        );
-
-        let later = [proposal(week, "Week 5", None, &["e", "f"])];
-        reconcile(&store_b, week, &later, &[], false)
-            .await
-            .expect("later reconcile");
-        assert_eq!(
-            game_ids(store_a.reader(), id).await.expect("membership"),
-            got,
-            "later proposals did not change the snapshot"
-        );
-    }
-
-    #[tokio::test]
-    async fn migration_preserves_existing_player_links() {
-        const PLAYER_LINKS_UP: &str =
-            include_str!("../../migrations/20261027000000_create_player_links.up.sql");
-        const PLAYER_LINKS_DOWN: &str =
-            include_str!("../../migrations/20261027000000_create_player_links.down.sql");
-
-        let dir = tempfile::tempdir().expect("temp dir");
-        let migrations = dir.path().join("migrations");
-        std::fs::create_dir(&migrations).expect("migrations dir");
-        std::fs::write(
-            migrations.join("20261027000000_create_player_links.up.sql"),
-            PLAYER_LINKS_UP,
-        )
-        .expect("write up migration");
-        std::fs::write(
-            migrations.join("20261027000000_create_player_links.down.sql"),
-            PLAYER_LINKS_DOWN,
-        )
-        .expect("write down migration");
-
-        let url = format!("sqlite:{}", dir.path().join("store.db").display());
-        let legacy = sqlx::SqlitePool::connect_with(Store::options(&url).expect("options"))
-            .await
-            .expect("legacy pool");
-        sqlx::migrate::Migrator::new(migrations.as_path())
-            .await
-            .expect("build migrator")
-            .run(&legacy)
-            .await
-            .expect("legacy migration");
-
-        let legacy_store = Store {
-            read: legacy.clone(),
-            write: legacy,
+        assert_eq!(from_a, from_b, "both see the first snapshot");
+        let [winner] = from_a.as_slice() else {
+            panic!("one slate, not both: {from_a:?}");
         };
-        save_links(
-            &legacy_store,
-            &[PlayerLink {
-                fd_player_id: 1,
-                gsis_player_id: "00-1".into(),
-                espn_player_id: None,
-            }],
-        )
-        .await
-        .expect("seed link");
-        drop(legacy_store);
-
-        let store = Store::open(&url).await.expect("store with full migrator");
+        let expected = if winner.id == proposals_a[0].id {
+            ["a", "b"]
+        } else {
+            ["c", "d"]
+        };
         assert_eq!(
-            links(store.reader()).await.expect("links"),
-            HashMap::from([(1, "00-1".to_owned())]),
-            "the stored link survives the slate migration"
+            game_ids(store_a.reader(), &winner.id).await.unwrap(),
+            expected
         );
-        assert!(
-            for_week(store.reader(), reg_week(1))
-                .await
-                .expect("slate schema")
-                .is_empty(),
-            "the slate migration created its tables"
-        );
+        assert!(is_fixed(store_a.reader(), week).await.unwrap());
     }
 }

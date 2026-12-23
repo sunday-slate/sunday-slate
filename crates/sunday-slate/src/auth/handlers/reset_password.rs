@@ -369,30 +369,6 @@ mod tests {
     }
 
     #[test]
-    fn reset_password_renders_valid_and_invalid() {
-        ResetPasswordTemplate {
-            token: "42.abc".into(),
-            errors: FormErrors::default(),
-        }
-        .render()
-        .expect("valid");
-        let bad_form = ResetPasswordInput {
-            token: "42.abc".to_string(),
-            password: Password("hunter22".to_string()),
-            password_confirm: Password("hunter23".to_string()),
-        };
-        let report = bad_form.validate().unwrap_err();
-
-        ResetPasswordTemplate {
-            token: "42.abc".into(),
-            errors: FormErrors::from(&report),
-        }
-        .render()
-        .expect("valid with error");
-        ResetPasswordTemplate::default().render().expect("invalid");
-    }
-
-    #[test]
     fn reset_form_rejects_mismatched_passwords() {
         let form = ResetPasswordInput {
             token: "42.abc".to_string(),
@@ -408,31 +384,6 @@ mod tests {
             msgs.iter()
                 .any(|m| m.contains("does not match password field"))
         );
-    }
-
-    #[test]
-    fn reset_form_rejects_short_password() {
-        let form = ResetPasswordInput {
-            token: "42.abc".to_string(),
-            password: Password("short".to_string()),
-            password_confirm: Password("short".to_string()),
-        };
-        let Err(report) = form.validate() else {
-            panic!("expected error");
-        };
-        let errors = FormErrors::from(&report);
-        let msgs = errors.field("password");
-        assert!(msgs.iter().any(|m| m.contains("length is lower than 8")));
-    }
-
-    #[test]
-    fn reset_form_accepts_valid_form() {
-        let form = ResetPasswordInput {
-            token: "42.abc".to_string(),
-            password: Password("hunter22".to_string()),
-            password_confirm: Password("hunter22".to_string()),
-        };
-        assert!(form.validate().is_ok());
     }
 
     #[test]

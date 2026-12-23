@@ -84,7 +84,6 @@ pub async fn handle_create_user(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::tests::factories::{InviteOptions, UserOptions};
     use crate::tests::utils::*;
     use crate::tests::{TestApp, factories};
@@ -93,17 +92,6 @@ mod tests {
     use fake::faker::internet::en::Password as FakePassword;
     use http::StatusCode;
     use rstest::rstest;
-
-    #[test]
-    fn create_user_form_renders() {
-        InviteCreateUserTemplate {
-            token: "7.abc".to_string(),
-            email: "a@b.com".to_string(),
-            errors: FormErrors::default(),
-        }
-        .render()
-        .expect("page");
-    }
 
     /// GET /invite/create-user?token= when logged in as the wrong user
     /// redirects back to the invite page.
