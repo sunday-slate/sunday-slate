@@ -73,6 +73,37 @@ async fn dev_inbox_clear_empties_store() {
 }
 
 #[tokio::test]
+async fn dev_inbox_lists_newest_first_and_links_to_the_listed_message() {
+    let app = TestApp::new().await;
+    app.login_admin().await;
+    app.mailer
+        .send(test_email("older message"))
+        .await
+        .expect("send older");
+    app.mailer
+        .send(test_email("newer message"))
+        .await
+        .expect("send newer");
+
+    let inbox = app.get("/_dev/mail").await.text();
+    let rows: Vec<&str> = inbox.split("href=\"/_dev/mail/").skip(1).collect();
+    assert_eq!(rows.len(), 2, "{inbox}");
+
+    for (row, subject) in rows.into_iter().zip(["newer message", "older message"]) {
+        assert!(row.contains(subject), "expected {subject} in row: {row}");
+
+        let (idx, _) = row.split_once('"').expect("closing quote of the link");
+        let response = app.get(&format!("/_dev/mail/{idx}")).await;
+        response.assert_status_ok();
+        let detail = response.text();
+        assert!(
+            detail.contains(subject),
+            "the link for {subject} opened another message: {detail}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn dev_inbox_detail_escapes_email_html_in_srcdoc() {
     let app = TestApp::new().await;
     app.login_admin().await;

@@ -38,8 +38,8 @@ async fn index(State(state): State<AppState>) -> Result<Html<String>, AppError> 
     let emails = state.mailer.all();
     let items: Vec<MailIndexItem> = emails
         .into_iter()
-        .rev()
         .enumerate()
+        .rev()
         .map(|(idx, e)| MailIndexItem {
             idx,
             to: e.to,
