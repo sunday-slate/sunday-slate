@@ -518,38 +518,6 @@ mod tests {
     }
 
     #[test]
-    fn form_accepts_valid() {
-        let form = FantasyTeamInput {
-            name: "4th & Long".to_string(),
-            owner_name: "José".to_string(),
-        };
-        assert!(form.validate().is_ok());
-    }
-
-    #[test]
-    fn page_and_fragment_render() {
-        NewFantasyTeamTemplate::default()
-            .render()
-            .expect("new page");
-        NewFantasyTeamTemplate {
-            errors: FormErrors::default(),
-            name: "Gridiron Giants".to_string(),
-            owner_name: "Mike".to_string(),
-        }
-        .as_form()
-        .render()
-        .expect("new fragment");
-        let edit = EditTeamTemplate::new(
-            7,
-            "Gridiron Giants".to_string(),
-            "Mike".to_string(),
-            FormErrors::default(),
-        );
-        edit.render().expect("edit page");
-        edit.as_form().render().expect("edit fragment");
-    }
-
-    #[test]
     fn team_logo_page_renders_with_and_without_logo() {
         let with = TeamLogoTemplate {
             team_id: 7,

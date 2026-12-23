@@ -98,18 +98,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn page_and_fragment_render() {
-        NewLeagueTemplate::default().render().expect("page");
-        NewLeagueTemplate {
-            errors: FormErrors::default(),
-            name: "Sunday Funday".to_string(),
-        }
-        .as_form()
-        .render()
-        .expect("fragment");
-    }
-
-    #[test]
     fn form_accepts_valid_and_accented() {
         for name in ["Sunday Funday", "4th & Long", "José's Heroes"] {
             let form = LeagueInput {

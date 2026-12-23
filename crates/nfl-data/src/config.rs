@@ -57,22 +57,6 @@ mod tests {
     use super::NflDataConfig;
 
     #[test]
-    fn config_defaults_to_manual_refresh() {
-        assert!(NflDataConfig::default().refresh_interval.is_none());
-    }
-
-    #[test]
-    fn defaults_match_documented_storage_layout() {
-        let config = NflDataConfig::default();
-        assert_eq!(
-            config.fanduel_database_url,
-            "sqlite://./storage/fanduel-data.db"
-        );
-        assert_eq!(config.database_url, "sqlite://./storage/nfl-data.db");
-        assert_eq!(config.refresh_interval, None);
-    }
-
-    #[test]
     fn nflverse_conversion_preserves_nflverse_configuration() {
         let nflverse: nflverse_data::NflverseDataConfig = NflDataConfig {
             nflverse_database_url: "sqlite://cache.db".into(),

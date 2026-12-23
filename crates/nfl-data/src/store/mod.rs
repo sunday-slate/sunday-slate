@@ -161,6 +161,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn migration_preserves_existing_player_links() {
+        const CREATE_PLAYER_LINKS: i64 = 20261027000000;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let url = format!("sqlite:{}", dir.path().join("store.db").display());
+        let first_release = SqlitePool::connect_with(Store::options(&url).expect("options"))
+            .await
+            .expect("first release pool");
+        MIGRATOR
+            .run_to(CREATE_PLAYER_LINKS, &first_release)
+            .await
+            .expect("first migration");
+        sqlx::query("INSERT INTO player_links (fd_player_id, gsis_player_id) VALUES (1, '00-1')")
+            .execute(&first_release)
+            .await
+            .expect("seed link");
+        first_release.close().await;
+
+        let store = Store::open(&url).await.expect("upgraded store");
+        assert_eq!(
+            player_link::links(store.reader()).await.expect("links"),
+            std::collections::HashMap::from([(1, "00-1".to_owned())])
+        );
+    }
+
+    #[tokio::test]
     async fn the_reader_pool_rejects_writes() {
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("store.db");

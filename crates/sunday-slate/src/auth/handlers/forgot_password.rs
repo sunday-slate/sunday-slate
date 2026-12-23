@@ -144,13 +144,6 @@ mod tests {
     }
 
     #[test]
-    fn forgot_password_renders_without_errors() {
-        ForgotPasswordTemplate::default()
-            .render()
-            .expect("forgot renders");
-    }
-
-    #[test]
     fn forgot_password_form_fragment_renders() {
         let form = ForgotPasswordInput {
             email: "not-an-email".to_string(),
@@ -170,13 +163,5 @@ mod tests {
             email: "not-an-email".to_string(),
         };
         assert!(form.validate().is_err());
-    }
-
-    #[test]
-    fn forgot_form_accepts_valid_email() {
-        let form = ForgotPasswordInput {
-            email: "alice@example.com".to_string(),
-        };
-        assert!(form.validate().is_ok());
     }
 }

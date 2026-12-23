@@ -186,7 +186,7 @@ mod tests {
     use crate::test::test_support::{mock_nfl, mock_nfl_delayed};
     use askama::Template;
     use std::time::Duration;
-    use time::{OffsetDateTime, macros::datetime};
+    use time::macros::datetime;
 
     #[test]
     fn cadence_and_timestamp_formatting_are_stable() {
@@ -196,7 +196,6 @@ mod tests {
             format_timestamp(datetime!(2026-08-20 12:00:00.456 UTC)),
             "2026-08-20T12:00:00Z"
         );
-        assert!(OffsetDateTime::now_utc().unix_timestamp() > 0);
     }
 
     #[tokio::test]
