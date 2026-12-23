@@ -294,8 +294,8 @@ mod tests {
     use super::*;
     use crate::poll::PollRequest;
     use nfl_model::{
-        LiveGame, LiveScoreboard, ProviderOutcome, ProviderResponse, RawBody, Season, TeamAbbr,
-        Week,
+        LiveGame, LiveGamePhase, LiveGameSnapshot, LiveScoreboard, ProviderOutcome,
+        ProviderResponse, RawBody, Season, TeamAbbr, Week,
     };
     use time::macros::{date, datetime};
 
@@ -388,6 +388,67 @@ mod tests {
         let manifest = read_manifest(directory.path()).unwrap();
         assert_eq!(manifest.completed_at, None);
         assert_eq!(manifest.completion_reason, None);
+    }
+
+    #[test]
+    fn written_files_match_the_checked_in_capture() {
+        let directory = tempfile::tempdir().unwrap();
+        let slate = LiveSlate {
+            date: date!(2026 - 09 - 10),
+            games: vec![game()],
+        };
+        let mut writer = CaptureWriter::create(directory.path(), &slate).unwrap();
+        writer
+            .consume_event(PollEvent::BoxScore {
+                sequence: 1,
+                game: game(),
+                request: PollRequest {
+                    endpoint: "getNFLBoxScore".into(),
+                    query: BTreeMap::from([("gameID".into(), "20260910_SF@LAR".into())]),
+                },
+                play_by_play: false,
+                changed: true,
+                response: ProviderResponse {
+                    requested_at: datetime!(2026-09-11 01:00:00.25 UTC),
+                    received_at: datetime!(2026-09-11 01:00:01 UTC),
+                    elapsed_ms: 750,
+                    http_status: Some(200),
+                    headers: BTreeMap::new(),
+                    raw_body: Some(RawBody::Json(
+                        serde_json::json!({"gameID": "20260910_SF@LAR"}),
+                    )),
+                    outcome: ProviderOutcome::Value(LiveGameSnapshot {
+                        game: game(),
+                        observed_at: datetime!(2026-09-11 01:00:01 UTC),
+                        phase: LiveGamePhase::InProgress,
+                        period: Some("Q1".into()),
+                        clock: Some("12:34".into()),
+                        home_score: Some(0),
+                        away_score: Some(7),
+                        players: None,
+                        defenses: None,
+                    }),
+                },
+            })
+            .unwrap();
+        writer
+            .consume_event(PollEvent::RunFinished {
+                sequence: 2,
+                reason: CompletionReason::FinalFollowupsComplete,
+            })
+            .unwrap();
+        writer.manifest.created_at = datetime!(2026-09-11 00:25:00 UTC);
+        writer.manifest.completed_at = Some(datetime!(2026-09-11 04:10:00.5 UTC));
+        write_manifest(directory.path(), &writer.manifest).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(directory.path().join("manifest.json")).unwrap(),
+            include_str!("../tests/fixtures/capture/manifest.json")
+        );
+        assert_eq!(
+            fs::read_to_string(directory.path().join("games/20260910_SF_at_LAR.ndjson")).unwrap(),
+            include_str!("../tests/fixtures/capture/games/20260910_SF_at_LAR.ndjson")
+        );
     }
 
     #[test]
