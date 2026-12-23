@@ -7,7 +7,6 @@ use time::OffsetDateTime;
 
 use crate::AppState;
 use crate::entries::{Lineup, PlayerOrDefenseId, RosterSlot};
-use strum::EnumCount;
 
 pub use nfl_data::Coverage;
 
@@ -59,37 +58,60 @@ impl LineupScore {
 pub struct PregameProjection {
     pub points: f64,
     pub projected_picks: usize,
+    /// The picks summed over, projected or not; open positions are not picks.
+    pub picks: usize,
 }
 
 impl PregameProjection {
-    /// `None` when no pick has a projection.
+    /// One item per pick. `None` when no pick has a projection.
     pub fn sum(projections: impl IntoIterator<Item = Option<f64>>) -> Option<Self> {
-        let (points, projected_picks) = projections
-            .into_iter()
-            .flatten()
-            .fold((0.0, 0), |(points, picks), pick| (points + pick, picks + 1));
-        (projected_picks > 0).then_some(Self {
-            points,
-            projected_picks,
-        })
+        let mut total = Self {
+            points: 0.0,
+            projected_picks: 0,
+            picks: 0,
+        };
+        for projection in projections {
+            total.picks += 1;
+            if let Some(points) = projection {
+                total.points += points;
+                total.projected_picks += 1;
+            }
+        }
+        (total.projected_picks > 0).then_some(total)
     }
 
     fn is_partial(&self) -> bool {
-        self.projected_picks < RosterSlot::COUNT
+        self.projected_picks < self.picks
+    }
+
+    fn star(&self) -> &'static str {
+        if self.is_partial() { "*" } else { "" }
     }
 
     /// `"Proj 112.40"`, starred when some picks have no projection.
     pub fn caption(&self) -> String {
-        let star = if self.is_partial() { "*" } else { "" };
-        format!("Proj {}{star}", crate::scoring::format_points(self.points))
+        format!(
+            "Proj {}{}",
+            crate::scoring::format_points(self.points),
+            self.star()
+        )
+    }
+
+    /// `"142.6"` at the rows' precision, starred when some picks have no
+    /// projection.
+    pub fn total_str(&self) -> String {
+        format!(
+            "{}{}",
+            crate::scoring::format_projection(self.points),
+            self.star()
+        )
     }
 
     pub fn title(&self) -> String {
         if self.is_partial() {
             format!(
                 "Pregame projection for {} of {} picks",
-                self.projected_picks,
-                RosterSlot::COUNT
+                self.projected_picks, self.picks
             )
         } else {
             "Pregame projection".into()

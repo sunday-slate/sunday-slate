@@ -155,13 +155,22 @@ fn lineup_projection_tone_compares_against_original_lineup_projection() {
 fn pregame_projection_sums_the_picks_that_have_one() {
     let full = PregameProjection::sum([Some(20.0); 9]).expect("projected");
     assert_eq!(full.caption(), "Proj 180.00");
+    assert_eq!(full.total_str(), "180.0");
     assert_eq!(full.title(), "Pregame projection");
     assert_eq!(full.complete(), Some(180.0));
 
     let partial = PregameProjection::sum([Some(12.5), None, Some(7.25)]).expect("projected");
     assert_eq!(partial.caption(), "Proj 19.75*");
-    assert_eq!(partial.title(), "Pregame projection for 2 of 9 picks");
+    assert_eq!(partial.total_str(), "19.8*");
+    assert_eq!(partial.title(), "Pregame projection for 2 of 3 picks");
     assert_eq!(partial.complete(), None, "the live tone needs every pick");
+
+    let picked_so_far = PregameProjection::sum([Some(10.0); 4]).expect("projected");
+    assert_eq!(
+        picked_so_far.total_str(),
+        "40.0",
+        "open positions are not unprojected picks"
+    );
 
     assert_eq!(PregameProjection::sum([None; 9]), None);
 }

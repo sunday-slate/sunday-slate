@@ -23,6 +23,17 @@ pub(crate) fn hundredths(points: f64) -> i64 {
     (points * 100.0).round() as i64
 }
 
+/// A projection at the one decimal pick rows show, `"18.4"`.
+pub fn format_projection(points: f64) -> String {
+    format!("{points:.1}")
+}
+
+/// A projection rounded exactly as `format_projection` shows it, so sums and
+/// comparisons agree with the rows.
+pub fn displayed_projection(points: f64) -> f64 {
+    format_projection(points).parse().unwrap_or(points)
+}
+
 /// A score as the reader sees it: `1247.5` -> `"1,247.50"`.
 ///
 /// Rounds to whole hundredths first, rather than `trunc`/`fract`, so `9.999`

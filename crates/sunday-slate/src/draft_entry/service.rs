@@ -19,6 +19,7 @@ use crate::entries::store as entries_store;
 use crate::entries::{EntryId, EntrySlot, Lineup, PlayerOrDefenseId, RosterSlot};
 use crate::fantasy_teams::FantasyTeamId;
 use crate::injuries::InjuryChip;
+use crate::live::PregameProjection;
 use crate::media::Media;
 use crate::scoring::format_thousands;
 use crate::{AppError, AppState};
@@ -100,23 +101,42 @@ impl EditorPage {
         }
     }
 
+    /// The picks made so far, totalled as the pregame lineup page totals them.
+    pub fn projection(&self) -> Option<PregameProjection> {
+        entries_service::picks_projection(
+            self.slots
+                .iter()
+                .filter(|row| row.picked)
+                .map(|row| row.info.as_ref()),
+        )
+    }
+
     /// The open-slot count under the cap note, `None` once all are filled
     /// (or the lineup is locked and no longer editable).
-    pub fn save_hint(&self) -> Option<String> {
-        if self.locked {
-            return None;
-        }
-        match 9 - self.cap.filled {
-            0 => None,
-            1 => Some("1 position left to fill".to_string()),
-            open => Some(format!("{open} positions left to fill")),
-        }
+    pub fn open_count(&self) -> Option<OpenCount> {
+        let open = 9 - self.cap.filled;
+        (!self.locked && open > 0).then(|| OpenCount {
+            short: format!("{open} left"),
+            full: match open {
+                1 => "1 position left to fill".to_string(),
+                open => format!("{open} positions left to fill"),
+            },
+        })
     }
+}
+
+/// The band's open count: `full` alone, or `short` beside the cap note once a
+/// projected total takes the top line.
+pub struct OpenCount {
+    pub short: String,
+    pub full: String,
 }
 
 /// One of the editor's nine slot rows: what fills the slot and how it prices.
 pub struct EditorSlotRow {
     pub slot: RosterSlot,
+    /// Whether the draft holds a pick here, priced on the slate or not.
+    pub picked: bool,
     pub info: Option<PickInfo>,
 }
 
@@ -182,7 +202,7 @@ pub async fn editor_page(
                 .as_ref()
                 .and_then(|pd_id| ctx.salaried_player(pd_id));
             let avatar = player_dst_id.as_ref().and_then(|pd_id| avatars.get(pd_id));
-            build_slot_row(roster_slot, player, avatar)
+            build_slot_row(roster_slot, player_dst_id.is_some(), player, avatar)
         })
         .collect();
 
@@ -567,11 +587,13 @@ fn slot_salary(draft: &DraftEntry, slot: RosterSlot, ctx: &SlateCtx) -> Option<i
 
 fn build_slot_row(
     slot: RosterSlot,
+    picked: bool,
     player: Option<&SalariedPlayer>,
     avatar: Option<&Media>,
 ) -> EditorSlotRow {
     EditorSlotRow {
         slot,
+        picked,
         info: player.map(|player| PickInfo::new(player.clone(), avatar)),
     }
 }
@@ -680,23 +702,37 @@ mod tests {
     }
 
     #[test]
-    fn save_hint_counts_the_open_slots() {
+    fn open_count_counts_the_open_slots() {
         assert_eq!(
-            band_page(8, 100, false).save_hint().as_deref(),
+            band_page(8, 100, false)
+                .open_count()
+                .map(|count| count.full)
+                .as_deref(),
             Some("1 position left to fill")
         );
         assert_eq!(
-            band_page(4, 25_600, false).save_hint().as_deref(),
+            band_page(4, 25_600, false)
+                .open_count()
+                .map(|count| count.full)
+                .as_deref(),
             Some("5 positions left to fill")
         );
         assert_eq!(
-            band_page(9, -9_500, false).save_hint(),
+            band_page(9, -9_500, false)
+                .open_count()
+                .map(|count| count.full),
             None,
             "over cap is the headline's story, not the hint's"
         );
-        assert_eq!(band_page(9, 2_200, false).save_hint(), None, "saveable");
         assert_eq!(
-            band_page(4, 0, true).save_hint(),
+            band_page(9, 2_200, false)
+                .open_count()
+                .map(|count| count.full),
+            None,
+            "saveable"
+        );
+        assert_eq!(
+            band_page(4, 0, true).open_count().map(|count| count.full),
             None,
             "locked hides the hint"
         );

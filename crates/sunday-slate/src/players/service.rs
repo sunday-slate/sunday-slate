@@ -22,7 +22,7 @@ use crate::injuries::InjuryChip;
 use crate::nfl_teams::colors;
 use crate::players::chart::PointsChart;
 use crate::players::game_log::{self, GameRow, LogSources, WeekPrice};
-use crate::scoring::format_points;
+use crate::scoring::{self, format_points};
 use crate::{AppError, AppState, assets, avatars, live};
 
 const RECENT_GAMES: usize = 4;
@@ -343,10 +343,9 @@ impl WeekResult {
     }
 }
 
-/// Points against the projection as `PickInfo::projected_str` displays it.
+/// Points against the projection as the pick rows display it.
 fn result_tone(points: Option<f64>, projected: Option<f64>) -> &'static str {
-    let displayed = projected.and_then(|projected| format!("{projected:.1}").parse().ok());
-    live::projection_tone(points, displayed)
+    live::projection_tone(points, projected.map(scoring::displayed_projection))
 }
 
 /// The official points, kept as a zero only when the snap counts show the
