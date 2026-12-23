@@ -290,18 +290,32 @@ pub async fn events(
     ))
 }
 
-/// The score summary block alone, for tests of what it shows.
 #[cfg(test)]
-pub(super) fn render_score_summary(page: EntryPage) -> String {
+fn test_show_page(page: EntryPage) -> ShowPage {
     ShowPage {
         page,
         chrome: Chrome::contest("Lineup Scores", 0),
         entry_id: 7,
         fragment: false,
     }
-    .as_score_summary()
-    .render()
-    .expect("render the score summary")
+}
+
+/// The score summary block alone, for tests of what it shows.
+#[cfg(test)]
+pub(super) fn render_score_summary(page: EntryPage) -> String {
+    test_show_page(page)
+        .as_score_summary()
+        .render()
+        .expect("render the score summary")
+}
+
+/// The lineup's player cards alone, for tests of what they show.
+#[cfg(test)]
+pub(super) fn render_score_regions(page: EntryPage) -> String {
+    test_show_page(page)
+        .as_score_regions()
+        .render()
+        .expect("render the score regions")
 }
 
 fn render_fragment(page: EntryPage, entry_id: i64) -> Result<String, askama::Error> {
