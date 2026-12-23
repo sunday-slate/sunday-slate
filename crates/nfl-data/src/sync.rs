@@ -156,6 +156,7 @@ impl NflData {
     /// [`Self::reconcile_slates_and_rebuild`] without a start event.
     async fn reconcile_slates_and_rebuild_inner(&self) -> Result<(), NflDataError> {
         let _publication = self.publication.lock().await;
+        self.publish_pending.store(true, Ordering::Relaxed);
         if let Err(error) = slates::refresh(self).await {
             self.log_update_failure(&error);
             return Err(error);
@@ -242,12 +243,13 @@ impl NflData {
     }
 
     /// Rebuild the snapshot and publish it. A failed build keeps the snapshot
-    /// readers already hold; the next request to rebuild tries again.
+    /// readers already hold; the next sync or request to rebuild tries again.
     pub(crate) async fn rebuild_snapshot(&self) -> Result<(), NflDataError> {
         let span = self.snapshot_update_span("rebuild");
         async {
             tracing::info!("snapshot update started");
             let _publication = self.publication.lock().await;
+            self.publish_pending.store(true, Ordering::Relaxed);
             self.build_and_publish().await
         }
         .instrument(span)

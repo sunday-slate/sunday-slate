@@ -23,10 +23,17 @@ pub(crate) async fn admin_state() -> AdminFixture {
 /// An admin fixture whose handle is configured for `handle_season`: a build
 /// only publishes the configured season.
 pub(crate) async fn admin_state_in_season(handle_season: Season) -> AdminFixture {
+    admin_state_with_fanduel(handle_season, "sqlite::memory:").await
+}
+
+pub(crate) async fn admin_state_with_fanduel(
+    handle_season: Season,
+    fanduel_database_url: &str,
+) -> AdminFixture {
     let nfl = Arc::new(
         NflData::connect(NflDataConfig {
             nflverse_database_url: "sqlite::memory:".into(),
-            fanduel_database_url: "sqlite::memory:".into(),
+            fanduel_database_url: fanduel_database_url.into(),
             database_url: "sqlite::memory:".into(),
             season: handle_season,
             ..NflDataConfig::default()
@@ -96,7 +103,7 @@ async fn seed_admin_slate(nfl: &NflData) {
     crate::slates::refresh(nfl).await.unwrap();
 }
 
-fn admin_fixture(nfl: Arc<NflData>, admin_season: Season) -> AdminFixture {
+pub(crate) fn admin_fixture(nfl: Arc<NflData>, admin_season: Season) -> AdminFixture {
     let config = AdminConfig {
         season: admin_season,
         now_override: Some(datetime!(2025-10-06 18:00 UTC)),

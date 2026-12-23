@@ -1,16 +1,17 @@
 pub(crate) mod candidates;
+mod import;
+mod link;
 mod matcher;
-mod schedule;
 
-pub use schedule::resolve_slate_games;
+pub(crate) use import::ImportOutcome;
+pub(crate) use link::LinkOutcome;
 
 use std::collections::{BTreeSet, HashMap};
 
 use crate::salaries::matcher::{PlayerIndex, RosterIndex};
-use crate::store::{PlayerLink, Store, player_link};
-use crate::{DfsPosition, NflDataError, SeasonWeek};
+use crate::store::{PlayerLink, player_link};
+use crate::{NflData, NflDataError, SeasonWeek, TeamAbbr};
 use fanduel_data::{FanduelData, SalariedPlayer};
-use nflverse_data::NflverseData;
 
 /// One stored contest week and the source player IDs still needing a crosswalk.
 pub(crate) struct SalaryWeekOverview {
@@ -24,18 +25,6 @@ pub(crate) struct WeeklySummary {
     pub(crate) season_week: SeasonWeek,
     pub(crate) salary_count: usize,
     pub(crate) unmatched_count: usize,
-}
-
-pub(crate) fn salary_matchups(source: &[SalariedPlayer]) -> BTreeSet<(String, String)> {
-    source
-        .iter()
-        .map(|salary| {
-            (
-                salary.game.matchup.away.as_str().to_owned(),
-                salary.game.matchup.home.as_str().to_owned(),
-            )
-        })
-        .collect()
 }
 
 pub(crate) fn parse_fanduel_csv(
@@ -85,97 +74,58 @@ pub(crate) async fn fanduel_weekly_summaries(
 /// Match the week's stored source rows and persist successful links in one
 /// transaction. Precedence: persisted link > `PlayerIndex` > `RosterIndex`; no
 /// match leaves the record unresolved.
-pub(crate) async fn reconcile_salary_week(
-    fanduel: &FanduelData,
-    nflverse: &NflverseData,
-    store: &Store,
+async fn link_salary_week(
+    nfl: &NflData,
     season_week: SeasonWeek,
+    scheduled: &BTreeSet<(TeamAbbr, TeamAbbr)>,
 ) -> Result<(), NflDataError> {
-    let source = fanduel.salaried_players_for(season_week).await?;
-    let matchups = salary_matchups(&source);
-    let games = crate::nflverse::games(nflverse, season_week.season).await?;
-    let slate_games =
-        resolve_slate_games(&games, &season_week, &matchups).map_err(|_| NflDataError::Schedule)?;
-    let game_of: HashMap<(String, String), String> = slate_games
-        .iter()
-        .map(|game| {
-            (
-                (
-                    game.away_team.as_str().to_owned(),
-                    game.home_team.as_str().to_owned(),
-                ),
-                game.game_id.clone(),
-            )
-        })
-        .collect();
-    let players = nflverse.players().await.map_err(NflDataError::Nflverse)?;
+    let mut source = nfl.fanduel.salaried_players_for(season_week).await?;
+    // A stored game can move to another week later; its rows must not take a
+    // link from a row that is still played.
+    source.retain(|salary| {
+        let matchup = &salary.game.matchup;
+        scheduled.contains(&(matchup.away, matchup.home))
+    });
+    let players = nfl.nflverse.players().await?;
     let espn_by_gsis: HashMap<&str, &str> = players
         .iter()
-        .filter_map(|player| {
-            player
-                .espn_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|espn| !espn.is_empty())
-                .map(|espn| (player.gsis_id.as_str(), espn))
-        })
+        .filter_map(|player| Some((player.gsis_id.as_str(), player.espn_id.as_deref()?)))
         .collect();
     let player_index = PlayerIndex::build(&players);
+    let teams: BTreeSet<_> = source
+        .iter()
+        .flat_map(|salary| [salary.game.matchup.away, salary.game.matchup.home])
+        .collect();
     let mut roster_entries = Vec::new();
-    let mut teams = BTreeSet::new();
-    for game in &slate_games {
-        teams.insert(game.home_team);
-        teams.insert(game.away_team);
-    }
     for team in teams {
-        roster_entries.extend(
-            nflverse
-                .weekly_roster(season_week, &team)
-                .await
-                .map_err(NflDataError::Nflverse)?,
-        );
+        roster_entries.extend(nfl.nflverse.weekly_roster(season_week, &team).await?);
     }
     let roster_index = RosterIndex::build(&roster_entries);
-    let links = player_link::links(store.reader()).await?;
+    let links = player_link::links(nfl.store.reader()).await?;
 
     let mut mapped = Vec::new();
-    for salary in source {
-        let matchup = &salary.game.matchup;
-        let game_id = game_of
-            .get(&(
-                matchup.away.as_str().to_owned(),
-                matchup.home.as_str().to_owned(),
-            ))
-            .ok_or(NflDataError::Schedule)?
-            .clone();
-        let gsis_player_id: Option<String> = if salary.position == DfsPosition::Dst {
-            None
-        } else {
-            let player = salary.player.as_ref().ok_or(NflDataError::Schedule)?;
-            let fd_id = player.id;
-            if let Some(gsis) = links.get(&fd_id) {
-                Some(gsis.clone())
-            } else {
-                let name = format!("{} {}", player.first_name, player.last_name);
-                player_index
-                    .match_one(&name, salary.team.as_str())
-                    .or_else(|| {
-                        roster_index.match_one(&name, salary.team.as_str(), salary.position.into())
-                    })
-            }
+    for salary in &source {
+        let Some(player) = &salary.player else {
+            continue;
         };
+        let gsis_player_id = links.get(&player.id).cloned().or_else(|| {
+            let name = format!("{} {}", player.first_name, player.last_name);
+            player_index
+                .match_one(&name, salary.team.as_str())
+                .or_else(|| {
+                    roster_index.match_one(&name, salary.team.as_str(), salary.position.into())
+                })
+        });
         if let Some(gsis_player_id) = gsis_player_id {
-            let fd_id = salary.player.as_ref().expect("player row").id;
             mapped.push(PlayerLink {
-                fd_player_id: fd_id,
+                fd_player_id: player.id,
                 espn_player_id: espn_by_gsis
                     .get(gsis_player_id.as_str())
                     .map(|espn| (*espn).to_owned()),
                 gsis_player_id,
             });
         }
-        let _ = game_id;
     }
-    player_link::save_player_links(store, &mapped).await?;
+    player_link::save_links(&nfl.store, &mapped).await?;
     Ok(())
 }

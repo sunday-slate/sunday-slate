@@ -163,6 +163,16 @@ impl Store {
         Ok(())
     }
 
+    pub(crate) async fn player(&self, id: u32) -> Result<Option<Player>, FanduelDataError> {
+        Ok(sqlx::query_as!(
+            Player,
+            r#"SELECT id AS "id: u32", first_name, last_name FROM players WHERE id = ?"#,
+            id,
+        )
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
     pub(crate) async fn salary_counts_by_week(
         &self,
     ) -> Result<BTreeMap<SeasonWeek, usize>, FanduelDataError> {

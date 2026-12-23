@@ -8,8 +8,6 @@ pub enum NflDataError {
     Nflverse(#[from] NflverseDataError),
     #[error("FanDuel failed: {0}")]
     Fanduel(#[from] FanduelDataError),
-    #[error("salary matchup does not exist in the requested season week")]
-    Schedule,
     #[error("NFL data store database operation failed: {0}")]
     Database(#[from] sqlx::Error),
     #[error("NFL data store migration failed: {0}")]

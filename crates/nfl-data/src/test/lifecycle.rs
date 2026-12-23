@@ -3,12 +3,16 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
+    use axum::http::StatusCode;
+
     use crate::scoring::score_player;
     use crate::slates::SlateId;
     use crate::store::player_link::{self, PlayerLink};
     use crate::test::test_support::{
-        MockAsset, NflverseMock, mock_nfl, mock_nfl_delayed, mock_nfl_with_schedule,
+        MockAsset, NflverseMock, execute, mock_nfl, mock_nfl_delayed, mock_nfl_with_schedule,
+        poll_until,
     };
+    use crate::web::tests::salary_fixture::{admin_fixture, salary_upload_form};
     use crate::{
         NflData, NflDataConfig, Player, PlayerWeekStats, Season, SeasonWeek, TeamAbbr, Week,
     };
@@ -313,20 +317,6 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
         )
     }
 
-    /// Poll until `pred` holds, panicking with `what` after five seconds.
-    async fn poll_until(what: &'static str, mut pred: impl AsyncFnMut() -> bool) {
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                if pred().await {
-                    return;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect(what);
-    }
-
     /// Wait until nflverse's refresh runner is idle with a fully
     /// successful last run. A partially failed sync also parks the runner in
     /// `Idle`, so this distinguishes committed syncs from failed ones.
@@ -493,6 +483,57 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
             Arc::ptr_eq(&published, &nfl.snapshot()),
             "a failed irrelevant sync republished nothing"
         );
+        nfl.stop_background_tasks();
+    }
+
+    #[tokio::test]
+    async fn a_sync_with_nothing_new_shows_an_import_whose_publication_failed() {
+        let mock = NflverseMock::start().await;
+        mock.set_release(
+            "schedules",
+            vec![MockAsset::csv(
+                "games.csv",
+                RELEASE_AT_1,
+                mock_games_csv("13:00"),
+            )],
+        );
+        mock.set_release(
+            "players",
+            vec![MockAsset::csv(
+                "players.csv",
+                RELEASE_AT_1,
+                mock_players_csv("Mack Runner", ""),
+            )],
+        );
+        let nfl = mock_nfl_data(&mock, None).await;
+        nfl.start_background_tasks();
+        assert!(nfl.nflverse.request_refresh().await.unwrap());
+        wait_for_successful_sync(&nfl, "the first sync succeeded").await;
+        poll_until("the schedule's slate is stored", || async {
+            !crate::slates::all(&nfl).await.unwrap().is_empty()
+        })
+        .await;
+        // The first sync publishes under this lock, so it is finished with the store.
+        drop(nfl.publication.lock().await);
+
+        execute(&nfl, "ALTER TABLE slates RENAME TO slates_broken").await;
+        let response = admin_fixture(Arc::clone(&nfl), Season(2026))
+            .server
+            .post("/nfl-data-admin/salary-imports")
+            .multipart(salary_upload_form(WEEK_NUM, SALARIES_CSV))
+            .await;
+        response.assert_status(StatusCode::ACCEPTED);
+        response.assert_text_contains("Saved, not shown yet");
+        execute(&nfl, "ALTER TABLE slates_broken RENAME TO slates").await;
+        let shown = || {
+            nfl.snapshot()
+                .player(&salaried_slate_id(), &mack_id())
+                .is_some()
+        };
+        assert!(!shown());
+
+        assert!(nfl.nflverse.request_refresh().await.unwrap());
+        poll_until("the sync showed the import", || async { shown() }).await;
         nfl.stop_background_tasks();
     }
 

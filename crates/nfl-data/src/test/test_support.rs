@@ -9,6 +9,24 @@ use wiremock::{
 
 use crate::{NflData, NflDataConfig};
 
+/// Poll until `pred` holds, panicking with `what` after five seconds.
+pub(crate) async fn poll_until(what: &'static str, mut pred: impl AsyncFnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !pred().await {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect(what);
+}
+
+pub(crate) async fn execute(nfl: &NflData, sql: &'static str) {
+    nfl.store
+        .write_tx(async |conn| sqlx::query(sql).execute(conn).await)
+        .await
+        .unwrap();
+}
+
 pub(crate) async fn mock_nfl(refresh_interval: Option<Duration>) -> (Arc<NflData>, MockServer) {
     mock_nfl_setup(refresh_interval, false, Duration::ZERO).await
 }
