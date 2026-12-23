@@ -86,6 +86,21 @@ async fn anonymous_and_non_admin_cannot_read_or_sync_nfl_data() {
     assert!(server.received_requests().await.unwrap().is_empty());
 }
 
+#[tokio::test]
+async fn non_admin_cannot_import_salaries_or_link_players() {
+    let app = TestApp::new().await;
+    let user = factories::user(&app.pool, UserOptions::default()).await;
+    app.login_as(&user.user).await;
+    for path in [
+        "/nfl-data-admin/salary-imports",
+        "/nfl-data-admin/salary-imports/2026001/players/1/resolve",
+    ] {
+        app.post(path, "")
+            .await
+            .assert_status(StatusCode::FORBIDDEN);
+    }
+}
+
 #[test]
 fn nfl_admin_prefix_matching_is_boundary_aware() {
     use crate::admin::is_admin_path;

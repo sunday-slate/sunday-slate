@@ -227,18 +227,27 @@ async fn save_links_tx(
     Ok(())
 }
 
-/// Persist FanDuel→GSIS player links, skipping an empty batch. Callers
-/// republish the snapshot at their workflow boundary, once the whole import is
-/// persisted.
-pub(crate) async fn save_player_links(
-    store: &Store,
-    links: &[PlayerLink],
-) -> Result<(), NflDataError> {
-    if links.is_empty() {
-        return Ok(());
-    }
-    save_links(store, links).await?;
-    Ok(())
+/// Save one link unless either player already has one; returns the stored link.
+pub(crate) async fn save_link(store: &Store, link: &PlayerLink) -> Result<PlayerLink, sqlx::Error> {
+    store
+        .write_tx(async |conn| {
+            let existing = sqlx::query_as!(
+                PlayerLink,
+                r#"SELECT fd_player_id AS "fd_player_id: u32", gsis_player_id, espn_player_id
+                   FROM player_links
+                   WHERE fd_player_id = ? OR gsis_player_id = ?"#,
+                link.fd_player_id,
+                link.gsis_player_id,
+            )
+            .fetch_optional(&mut *conn)
+            .await?;
+            if let Some(existing) = existing {
+                return Ok(existing);
+            }
+            save_links_tx(conn, std::slice::from_ref(link)).await?;
+            Ok(link.clone())
+        })
+        .await
 }
 
 #[cfg(test)]

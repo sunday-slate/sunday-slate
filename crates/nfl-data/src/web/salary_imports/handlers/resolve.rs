@@ -1,11 +1,13 @@
-use crate::store::player_link;
+use super::notice::Notice;
+use crate::salaries::LinkOutcome;
+use crate::web::AdminState;
 use crate::web::salary_imports::SalaryAdminError;
-use crate::web::{AdminState, salary_imports};
-use crate::{NflDataError, PlayerLink, SalaryWeekOverview};
 use axum::extract::{Path, State};
-use axum::response::{IntoResponse, Redirect};
-use nfl_model::SeasonWeek;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Redirect, Response};
+use nfl_model::NflPlayerId;
 use serde::Deserialize;
+use tracing::Instrument;
 
 #[derive(Deserialize)]
 pub struct ResolveForm {
@@ -16,62 +18,45 @@ pub async fn resolve(
     State(state): State<AdminState>,
     Path((encoded, fd_player_id)): Path<(u32, u32)>,
     axum::Form(form): axum::Form<ResolveForm>,
-) -> Result<impl IntoResponse, SalaryAdminError> {
+) -> Result<Response, SalaryAdminError> {
     let season_week = super::route_week(&state, encoded)?;
-    let identities = state
-        .nfl
-        .identify(&[nfl_model::NflPlayerId(form.gsis_player_id.clone())])
-        .await?;
-    if !identities.contains_key(&nfl_model::NflPlayerId(form.gsis_player_id.clone())) {
-        return Err(SalaryAdminError::BadRequest(
-            "unknown GSIS player ID".into(),
-        ));
-    }
-    resolve_salary_player(&state, season_week, fd_player_id, &form.gsis_player_id)
-        .await
-        .map_err(|e| SalaryAdminError::BadRequest(e.to_string()))?;
-    Ok(Redirect::to(&format!(
-        "/nfl-data-admin/salary-imports/{encoded}"
-    )))
-}
-
-/// Confirm the link for one source row in the requested week; the link
-/// applies globally. Other rows are left to their own resolution.
-async fn resolve_salary_player(
-    state: &AdminState,
-    season_week: SeasonWeek,
-    fd_player_id: u32,
-    gsis_player_id: &str,
-) -> Result<SalaryWeekOverview, NflDataError> {
-    let source = state.nfl.fanduel.salaried_players_for(season_week).await?;
-    if !source.iter().any(|salary| {
-        salary
-            .player
-            .as_ref()
-            .is_some_and(|player| player.id == fd_player_id)
-    }) {
-        return Err(NflDataError::Schedule);
-    }
-    let espn_player_id = state
-        .nfl
-        .nflverse
-        .players_by_gsis(&[nfl_model::NflPlayerId(gsis_player_id.to_owned())])
-        .await?
-        .remove(gsis_player_id)
-        .and_then(|player| player.espn_id)
-        .map(|espn| espn.trim().to_owned())
-        .filter(|espn| !espn.is_empty());
-    player_link::save_player_links(
-        &state.nfl.store,
-        &[PlayerLink {
-            fd_player_id,
-            gsis_player_id: gsis_player_id.to_owned(),
-            espn_player_id,
-        }],
+    let gsis_player_id = NflPlayerId(form.gsis_player_id);
+    // Spawned so a dropped request cannot stop a link after its save.
+    let outcome = tokio::spawn(
+        async move {
+            state
+                .nfl
+                .link_player(season_week, fd_player_id, &gsis_player_id)
+                .await
+        }
+        .in_current_span(),
     )
-    .await?;
-    state.nfl.rebuild_snapshot().await?;
-    salary_imports::salary_week_overview(state, season_week).await
+    .await??;
+
+    let week_href = format!("/nfl-data-admin/salary-imports/{encoded}");
+    let (status, heading, message) = match outcome {
+        LinkOutcome::Linked => return Ok(Redirect::to(&week_href).into_response()),
+        LinkOutcome::UnknownPlayer(message) => {
+            return Err(SalaryAdminError::BadRequest(message.into()));
+        }
+        LinkOutcome::PublicationFailed => (
+            StatusCode::ACCEPTED,
+            "Linked, not shown yet",
+            "The link is saved, but the site could not show it yet. It will show up after the next data sync.".to_owned(),
+        ),
+        LinkOutcome::AlreadyLinked(message) => (
+            StatusCode::CONFLICT,
+            "Player not linked",
+            format!("{message} Nothing was changed."),
+        ),
+    };
+    Notice {
+        heading,
+        message,
+        link_href: week_href,
+        link_label: "Back to the week",
+    }
+    .respond(status)
 }
 
 #[cfg(test)]

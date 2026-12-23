@@ -1,9 +1,12 @@
+use super::notice::Notice;
+use crate::salaries::{self, ImportOutcome};
+use crate::web::AdminState;
 use crate::web::salary_imports::SalaryAdminError;
-use crate::web::{AdminState, salary_imports};
-use crate::{NflDataError, SalaryWeekOverview, salaries};
 use axum::extract::{Multipart, State};
-use axum::response::{IntoResponse, Redirect};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Redirect, Response};
 use nfl_model::{Season, SeasonWeek, Week};
+use tracing::Instrument;
 
 struct SalaryUpload {
     season_week: SeasonWeek,
@@ -13,27 +16,42 @@ struct SalaryUpload {
 pub async fn upload(
     State(state): State<AdminState>,
     mp: Multipart,
-) -> Result<impl IntoResponse, SalaryAdminError> {
+) -> Result<Response, SalaryAdminError> {
     let SalaryUpload { season_week, csv } = read_upload(state.config.season, mp).await?;
-    let overview = import_salary_csv(&state, season_week, &csv)
-        .await
+    let salaries = salaries::parse_fanduel_csv(&state.nfl.fanduel, season_week, &csv)
         .map_err(|e| SalaryAdminError::BadRequest(e.to_string()))?;
-    let season_type = if overview.season_week.postseason() {
-        crate::SeasonType::Post
-    } else {
-        crate::SeasonType::Reg
-    };
-    tracing::info!(
-        season = overview.season_week.season.0,
-        week = overview.season_week.week.0,
-        season_type = ?season_type,
-        salary_count = overview.salary_count,
-        "salary import processed"
-    );
-    Ok(Redirect::to(&format!(
-        "/nfl-data-admin/salary-imports/{}",
-        season_week.encode()
-    )))
+    // Spawned so a dropped request cannot stop an import after its save.
+    let outcome = tokio::spawn(
+        async move { state.nfl.import_salaries(season_week, &salaries).await }.in_current_span(),
+    )
+    .await??;
+
+    let week = season_week.week.0;
+    let week_href = format!("/nfl-data-admin/salary-imports/{}", season_week.encode());
+    match outcome {
+        ImportOutcome::Complete => Ok(Redirect::to(&week_href).into_response()),
+        ImportOutcome::UnscheduledGame => Err(SalaryAdminError::BadRequest(
+            "salary matchup does not exist in the requested season week".into(),
+        )),
+        ImportOutcome::LinkingFailed => Notice {
+            heading: "Import incomplete",
+            message: format!(
+                "The week {week} salaries are saved, but linking the players to their NFL records failed. Import the same file for week {week} again to finish."
+            ),
+            link_href: "/nfl-data-admin/salary-imports".to_owned(),
+            link_label: "Import again",
+        }
+        .respond(StatusCode::INTERNAL_SERVER_ERROR),
+        ImportOutcome::PublicationFailed => Notice {
+            heading: "Saved, not shown yet",
+            message: format!(
+                "The week {week} salaries are saved, but the site could not show them yet. They will show up after the next data sync."
+            ),
+            link_href: week_href,
+            link_label: "Go to the week",
+        }
+        .respond(StatusCode::ACCEPTED),
+    }
 }
 
 /// Parse the import form into a season week and the FanDuel CSV body.
@@ -85,34 +103,6 @@ async fn read_upload(season: Season, mut mp: Multipart) -> Result<SalaryUpload, 
         .filter(|bytes| !bytes.is_empty())
         .ok_or_else(|| SalaryAdminError::BadRequest("missing csv file".into()))?;
     Ok(SalaryUpload { season_week, csv })
-}
-
-/// Validate the slate, persist the CSV, apply persisted links, and republish
-/// the snapshot once.
-///
-/// Persistence happens before the rebuild, so a later failure still republishes
-/// what was committed; the original failure is what the caller sees.
-async fn import_salary_csv(
-    state: &AdminState,
-    season_week: SeasonWeek,
-    csv_data: &[u8],
-) -> Result<SalaryWeekOverview, NflDataError> {
-    let source = salaries::parse_fanduel_csv(&state.nfl.fanduel, season_week, csv_data)?;
-    let games = crate::nflverse::games(&state.nfl.nflverse, season_week.season).await?;
-    salaries::resolve_slate_games(&games, &season_week, &salaries::salary_matchups(&source))
-        .map_err(|_| NflDataError::Schedule)?;
-    salaries::save_fanduel_salaries(&state.nfl.fanduel, &source).await?;
-    let linked = salaries::reconcile_salary_week(
-        &state.nfl.fanduel,
-        &state.nfl.nflverse,
-        &state.nfl.store,
-        season_week,
-    )
-    .await;
-    let rebuilt = state.nfl.reconcile_slates_and_rebuild().await;
-    linked?;
-    rebuilt?;
-    salary_imports::salary_week_overview(state, season_week).await
 }
 
 #[cfg(test)]

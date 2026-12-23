@@ -51,7 +51,6 @@ pub use nflverse_data::CACHE_FILE as NFLVERSE_CACHE_FILE;
 pub use player_insights::{Appearance, PlayerInsights};
 pub(crate) use salaries::SalaryWeekOverview;
 pub use snapshot::{BaseSnapshot, Snapshot};
-pub(crate) use store::PlayerLink;
 pub use tank01_data::{ImpliedTotals, Tank01Config};
 pub use web::AdminConfig;
 pub use web::router as admin_router;
@@ -67,8 +66,8 @@ pub struct NflData {
     pub(crate) season: Season,
     /// Serializes slate reconciliation, builds, and publication.
     pub(crate) publication: tokio::sync::Mutex<()>,
-    /// A committed ESPN id fill or projection update needs publication. Access
-    /// under `publication` after initialization.
+    /// A committed change needs publication. Access under `publication` after
+    /// initialization.
     pub(crate) publish_pending: std::sync::atomic::AtomicBool,
     /// Receive end of the nflverse source's sync events, taken once by
     /// [`Self::start_background_tasks`].

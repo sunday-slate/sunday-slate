@@ -1,9 +1,64 @@
+use std::time::Duration;
+
 use axum::http::StatusCode;
+use nfl_model::NflPlayerId;
 
 use super::salary_fixture::{
-    REPRESENTATIVE_CSV, admin_state, salary_upload_form, seed_representative_slate,
+    AdminFixture, DASHBOARD_CSV, REPRESENTATIVE_CSV, admin_slate_id, admin_state,
+    admin_state_in_season, admin_state_with_fanduel, salary_upload_form, seed_representative_slate,
+    upload_form,
 };
 use crate::store::player_link;
+use crate::test::test_support::{execute, poll_until};
+use crate::{NflData, Season};
+
+const UPLOAD: &str = "/nfl-data-admin/salary-imports";
+
+async fn refuse_new_links(nfl: &NflData) {
+    execute(
+        nfl,
+        "CREATE TRIGGER refuse_links BEFORE INSERT ON player_links
+         BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    )
+    .await;
+}
+
+async fn import_week(state: &AdminFixture) {
+    state
+        .server
+        .post(UPLOAD)
+        .multipart(upload_form())
+        .await
+        .assert_status(StatusCode::SEE_OTHER);
+}
+
+fn shows(nfl: &NflData, gsis_player_id: &str) -> bool {
+    nfl.snapshot()
+        .player(&admin_slate_id(), &NflPlayerId(gsis_player_id.into()))
+        .is_some()
+}
+
+async fn resolve(
+    state: &AdminFixture,
+    fd_player_id: u32,
+    gsis_player_id: &str,
+) -> axum_test::TestResponse {
+    state
+        .server
+        .post(&format!("{UPLOAD}/2025001/players/{fd_player_id}/resolve"))
+        .form(&[("gsis_player_id", gsis_player_id)])
+        .await
+}
+
+async fn drop_once_saved(request: impl Future, mut saved: impl AsyncFnMut() -> bool) {
+    let mut request = std::pin::pin!(request);
+    poll_until("the change is saved", async || {
+        let pending = tokio::time::timeout(Duration::from_millis(5), &mut request).await;
+        assert!(pending.is_err(), "the request is held after its save");
+        saved().await
+    })
+    .await;
+}
 
 fn regular_week_2025(week: u8) -> crate::SeasonWeek {
     crate::SeasonWeek {
@@ -156,4 +211,173 @@ async fn link_applies_globally_without_reimport_and_price_updates_flow_through()
     );
     let links = player_link::links(state.nfl.store.reader()).await.unwrap();
     assert_eq!(links.get(&62239).map(String::as_str), Some("00-1"));
+}
+
+#[tokio::test]
+async fn an_import_dropped_right_after_the_save_still_links_and_publishes() {
+    let state = admin_state_in_season(Season(2025)).await;
+    // Holding the only connection stops the import between its save and its links.
+    let held = state.nfl.store.reader().acquire().await.unwrap();
+    let request = state.server.post(UPLOAD).multipart(upload_form());
+    drop_once_saved(request.into_future(), async || {
+        !state
+            .nfl
+            .fanduel
+            .salaried_players_for(regular_week_2025(1))
+            .await
+            .unwrap()
+            .is_empty()
+    })
+    .await;
+    drop(held);
+
+    poll_until("the import is published", async || {
+        shows(&state.nfl, "00-1")
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_link_dropped_right_after_the_save_is_still_published() {
+    let state = admin_state_in_season(Season(2025)).await;
+    import_week(&state).await;
+    let held = state.nfl.publication.lock().await;
+    drop_once_saved(resolve(&state, 999, "00-roster-only"), async || {
+        player_link::links(state.nfl.store.reader())
+            .await
+            .unwrap()
+            .contains_key(&999)
+    })
+    .await;
+    drop(held);
+
+    poll_until("the link is published", async || {
+        shows(&state.nfl, "00-roster-only")
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn failed_linking_is_reported_and_repaired_by_the_same_upload() {
+    let state = admin_state_in_season(Season(2025)).await;
+    refuse_new_links(&state.nfl).await;
+
+    let response = state.server.post(UPLOAD).multipart(upload_form()).await;
+    response.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    response.assert_text_contains("Import incomplete");
+    response.assert_text_contains("Import the same file for week 1 again");
+    let week = state.server.get(&format!("{UPLOAD}/2025001")).await;
+    week.assert_text_contains("4 source salaries · 3 unresolved");
+
+    execute(&state.nfl, "DROP TRIGGER refuse_links").await;
+    import_week(&state).await;
+    let week = state.server.get(&format!("{UPLOAD}/2025001")).await;
+    week.assert_text_contains("4 source salaries · 2 unresolved");
+    assert!(shows(&state.nfl, "00-1"));
+}
+
+#[tokio::test]
+async fn a_stored_game_that_left_the_schedule_does_not_disturb_linking() {
+    let state = admin_state().await;
+    let moved = DASHBOARD_CSV
+        .replace("1-100", "1-101")
+        .replace("NYJ", "MIA");
+    let moved = crate::salaries::parse_fanduel_csv(
+        &state.nfl.fanduel,
+        regular_week_2025(1),
+        moved.as_bytes(),
+    )
+    .unwrap();
+    crate::salaries::save_fanduel_salaries(&state.nfl.fanduel, &moved)
+        .await
+        .unwrap();
+
+    import_week(&state).await;
+    assert_eq!(
+        player_link::links(state.nfl.store.reader()).await.unwrap(),
+        std::collections::HashMap::from([(100, "00-1".to_owned())])
+    );
+}
+
+#[tokio::test]
+async fn a_failed_save_stores_nothing_and_is_a_server_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let fanduel_url = format!("sqlite://{}", dir.path().join("fanduel.db").display());
+    let state = admin_state_with_fanduel(Season(2025), &fanduel_url).await;
+    let fanduel = sqlx::SqlitePool::connect(&fanduel_url).await.unwrap();
+    sqlx::query(
+        "CREATE TRIGGER refuse_defenses BEFORE INSERT ON salaries WHEN NEW.position = 'DST'
+         BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    )
+    .execute(&fanduel)
+    .await
+    .unwrap();
+
+    let response = state.server.post(UPLOAD).multipart(upload_form()).await;
+    response.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    response.assert_text("Internal server error");
+    assert!(
+        state
+            .nfl
+            .fanduel
+            .salaried_players_for(regular_week_2025(1))
+            .await
+            .unwrap()
+            .is_empty(),
+        "the rows before the failed one are rolled back"
+    );
+}
+
+#[tokio::test]
+async fn repeating_a_link_is_fine_and_publishes_what_failed_before() {
+    let state = admin_state_in_season(Season(2025)).await;
+    import_week(&state).await;
+
+    execute(&state.nfl, "ALTER TABLE slates RENAME TO slates_broken").await;
+    let response = resolve(&state, 999, "00-roster-only").await;
+    response.assert_status(StatusCode::ACCEPTED);
+    response.assert_text_contains("Linked, not shown yet");
+    assert!(!shows(&state.nfl, "00-roster-only"));
+
+    execute(&state.nfl, "ALTER TABLE slates_broken RENAME TO slates").await;
+    resolve(&state, 999, "00-roster-only")
+        .await
+        .assert_status(StatusCode::SEE_OTHER);
+    assert!(shows(&state.nfl, "00-roster-only"));
+}
+
+#[tokio::test]
+async fn a_conflicting_link_names_the_holder_and_changes_nothing() {
+    let state = admin_state().await;
+    import_week(&state).await;
+    resolve(&state, 999, "00-roster-only")
+        .await
+        .assert_status(StatusCode::SEE_OTHER);
+    let links = player_link::links(state.nfl.store.reader()).await.unwrap();
+
+    let nfl_player_taken = resolve(&state, 888, "00-roster-only").await;
+    nfl_player_taken.assert_status(StatusCode::CONFLICT);
+    nfl_player_taken.assert_text_contains(
+        "Roster Receiver is already linked to the FanDuel player Mystery Receiver (ID 999).",
+    );
+    let fanduel_player_taken = resolve(&state, 999, "00-avery").await;
+    fanduel_player_taken.assert_status(StatusCode::CONFLICT);
+    fanduel_player_taken.assert_text_contains(
+        "The FanDuel player Mystery Receiver (ID 999) is already linked to Roster Receiver.",
+    );
+    assert_eq!(
+        player_link::links(state.nfl.store.reader()).await.unwrap(),
+        links
+    );
+}
+
+#[tokio::test]
+async fn a_failed_link_save_is_a_server_error() {
+    let state = admin_state().await;
+    import_week(&state).await;
+    refuse_new_links(&state.nfl).await;
+
+    resolve(&state, 999, "00-roster-only")
+        .await
+        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
 }

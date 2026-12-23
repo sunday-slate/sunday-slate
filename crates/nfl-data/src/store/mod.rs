@@ -150,7 +150,7 @@ mod tests {
                 )
                 .execute(conn)
                 .await?;
-                Err(NflDataError::Schedule)
+                Err(NflDataError::Database(sqlx::Error::RowNotFound))
             })
             .await;
         assert!(result.is_err());

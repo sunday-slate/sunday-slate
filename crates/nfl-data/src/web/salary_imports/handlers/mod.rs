@@ -1,5 +1,6 @@
 mod default_week;
 mod index;
+mod notice;
 mod player_search;
 mod players;
 mod resolve;

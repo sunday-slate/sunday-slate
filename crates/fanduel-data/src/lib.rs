@@ -98,6 +98,11 @@ impl FanduelData {
         self.store.save_salaried_players(salaries).await
     }
 
+    /// Return the player with a FanDuel player ID, as last saved in any week.
+    pub async fn player(&self, id: u32) -> Result<Option<Player>, FanduelDataError> {
+        self.store.player(id).await
+    }
+
     /// Count all salary entries for each season week present in the database.
     ///
     /// Weeks with no entries are omitted.
