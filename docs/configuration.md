@@ -36,6 +36,12 @@ only. The server refuses to start, and says why, if it finds an unknown key in
 | `live_dev_feed_tick_ms` | `SUNDAY_SLATE_LIVE_DEV_FEED_TICK_MS` | `3000` |
 | — | `SUNDAY_SLATE_NOW` | Unset; fixes the clock for development |
 
+### Public URL
+
+`base_url` is the address people use to reach the site, and links in emails
+start with it. With an `https://` address, sign-in works only over HTTPS. Use an
+`http://` address only on a trusted local network.
+
 ### Storage folder
 
 `storage_dir` holds:
