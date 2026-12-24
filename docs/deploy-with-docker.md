@@ -101,7 +101,8 @@ with Compose secrets, which appear under `/run/secrets/`. The example
 
 The container serves plain HTTP. Put a reverse proxy such as Caddy or nginx in
 front of it for HTTPS, and set `SUNDAY_SLATE_BASE_URL` to the `https://`
-address.
+address. Signing in over plain HTTP then stops working; see
+[Public URL](configuration.md#public-url).
 
 ## Health and logs
 
