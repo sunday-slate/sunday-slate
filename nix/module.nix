@@ -82,6 +82,9 @@ in {
         }
       ];
 
+    # For commands run by hand, such as `sunday-slate reset-password`.
+    environment.systemPackages = [ cfg.package ];
+
     systemd.services.sunday-slate = {
       description = "Sunday Slate fantasy football server";
       wantedBy = [ "multi-user.target" ];

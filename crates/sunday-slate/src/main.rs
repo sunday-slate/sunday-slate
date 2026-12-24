@@ -1,10 +1,25 @@
+use anyhow::Context;
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "healthcheck")
-    {
-        return sunday_slate::health::probe(&sunday_slate::Config::load()?.bind_addr).await;
+    let mut args = std::env::args().skip(1);
+    match args.next().as_deref() {
+        Some("healthcheck") => {
+            return sunday_slate::health::probe(&sunday_slate::Config::load()?.bind_addr).await;
+        }
+        Some("reset-password") => {
+            let email = args
+                .next()
+                .context("usage: sunday-slate reset-password EMAIL")?;
+            let database_url = sunday_slate::Config::load_database_url()?;
+            return sunday_slate::auth::reset_command::run(
+                &database_url,
+                &email,
+                rpassword::prompt_password,
+            )
+            .await;
+        }
+        _ => {}
     }
 
     sunday_slate::init_tracing()?;

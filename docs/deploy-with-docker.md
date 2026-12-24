@@ -114,6 +114,22 @@ The server logs to stdout, so `docker logs sunday-slate` shows them. Set
 `RUST_LOG` to change what is logged; see
 [Logging](deploy-with-nix.md#logging) for the default filter and request IDs.
 
+## Reset a password
+
+If someone can't sign in and the server doesn't send email, set a new password
+from the machine that runs the container:
+
+```sh
+docker exec -it sunday-slate sunday-slate reset-password you@example.com
+```
+
+With Compose, use
+`docker compose exec sunday-slate sunday-slate reset-password you@example.com`.
+
+The command asks for the new password twice without showing it. The server can
+keep running: the new password works right away, the user is signed out
+everywhere, and any reset link already emailed stops working.
+
 ## Upgrade
 
 Back up the volume, load or pull the new image, then replace the container:

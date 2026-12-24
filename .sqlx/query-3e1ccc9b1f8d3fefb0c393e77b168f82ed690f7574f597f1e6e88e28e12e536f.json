@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE password_reset_tokens SET used_at = datetime('now','subsec') WHERE user_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "3e1ccc9b1f8d3fefb0c393e77b168f82ed690f7574f597f1e6e88e28e12e536f"
+}

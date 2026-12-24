@@ -15,7 +15,8 @@ dockerTools.buildLayeredImage {
   # Local loads get a stable name for the docs; releases push version tags.
   tag = "latest";
 
-  contents = [ cacert ];
+  # Puts sunday-slate on PATH so `docker exec` can run its commands by name.
+  contents = [ cacert sunday-slate ];
 
   # The storage directory is created owned by the server user so a fresh named
   # volume inherits it; /tmp is for SQLite temporary files.

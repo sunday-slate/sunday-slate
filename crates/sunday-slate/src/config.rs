@@ -16,6 +16,7 @@ use crate::mail::transport::SmtpConfig;
 use utils::Secret;
 
 const CONFIG_FILE: &str = "config.toml";
+const APP_DATABASE: &str = "sunday-slate.db";
 const ENV_PREFIX: &str = "SUNDAY_SLATE_";
 const DEFAULT_MAIL_FROM: &str = "Sunday Slate <no-reply@example.com>";
 
@@ -77,25 +78,8 @@ struct SmtpSettings {
     username: Option<String>,
 }
 
-impl Config {
-    pub fn load() -> anyhow::Result<Self> {
-        let mut env = BTreeMap::new();
-        for (name, value) in std::env::vars_os() {
-            let Some(name) = name
-                .to_str()
-                .filter(|name| name.to_ascii_uppercase().starts_with("SUNDAY_SLATE"))
-            else {
-                continue;
-            };
-            let value = value
-                .into_string()
-                .map_err(|_| anyhow!("{name} is not valid UTF-8"))?;
-            env.insert(name.to_owned(), value);
-        }
-        Self::from_sources(Path::new(CONFIG_FILE), &env)
-    }
-
-    fn from_sources(config_file: &Path, env: &BTreeMap<String, String>) -> anyhow::Result<Self> {
+impl Settings {
+    fn load(config_file: &Path, env: &BTreeMap<String, String>) -> anyhow::Result<Self> {
         let mut settings = match std::fs::read_to_string(config_file) {
             Ok(text) => {
                 parse_file(&text).with_context(|| format!("reading {}", config_file.display()))?
@@ -115,6 +99,33 @@ impl Config {
             // The databases are opened by sqlite:// URL, where these characters mean something.
             bail!("storage_dir must not contain ?, # or %: {}", dir.display());
         }
+        Ok(settings)
+    }
+
+    fn storage_dir(&self) -> PathBuf {
+        self.storage_dir
+            .clone()
+            .unwrap_or_else(|| "./storage".into())
+    }
+
+    fn database_url(&self) -> String {
+        sqlite_url(&self.storage_dir(), APP_DATABASE)
+    }
+}
+
+impl Config {
+    pub fn load() -> anyhow::Result<Self> {
+        Self::from_sources(Path::new(CONFIG_FILE), &process_env()?)
+    }
+
+    /// For commands run outside the service, where the secrets `load` requires may be missing.
+    pub fn load_database_url() -> anyhow::Result<String> {
+        Ok(Settings::load(Path::new(CONFIG_FILE), &process_env()?)?.database_url())
+    }
+
+    fn from_sources(config_file: &Path, env: &BTreeMap<String, String>) -> anyhow::Result<Self> {
+        let settings = Settings::load(config_file, env)?;
+        let storage_dir = settings.storage_dir();
         let secret = |name| Secret::from_vars(name, |var| env.get(var).cloned());
         let smtp = smtp_config(settings.smtp, secret(SMTP_PASSWORD)?)?;
         let mail_from = match (settings.mail_from, &smtp) {
@@ -146,7 +157,7 @@ impl Config {
                     .unwrap_or("http://localhost:3000"),
             ),
             mail_from,
-            storage_dir: settings.storage_dir.unwrap_or_else(|| "./storage".into()),
+            storage_dir,
             tank01_api_key: secret(TANK01_API_KEY)?,
             live_dev_feed: settings.live_dev_feed.unwrap_or(false),
             live_dev_feed_tick_ms: settings.live_dev_feed_tick_ms.unwrap_or(3000),
@@ -160,31 +171,27 @@ impl Config {
     }
 
     pub fn database_url(&self) -> String {
-        self.sqlite_url("sunday-slate.db")
+        sqlite_url(&self.storage_dir, APP_DATABASE)
     }
 
     pub fn session_database_url(&self) -> String {
-        self.sqlite_url("sunday-slate-sessions.db")
+        sqlite_url(&self.storage_dir, "sunday-slate-sessions.db")
     }
 
     pub fn nflverse_database_url(&self) -> String {
-        self.sqlite_url(nfl_data::NFLVERSE_CACHE_FILE)
+        sqlite_url(&self.storage_dir, nfl_data::NFLVERSE_CACHE_FILE)
     }
 
     pub fn fanduel_database_url(&self) -> String {
-        self.sqlite_url("fanduel-data.db")
+        sqlite_url(&self.storage_dir, "fanduel-data.db")
     }
 
     pub fn nfl_data_database_url(&self) -> String {
-        self.sqlite_url("nfl-data.db")
+        sqlite_url(&self.storage_dir, "nfl-data.db")
     }
 
     pub fn media_dir(&self) -> PathBuf {
         self.storage_dir.join("media")
-    }
-
-    fn sqlite_url(&self, file: &str) -> String {
-        format!("sqlite://{}", self.storage_dir.join(file).display())
     }
 
     pub fn now(&self) -> OffsetDateTime {
@@ -196,6 +203,27 @@ impl Config {
         (self.nflverse_sync_interval_secs > 0)
             .then(|| Duration::from_secs(self.nflverse_sync_interval_secs))
     }
+}
+
+fn process_env() -> anyhow::Result<BTreeMap<String, String>> {
+    let mut env = BTreeMap::new();
+    for (name, value) in std::env::vars_os() {
+        let Some(name) = name
+            .to_str()
+            .filter(|name| name.to_ascii_uppercase().starts_with("SUNDAY_SLATE"))
+        else {
+            continue;
+        };
+        let value = value
+            .into_string()
+            .map_err(|_| anyhow!("{name} is not valid UTF-8"))?;
+        env.insert(name.to_owned(), value);
+    }
+    Ok(env)
+}
+
+fn sqlite_url(storage_dir: &Path, file: &str) -> String {
+    format!("sqlite://{}", storage_dir.join(file).display())
 }
 
 /// Older releases also read these; ignoring one would silently fall back to defaults.
@@ -410,7 +438,7 @@ mod tests {
 
     use time::macros::datetime;
 
-    use super::Config;
+    use super::{Config, Settings};
 
     fn env(vars: &[(&str, &str)]) -> BTreeMap<String, String> {
         vars.iter()
@@ -504,6 +532,21 @@ mod tests {
         );
         let debug = format!("{cfg:?}");
         assert!(!debug.contains("sentinel"));
+    }
+
+    #[test]
+    fn database_url_loads_without_the_smtp_password() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "storage_dir = \"/srv/slate\"\n[smtp]\nhost = \"smtp.example.com\"",
+        )
+        .unwrap();
+        assert_eq!(
+            Settings::load(&path, &env(&[])).unwrap().database_url(),
+            "sqlite:///srv/slate/sunday-slate.db"
+        );
     }
 
     #[test]
