@@ -54,6 +54,8 @@ jobs:
               curl -fsS http://127.0.0.1:3000/healthz
               # Data must land in the /data volume.
               docker cp sunday-slate:/data/sunday-slate.db - > /dev/null
+              output=$(docker exec sunday-slate sunday-slate reset-password nobody@example.com 2>&1) && exit 1
+              grep -F "no user has the email address nobody@example.com" <<< "$output"
               exit 0
             fi
             sleep 2

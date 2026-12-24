@@ -39,11 +39,6 @@ impl FromStr for ResetToken {
     }
 }
 
-pub struct VerifiedToken {
-    pub token_id: i64,
-    pub user_id: i64,
-}
-
 /// Mint a reset token for `address` and email the reset link.
 /// No-op when no account matches the address.
 ///
@@ -82,7 +77,8 @@ pub async fn send_reset_email(
 /// Dummy hash to keep timing uniform when no live token matches the selector.
 static DUMMY_HASH: LazyLock<String> = LazyLock::new(|| password::hash("dummy"));
 
-pub async fn verify(db: &Db, raw: &str) -> Result<Option<VerifiedToken>, AppError> {
+/// The ID of the user a live token belongs to.
+pub async fn verify(db: &Db, raw: &str) -> Result<Option<i64>, AppError> {
     let parsed = raw.parse::<ResetToken>().ok();
     let row = match &parsed {
         Some(token) => store::find_active_token(db.reader(), token.id).await?,
@@ -97,10 +93,7 @@ pub async fn verify(db: &Db, raw: &str) -> Result<Option<VerifiedToken>, AppErro
     if password::verify(secret, stored_hash)
         && let Some(row) = row
     {
-        return Ok(Some(VerifiedToken {
-            token_id: row.id,
-            user_id: row.user_id,
-        }));
+        return Ok(Some(row.user_id));
     }
     Ok(None)
 }

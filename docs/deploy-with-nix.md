@@ -66,7 +66,8 @@ Set only the secrets you use. For SMTP, also set `smtp.host` and
 
 Without SMTP, no email leaves the server. Password resets and other messages
 stay in memory until restart, and only a signed-in admin can read them at
-`/_dev/mail` to pass links on by hand.
+`/_dev/mail` to pass links on by hand. If no admin can sign in, see
+[Reset a password](#reset-a-password).
 
 ### Upgrading from `environmentFile`
 
@@ -108,6 +109,21 @@ curl -fsSL http://127.0.0.1:3000/
 
 Change the URL if you set a different bind address. There is no scheduled
 update job, so update the flake lock yourself.
+
+## Reset a password
+
+If someone can't sign in and the server doesn't send email, set a new password
+on the host. The module puts `sunday-slate` on the system `PATH`; run it as the
+service user from the service's folder:
+
+```sh
+sudo -u sunday-slate sh -c \
+  'cd /var/lib/sunday-slate && sunday-slate reset-password you@example.com'
+```
+
+The command asks for the new password twice without showing it. The service can
+keep running: the new password works right away, the user is signed out
+everywhere, and any reset link already emailed stops working.
 
 ## Logging
 

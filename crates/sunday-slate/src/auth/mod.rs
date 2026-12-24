@@ -4,6 +4,7 @@ mod handlers;
 pub mod middleware;
 pub mod password;
 pub mod reset;
+pub mod reset_command;
 pub(crate) mod store;
 mod user;
 

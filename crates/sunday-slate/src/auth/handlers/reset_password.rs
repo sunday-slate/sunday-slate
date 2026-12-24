@@ -79,7 +79,7 @@ pub async fn handle_reset_password(
     State(state): State<AppState>,
     Valid(form): Valid<ResetPasswordInput>,
 ) -> Result<impl IntoResponse, AppError> {
-    let Some(verified) = reset::verify(&state.db, &form.token).await? else {
+    let Some(user_id) = reset::verify(&state.db, &form.token).await? else {
         messages.error(
             "The password reset link is invalid or has expired. Request a new one to continue.",
         );
@@ -90,8 +90,8 @@ pub async fn handle_reset_password(
     state
         .db
         .write_tx(async |conn| -> Result<(), crate::AppError> {
-            users::update_password_hash(&mut *conn, verified.user_id, &new_hash).await?;
-            store::mark_token_used(&mut *conn, verified.token_id).await?;
+            users::update_password_hash(&mut *conn, user_id, &new_hash).await?;
+            store::mark_token_used(&mut *conn, user_id).await?;
             Ok(())
         })
         .await?;

@@ -3,7 +3,6 @@ use sqlx::Sqlite;
 /// Row type for password_reset_tokens table queries.
 #[derive(sqlx::FromRow)]
 pub(crate) struct ActiveToken {
-    pub(crate) id: i64,
     pub(crate) user_id: i64,
     pub(crate) token_hash: String,
 }
@@ -37,8 +36,7 @@ where
 {
     sqlx::query_as!(
         ActiveToken,
-        r#"SELECT id AS "id!: i64",
-                  user_id AS "user_id!: i64",
+        r#"SELECT user_id AS "user_id!: i64",
                   token_hash AS "token_hash!: String"
            FROM password_reset_tokens
            WHERE id = ?1 AND used_at IS NULL AND expires_at > datetime('now','subsec')"#,
@@ -48,14 +46,14 @@ where
     .await
 }
 
-/// Mark a token as used, invalidating it.
-pub async fn mark_token_used<'e, E>(ex: E, id: i64) -> Result<(), sqlx::Error>
+/// Mark the user's token, if any, as used, invalidating it.
+pub async fn mark_token_used<'e, E>(ex: E, user_id: i64) -> Result<(), sqlx::Error>
 where
     E: sqlx::Executor<'e, Database = Sqlite>,
 {
     sqlx::query!(
-        "UPDATE password_reset_tokens SET used_at = datetime('now','subsec') WHERE id = ?1",
-        id,
+        "UPDATE password_reset_tokens SET used_at = datetime('now','subsec') WHERE user_id = ?1",
+        user_id,
     )
     .execute(ex)
     .await?;
