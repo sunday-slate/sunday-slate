@@ -6,19 +6,30 @@ for the project, so the first build compiles from source.
 
 ## NixOS service
 
-Add the flake input:
+Add the flake input and pass the module to your system in `flake.nix`:
 
 ```nix
-inputs.sunday-slate.url = "github:sunday-slate/sunday-slate";
+{
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs.sunday-slate.url = "github:sunday-slate/sunday-slate";
+
+  outputs = { nixpkgs, sunday-slate, ... }: {
+    nixosConfigurations.myhost = nixpkgs.lib.nixosSystem { # your hostname
+      system = "x86_64-linux";
+      modules = [
+        ./configuration.nix
+        sunday-slate.nixosModules.default
+      ];
+    };
+  };
+}
 ```
 
-Then import and enable the module:
+Then enable the service in `configuration.nix`:
 
 ```nix
-{ inputs, ... }:
+{ config, ... }:
 {
-  imports = [ inputs.sunday-slate.nixosModules.default ];
-
   services.sunday-slate = {
     enable = true;
     settings = {
@@ -37,7 +48,9 @@ databases and media go in `/var/lib/sunday-slate/storage` (the default
 `storage_dir`). Migrations run at startup. Back up the storage folder as
 described in [Configuration](configuration.md#storage-folder); the nflverse
 cache can be rebuilt. The service listens on `127.0.0.1:3000` by default. To
-expose it, set up a reverse proxy or firewall rules separately.
+expose it, set up a reverse proxy or firewall rules separately. Whoever creates
+the first account on a new server becomes its admin, so create yours first, for
+example through `ssh -L 3000:localhost:3000 you@server`, before you expose it.
 
 The module has five options: `enable`, `package`, `settings`,
 `smtpPasswordFile` and `tank01ApiKeyFile`. `settings` uses the same names and
