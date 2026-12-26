@@ -49,8 +49,8 @@ jobs:
         run: |
           docker load < result
           scripts/smoke-test-container.sh
-  # Publishes each main build as a signed Nix binary cache in one tar, named by
-  # commit, on the main-builds pre-release. The 20 most recent are kept.
+  # Makes the main-builds pre-release a signed Nix binary cache of the package's
+  # 20 most recent builds. The dependencies come from cache.nixos.org.
   publish:
     needs: build
     if: github.event_name == 'push'
@@ -73,8 +73,14 @@ jobs:
         run: nix store sign --all --store "file://$PWD/main-build" --key-file <(echo "$SIGNING_KEY")
       - name: Publish the package
         run: |
-          tar -cf "sunday-slate-$GITHUB_SHA.tar" -C main-build .
+          hash=$(nix path-info .#sunday-slate | cut -c12-43)
+          cd main-build
+          mv "$(sed -n 's/^URL: //p' "$hash.narinfo")" "$hash.nar.xz"
+          sed -i "s/^URL: .*/URL: $hash.nar.xz/" "$hash.narinfo"
           gh release view main-builds || gh release create main-builds --prerelease --latest=false --notes "Signed builds of main"
-          gh release upload main-builds "sunday-slate-$GITHUB_SHA.tar" --clobber
-          gh release view main-builds --json assets --jq '.assets | sort_by(.createdAt) | .[:-20][].name' |
+          assets=$(gh release view main-builds --json assets --jq '.assets[].name')
+          for file in nix-cache-info "$hash.nar.xz" "$hash.narinfo"; do
+            grep -qx "$file" <<< "$assets" || gh release upload main-builds "$file"
+          done
+          gh release view main-builds --json assets --jq '.assets | map(select(.name != "nix-cache-info")) | group_by(.name[:32]) | sort_by(.[0].createdAt) | .[:-20][][].name' |
             xargs -r -n1 gh release delete-asset main-builds --yes
