@@ -26,6 +26,6 @@ AGENTS.md
 
 docs/.obsidian/
 
-# MkDocs build output
+# Docs build output
 /_site
 __pycache__

@@ -5,7 +5,7 @@ There is no binary cache, so the first build compiles from source. The package
 supports x86-64 and arm64 Linux. The service is tested on x86-64 only.
 
 To run the server with Nix on other Linux distributions, see
-[Run it](../README.md#run-it) in the README.
+[Run it](https://github.com/sunday-slate/sunday-slate/blob/main/README.md#run-it) in the README.
 
 ## NixOS service
 

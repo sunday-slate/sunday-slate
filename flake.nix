@@ -39,8 +39,7 @@
                 cargo-deny
                 cargo-machete
                 cargo-outdated
-                uv # for datasette. replace with datasette pkg and update justfile call when upstream fixed
-                python3Packages.mkdocs-material # docs previewer/build, see justfile 'docs' recipes
+                uv # runs zensical and datasette, see justfile
               ]
               # .cargo/config.toml links with `-fuse-ld=mold` on Linux; mold is
               # Linux-only, so keep it out of the darwin shell.

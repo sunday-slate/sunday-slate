@@ -5,7 +5,7 @@ These docs cover running Sunday Slate and working on the code. For what it is, s
 
 Install the server with [Docker](deploy-with-docker.md) or as a
 [NixOS service](deploy-with-nix.md), then follow
-[First run](../README.md#first-run) in the README to create the admin account and
+[First run](https://github.com/sunday-slate/sunday-slate/blob/main/README.md#first-run) in the README to create the admin account and
 the league.
 
 - [Configuration](configuration.md): settings, secrets, HTTPS, email, storage and

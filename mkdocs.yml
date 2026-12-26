@@ -1,8 +1,7 @@
 site_name: Sunday Slate Docs
 site_url: https://docs.sundayslate.org/
 site_description: How to run and develop Sunday Slate.
-docs_dir: ../docs
-site_dir: ../_site
+site_dir: _site
 copyright: 'Code licensed AGPL-3.0-or-later · Docs licensed CC BY-SA 4.0'
 repo_url: https://github.com/sunday-slate/sunday-slate
 edit_uri: edit/main/docs/
@@ -17,7 +16,7 @@ nav:
   - Development: development.md
 
 theme:
-  name: material
+  variant: classic
   features:
     - content.action.edit
     - content.action.view
@@ -25,9 +24,9 @@ theme:
 plugins:
   - search
 
-hooks:
-  - ../scripts/repo_links.py
-
 markdown_extensions:
   - pymdownx.magiclink:
       repo_url_shortener: true
+  # Zensical colors code blocks unless this is off.
+  - pymdownx.highlight:
+      use_pygments: false

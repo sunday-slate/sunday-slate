@@ -4,8 +4,7 @@ on:
     branches: [main]
     paths:
       - "docs/**"
-      - ".config/mkdocs.yml"
-      - "scripts/repo_links.py"
+      - "mkdocs.yml"
       - "crates/**"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -43,12 +42,11 @@ jobs:
           python-version: "3.13"
           cache: pip
           cache-dependency-path: .github/workflows/docs.yml
-      - name: Build MkDocs site
-        # Pin matches python3Packages.mkdocs-material at the flake's pinned
-        # nixpkgs input; bump both together.
+      - name: Build docs site
+        # Same version as the justfile; bump both together.
         run: |
-          pip install "mkdocs-material==9.7.7"
-          mkdocs build --strict -f .config/mkdocs.yml
+          pip install "zensical==0.1.8"
+          zensical build --strict
       - name: Include Rust API docs in Pages site
         run: |
           mkdir -p _site/rustdoc
