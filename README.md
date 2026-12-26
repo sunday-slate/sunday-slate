@@ -1,8 +1,7 @@
 # Sunday Slate
 
-Season-long fantasy football for friends and family.
-Everyone picks one lineup a week for the Sunday afternoon games and plays in the
-same league all season.
+Sunday Slate is a self-hosted server for season-long fantasy football leagues.
+Each team submits one lineup a week for the Sunday afternoon games.
 
 [sundayslate.org](https://sundayslate.org) ·
 [Documentation](https://docs.sundayslate.org) ·
@@ -10,60 +9,62 @@ same league all season.
 
 <img src="docs/img/leaderboard.png" width="300" alt="A week's leaderboard on a phone during the Sunday games, with each team's live score next to its projected finish">
 
-## Run it
+## Installation
 
-You need [Nix](https://nixos.org/download/) with flakes turned on, on x86-64 or
-arm64 Linux. In an empty folder, run:
+### Docker
+
+Each release is published as a container image for x86-64 and arm64 Linux. See
+[Deploy with Docker](docs/deploy-with-docker.md).
+
+### NixOS
+
+The flake includes a NixOS module. See [Deploy with Nix](docs/deploy-with-nix.md).
+
+### Nix
+
+On x86-64 or arm64 Linux with [Nix](https://nixos.org/download/) and flakes
+enabled, run this in an empty folder:
 
 ```sh
 nix run github:sunday-slate/sunday-slate
 ```
 
-There is no binary cache, so the first build compiles from source. The app keeps
-its data in `./storage` and serves <http://localhost:3000>.
-
-To run it on a server:
-
-- Docker: run the image published with each release; this doesn't need Nix. See
-  [Deploy with Docker](docs/deploy-with-docker.md).
-- NixOS: enable the service from the flake. See
-  [Deploy with Nix](docs/deploy-with-nix.md).
-
-NFL stats come free from nflverse. Live scoring during games is optional and
-needs a third-party Tank01 subscription, about $25 a month. See
-[Configuration](docs/configuration.md#secrets).
+The server stores its data in `./storage` and listens on <http://localhost:3000>.
+The first build compiles from source, except on x86-64 with the
+[binary cache](docs/deploy-with-nix.md#binary-cache).
 
 ## First run
 
-Whoever creates the first account on a new server becomes its admin, so do this
-before you share the address.
+The first account created on a new server becomes the admin. Create it before
+sharing the address.
 
-1. Open the site and create the first account.
-2. Create your league, then your own team.
-3. Once NFL data has synced, upload the week's FanDuel salary file under More >
-   Admin Tools > NFL Data Admin > Salary imports.
-4. Set [`base_url`](docs/configuration.md) to your public address, because
-   invite links use it. Then invite everyone else from More > Invites. If email
-   isn't set up, copy each invite link and send it yourself.
+1. Open the site and create the admin account.
+2. Create the league, then your team.
+3. After the NFL data has synced, upload the week's FanDuel salary file under
+   More > Admin Tools > NFL Data Admin > Salary imports.
+4. Set [`base_url`](docs/configuration.md#public-url) to the server's public
+   address, which is used in invite links.
+5. Invite the other members under More > Invites. If email is not configured,
+   copy each invite link and send it yourself.
 
-## Where the details are
+Live scoring is optional and requires a Tank01 subscription, about $25 a month.
+See [NFL data](docs/nfl-data-sources.md#tank01).
 
-- [Configuration](docs/configuration.md): settings, secrets, email and backups.
-- [Deploy with Docker](docs/deploy-with-docker.md) and
-  [Deploy with Nix](docs/deploy-with-nix.md): running it on a server.
-- [NFL data sources](docs/nfl-data-sources.md): where stats, projections and
-  live scores come from.
+## Documentation
+
+- [Configuration](docs/configuration.md)
+- [Backup and upgrade](docs/backup-and-upgrade.md)
+- [NFL data](docs/nfl-data-sources.md)
+- [Development](docs/development.md)
 
 ## Status
 
-2026 is our first season. It's been shown to work, and we're working towards a
-stable release.
+2026 is the first season. There is no stable release yet.
 
 ## Development
 
-Sunday Slate is written in Rust with axum, HTMX, Alpine.js and SQLite. The dev
-shell includes the toolchain and the project's tools, and also works on Apple
-Silicon Macs:
+Sunday Slate is written in Rust with axum, HTMX, Alpine.js and SQLite. The Nix dev
+shell provides the toolchain on Linux and Apple Silicon Macs:
 
 ```sh
 git clone https://github.com/sunday-slate/sunday-slate
@@ -76,13 +77,8 @@ just lint           # formatting and clippy
 just docs           # docs site at localhost:8000
 ```
 
-`just dev` and `just serve` listen on your local network, so you can try the
-app on a phone. `just --list` shows the other commands.
-
-Two optional secrets turn on extra features: `SUNDAY_SLATE_TANK01_API_KEY` for
-live scoring, and `SUNDAY_SLATE_SMTP_PASSWORD`, with the SMTP settings, for
-email. Export them before `just dev`. See
-[Configuration](docs/configuration.md#secrets).
+`just --list` shows all commands. For settings and test data, see
+[Development](docs/development.md).
 
 To run a release build from source:
 
@@ -90,7 +86,7 @@ To run a release build from source:
 SQLX_OFFLINE=true cargo run --release -p sunday-slate
 ```
 
-The code is split into these crates in `crates/`:
+The crates are in `crates/`:
 
 - `sunday-slate`: the web app and server.
 - `nfl-data`: players, slates, salaries and scoring, and the NFL data admin.
@@ -101,11 +97,11 @@ The code is split into these crates in `crates/`:
 - `nfl-model`: shared NFL records and Eastern-time helpers.
 - `utils`: shared credentials and background-job helpers.
 
-## Ideas and bugs
+## Contributing
 
-One developer builds Sunday Slate. We aren't accepting pull requests for now,
-but ideas for improvement and bug reports are welcome as
-[GitHub issues](https://github.com/sunday-slate/sunday-slate/issues).
+Report bugs and suggest features in
+[GitHub issues](https://github.com/sunday-slate/sunday-slate/issues). Pull
+requests are not accepted for now.
 
 ## License
 

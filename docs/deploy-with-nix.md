@@ -1,11 +1,37 @@
 # Deploy with Nix
 
 The flake provides a NixOS module that runs Sunday Slate as a systemd service.
-There is no binary cache, so the first build compiles from source. The package
-supports x86-64 and arm64 Linux. The service is tested on x86-64 only.
+The package supports x86-64 and arm64 Linux. The service is tested on x86-64
+only.
 
 To run the server with Nix on other Linux distributions, see
-[Run it](https://github.com/sunday-slate/sunday-slate/blob/main/README.md#run-it) in the README.
+[Nix](https://github.com/sunday-slate/sunday-slate/blob/main/README.md#nix) in the README.
+
+## Binary cache
+
+The `main-builds` release on GitHub is a signed Nix binary cache with the newest
+20 `main` builds, for x86-64 Linux only. Anything else, including arm64 and older
+versions, compiles from source.
+
+To use the cache on NixOS, add it to `configuration.nix`:
+
+```nix
+nix.settings = {
+  substituters = [ "https://github.com/sunday-slate/sunday-slate/releases/download/main-builds" ];
+  trusted-public-keys = [ "sunday-slate-main-builds-1:CSpgkUVR6e3n6wivyIyhjMTJ1p3Jq7Tbuisp8GscG7s=" ];
+};
+```
+
+Run `nixos-rebuild switch` before enabling the service, because the settings apply
+only to later builds.
+
+By default, the module builds the package with your nixpkgs, which doesn't match
+the cached build. To use the cached build, also add
+`{ services.sunday-slate.package = sunday-slate.packages.x86_64-linux.default; }`
+to `modules` in the `flake.nix` below.
+
+On other distributions, add the same values to `extra-substituters` and
+`extra-trusted-public-keys` in `/etc/nix/nix.conf`, then restart the Nix daemon.
 
 ## NixOS service
 
