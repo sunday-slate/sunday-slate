@@ -11,6 +11,7 @@ nav:
   - Running a server:
       - Docker: deploy-with-docker.md
       - Nix: deploy-with-nix.md
+      - Backup and upgrade: backup-and-upgrade.md
       - Configuration: configuration.md
       - NFL data: nfl-data-sources.md
   - Development: development.md

@@ -76,9 +76,7 @@ After changing a secret file, run `systemctl restart sunday-slate`.
 The service runs as the `sunday-slate` user and stores its data in
 `/var/lib/sunday-slate/storage`.
 
-Migrations run at startup. Back up the storage folder as described in
-[Configuration](configuration.md#storage-folder); the nflverse cache can be
-rebuilt. Updates are not automatic; to upgrade, update the flake lock and rebuild.
+To back it up or upgrade, see [Backup and upgrade](backup-and-upgrade.md).
 
 ## Logs
 

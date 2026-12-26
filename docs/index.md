@@ -10,5 +10,6 @@ the league.
 
 - [Configuration](configuration.md): settings, secrets, HTTPS, email, storage and
   logs
+- [Backup and upgrade](backup-and-upgrade.md): backup, restore, upgrade and downgrade
 - [NFL data](nfl-data-sources.md): data sources, salary imports and live scoring
 - [Development](development.md): dev feed, Tank01 captures and API docs
