@@ -2,21 +2,11 @@
 
 The Sunday Slate image runs the whole app in one container, with no separate
 database or other services. Every database and uploaded image lives in one
-volume mounted at `/data`. The image is built for amd64 and arm64 Linux.
+volume mounted at `/data`.
 
-## Get the image
-
-Releases don't publish the image to a registry yet. Until they do, build it
-with [Nix](https://nixos.org/download/) (flakes enabled) and load it:
-
-```sh
-nix build github:sunday-slate/sunday-slate#container
-docker load < result
-```
-
-This builds the image for the machine you build on. To build the arm64 image
-on an amd64 machine, use `#container-aarch64` instead; it cross-compiles, so
-no emulation is needed. Either way the image loads as `sunday-slate:latest`.
+Each release publishes the image for amd64 and arm64 Linux as
+`ghcr.io/sunday-slate/sunday-slate`. The `latest` tag is the newest release. To
+stay on one version, use its number as the tag, such as `:0.3.0`.
 
 ## Run with `docker run`
 
@@ -25,7 +15,7 @@ docker run -d --name sunday-slate --restart unless-stopped \
   -p 127.0.0.1:3000:3000 \
   -v sunday-slate:/data \
   -e SUNDAY_SLATE_BASE_URL=http://localhost:3000 \
-  sunday-slate:latest
+  ghcr.io/sunday-slate/sunday-slate:latest
 ```
 
 Open <http://localhost:3000> and create the admin account. Until it exists,
@@ -60,7 +50,7 @@ that user first:
 
 ```sh
 mkdir storage && sudo chown 1000:1000 storage
-docker run ... -v "$PWD/storage:/data" sunday-slate:latest
+docker run ... -v "$PWD/storage:/data" ghcr.io/sunday-slate/sunday-slate:latest
 ```
 
 Or keep the folder owned by you and add `--user "$(id -u):$(id -g)"`.
@@ -89,7 +79,7 @@ Both secrets are optional and nothing secret is built into the image. Pass them
 as variables:
 
 ```sh
-docker run ... -e SUNDAY_SLATE_TANK01_API_KEY=... sunday-slate:latest
+docker run ... -e SUNDAY_SLATE_TANK01_API_KEY=... ghcr.io/sunday-slate/sunday-slate:latest
 ```
 
 Or keep them in files and point the `_FILE` variables at them, for example
@@ -117,12 +107,35 @@ The server logs to stdout, so `docker logs sunday-slate` shows them. Set
 
 ## Upgrade
 
-Back up the volume, load or pull the new image, then replace the container:
+Back up the volume, pull the new image, then replace the container:
 
 ```sh
+docker pull ghcr.io/sunday-slate/sunday-slate:latest
 docker stop sunday-slate && docker rm sunday-slate
-docker run ...   # the same command as before
+# Use the same options as before.
+docker run ... ghcr.io/sunday-slate/sunday-slate:latest
 ```
 
-With Compose, run `docker compose up -d` after loading the new image. The
-server applies any new migrations when it starts.
+With Compose:
+
+```sh
+docker compose pull
+docker compose up -d
+```
+
+The server applies any new migrations when it starts.
+
+## Build the image with Nix
+
+To run code that isn't released, build the image with
+[Nix](https://nixos.org/download/) (flakes enabled) and load it:
+
+```sh
+nix build github:sunday-slate/sunday-slate#container
+docker load < result
+```
+
+This builds the image for the machine you build on. To build the arm64 image
+on an amd64 machine, use `#container-aarch64` instead; it cross-compiles, so
+no emulation is needed. Either way the image loads as `sunday-slate:latest`;
+use that name in place of `ghcr.io/sunday-slate/sunday-slate:latest`.

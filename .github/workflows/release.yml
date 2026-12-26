@@ -7,28 +7,91 @@ on:
 permissions:
   contents: read
 
+env:
+  TAG: ${{ github.ref_name }}
+  IMAGE: ghcr.io/${{ github.repository }}
+
 jobs:
-  release:
-    name: GitHub release
+  check:
+    name: Check the tag
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    env:
-      TAG: ${{ github.ref_name }}
+    timeout-minutes: 5
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
-      - name: Check the tag and extract release notes
-        run: scripts/release_notes.py "$TAG" > "${RUNNER_TEMP}/release-notes.md"
+      - name: Check the tag against the version and changelog
+        run: scripts/release_notes.py "$TAG"
 
-      # Build and attach the container image and binary here, before the release is created.
+  image:
+    name: Container image (${{ matrix.arch }})
+    needs: check
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
 
-      - name: Create the GitHub release
+      - name: Install Nix
+        uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+
+      - name: Build the container image
+        run: nix build .#container -L
+
+      - name: Smoke test the container image
+        run: |
+          docker load < result
+          scripts/smoke-test-container.sh
+
+      - name: Push the container image
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker tag sunday-slate:latest "$IMAGE:${TAG#v}-$ARCH"
+          docker push "$IMAGE:${TAG#v}-$ARCH"
+
+  release:
+    name: GitHub release
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Extract release notes
+        run: scripts/release_notes.py "$TAG" > "${RUNNER_TEMP}/release-notes.md"
+
+      - name: Publish the multi-arch image
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          version=${TAG#v}
+          docker buildx imagetools create --tag "$IMAGE:$version" --tag "$IMAGE:latest" \
+            "$IMAGE:$version-amd64" "$IMAGE:$version-arm64"
+
+      - name: Create the GitHub release
         run: gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "${RUNNER_TEMP}/release-notes.md"

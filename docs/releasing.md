@@ -31,6 +31,33 @@ git tag v0.3.0 FETCH_HEAD
 git push https://github.com/sunday-slate/sunday-slate.git v0.3.0
 ```
 
-The release workflow runs the same check and, if it passes, creates the GitHub
-release with that changelog section as its notes. If the check fails, delete
-the tag, fix `main` in a new pull request, and tag again.
+The release workflow runs the same check, then:
+
+1. Builds the container image for amd64 and arm64, starts each one to check
+   that it works, and pushes it to `ghcr.io/sunday-slate/sunday-slate` as
+   `<version>-amd64` or `<version>-arm64`.
+2. Joins the two under the tags `<version>` and `latest`.
+3. Creates the GitHub release with that changelog section as its notes.
+
+If a step fails, the ones after it don't run. When the cause is temporary,
+re-run the failed jobs. Otherwise delete the tag, fix `main` in a new pull
+request, and tag again.
+
+## Make the image public
+
+This is needed once, after the first release that publishes the image. GitHub
+makes a new package private, even when its repository is public, and nobody can
+pull it until an organization owner changes that:
+
+1. In the organization's **Settings > Packages**, under **Package Creation**,
+   allow **Public** packages.
+2. On the organization's **Packages** tab, open `sunday-slate`, then
+   **Package settings**.
+3. Under **Danger Zone**, click **Change visibility** and choose **Public**. A
+   public package cannot be made private again.
+
+Check it from a machine that isn't signed in to `ghcr.io`:
+
+```sh
+docker pull ghcr.io/sunday-slate/sunday-slate:latest
+```
