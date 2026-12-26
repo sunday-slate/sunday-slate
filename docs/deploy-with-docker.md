@@ -15,7 +15,7 @@ docker run -d --name sunday-slate --restart unless-stopped \
   ghcr.io/sunday-slate/sunday-slate:latest
 ```
 
-With Compose, save the example [compose.yaml](../compose.yaml) and run
+With Compose, save the example [compose.yaml](https://github.com/sunday-slate/sunday-slate/blob/main/compose.yaml) and run
 `docker compose up -d` in the same folder.
 
 Open <http://localhost:3000> and create the admin account. The first account

@@ -1,7 +1,7 @@
 # Development
 
 For the dev shell, common commands and crate layout, see
-[Development](../README.md#development) in the README. `just --list` shows all
+[Development](https://github.com/sunday-slate/sunday-slate/blob/main/README.md#development) in the README. `just --list` shows all
 commands.
 
 We aren't accepting pull requests for now, but ideas for improvement and bug

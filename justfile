@@ -45,12 +45,12 @@ fetch-assets:
 # Live-reload docs preview at http://localhost:8000.
 [group('docs')]
 docs:
-    mkdocs serve -f .config/mkdocs.yml
+    uvx zensical@0.1.8 serve
 
-# One-shot docs build; mirrors CI (mkdocs build --strict).
+# One-shot docs build; mirrors CI.
 [group('docs')]
 docs-build:
-    mkdocs build --strict -f .config/mkdocs.yml
+    uvx zensical@0.1.8 build --strict
 
 # Build API docs for every workspace crate, without dependency docs, and open them.
 [group('docs')]

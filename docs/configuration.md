@@ -5,7 +5,7 @@ All settings are optional. For a server with other users, set the
 password resets.
 
 Settings are read from environment variables and from `config.toml` in the
-server's working directory ([example](../config.example.toml)). Environment
+server's working directory ([example](https://github.com/sunday-slate/sunday-slate/blob/main/config.example.toml)). Environment
 variables take precedence. Changes take effect after a restart. The server does
 not start if it finds an unknown setting.
 
