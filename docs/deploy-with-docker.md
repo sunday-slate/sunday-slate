@@ -52,8 +52,8 @@ settings for this, using Compose secrets.
 
 All server data is in `/data`; the files are listed in
 [Configuration](configuration.md#storage-folder). Keep the volume when replacing
-the container, and back it up. Stop the container before copying the databases so
-the copy is consistent.
+the container. To back it up or upgrade, see
+[Backup and upgrade](backup-and-upgrade.md).
 
 The server runs as user and group 1000. A host folder mounted at `/data` must be
 writable by that user, and mounted secret files must be readable by it.
@@ -62,26 +62,6 @@ writable by that user, and mounted secret files must be readable by it.
 mkdir storage && sudo chown 1000:1000 storage
 docker run ... -v "$PWD/storage:/data" ghcr.io/sunday-slate/sunday-slate:latest
 ```
-
-## Upgrade
-
-Back up the volume, pull the new image, then replace the container:
-
-```sh
-docker pull ghcr.io/sunday-slate/sunday-slate:latest
-docker stop sunday-slate && docker rm sunday-slate
-# Use the same options as before.
-docker run ... ghcr.io/sunday-slate/sunday-slate:latest
-```
-
-With Compose:
-
-```sh
-docker compose pull
-docker compose up -d
-```
-
-The server applies any new migrations when it starts.
 
 ## Logs
 

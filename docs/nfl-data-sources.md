@@ -41,13 +41,7 @@ is a paid service on RapidAPI. Set the API key as
 
 ## Databases
 
-Back up these three databases, with any `-wal` files next to them, and the
-`media/` folder; they can't be rebuilt:
-
-- `sunday-slate.db`: users, leagues, teams and entries.
-- `fanduel-data.db`: the imported FanDuel salaries.
-- `nfl-data.db`: slates, player links between FanDuel and nflverse, and stored
-  projections.
+To back up the databases, see [Backup and upgrade](backup-and-upgrade.md).
 
 `nflverse-cache.db` is a local copy of nflverse. To rebuild it, stop the server,
 delete it and its `-wal` and `-shm` files, and start the server again. Do not

@@ -73,8 +73,7 @@ from `/_dev/mail`. Messages there are kept in memory until the server restarts.
 - `sunday-slate-sessions.db`: login sessions
 - `nflverse-cache.db`: cached nflverse data
 
-Back up everything in it except `nflverse-cache.db`, which can be rebuilt, and
-`sunday-slate-sessions.db`.
+To back it up, see [Backup and upgrade](backup-and-upgrade.md).
 
 ## Logs
 
