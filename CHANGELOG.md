@@ -2,6 +2,34 @@
 
 What changed in each release of Sunday Slate, newest first.
 
+## 0.3.0 - 2026-12-26
+
+### Added
+
+- Projected total on the lineup page and in the lineup editor before kickoff.
+- Container image published with each release, at
+  `ghcr.io/sunday-slate/sunday-slate`.
+
+### Changed
+
+- Player cards show the pregame projection once the player's game is final.
+
+### Fixed
+
+- Links on the built-in mail page, `/_dev/mail`, open the right message.
+- Salary imports and player links survive a browser disconnecting mid-save.
+- If a salary import or player link fails partway, the page says what was saved.
+- Automatic player linking still works when a game leaves that week's schedule.
+
+### Security
+
+- On sites with an `https://` address, sign-in works only over HTTPS.
+
+### Upgrading
+
+- With Docker, change the image name to
+  `ghcr.io/sunday-slate/sunday-slate:latest`.
+
 ## 0.2.0 - 2026-12-23
 
 First tagged release.
