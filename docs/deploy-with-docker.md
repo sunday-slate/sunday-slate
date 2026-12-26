@@ -21,7 +21,7 @@ docker run -d --name sunday-slate --restart unless-stopped \
 Open <http://localhost:3000> and create the admin account. Until it exists,
 anyone who can reach the server can create it, so the example publishes the
 port only on this machine. On a remote server, create the admin account first
-(for example through `ssh -L 3000:localhost:3000`),
+(for example through `ssh -L 3000:localhost:3000 you@server`),
 then serve it through an HTTPS reverse proxy (see [HTTPS](#https)). Publish
 plain HTTP on every interface (`-p 3000:3000`) only on a trusted local
 network. Also set
