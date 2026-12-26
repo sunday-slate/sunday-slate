@@ -1,14 +1,14 @@
 # Sunday Slate Docs
 
-Season-long fantasy football for friends and family, without the sportsbook.
-These pages cover running Sunday Slate yourself and working on its code. For
-what Sunday Slate is and how a week plays, see
+These docs cover running Sunday Slate and working on the code. For what it is, see
 [sundayslate.org](https://sundayslate.org).
 
-[Configuration](configuration.md): settings, secrets and what changed.
+Install the server with [Docker](deploy-with-docker.md) or as a
+[NixOS service](deploy-with-nix.md), then follow
+[First run](../README.md#first-run) in the README to create the admin account and
+the league.
 
-Deploy with [Docker](deploy-with-docker.md): one container image for amd64 and arm64.
-
-Deploy with [Nix](deploy-with-nix.md): a Linux package for x86-64 and arm64, and a NixOS service.
-
-Start with [About These Documents](about.md).
+- [Configuration](configuration.md): settings, secrets, HTTPS, email, storage and
+  logs
+- [NFL data](nfl-data-sources.md): data sources, salary imports and live scoring
+- [Development](development.md): dev feed, Tank01 captures and API docs

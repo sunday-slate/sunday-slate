@@ -1,6 +1,6 @@
 # Sunday Slate
 
-Season-long fantasy football for friends and family, without the sportsbook.
+Season-long fantasy football for friends and family.
 Everyone picks one lineup a week for the Sunday afternoon games and plays in the
 same league all season.
 

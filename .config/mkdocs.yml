@@ -1,6 +1,6 @@
 site_name: Sunday Slate Docs
 site_url: https://docs.sundayslate.org/
-site_description: Developer docs for Sunday Slate, a season-long DFS-style fantasy football app.
+site_description: How to run and develop Sunday Slate.
 docs_dir: ../docs
 site_dir: ../_site
 copyright: 'Code licensed AGPL-3.0-or-later · Docs licensed CC BY-SA 4.0'
@@ -9,21 +9,12 @@ edit_uri: edit/main/docs/
 
 nav:
   - Home: index.md
-  - Configuration: configuration.md
-  - Deploying:
+  - Running a server:
       - Docker: deploy-with-docker.md
       - Nix: deploy-with-nix.md
-  - NFL Data: nfl-data-sources.md
-  - Releasing: releasing.md
-  - Rust API:
-      - fanduel-data: https://docs.sundayslate.org/rustdoc/fanduel_data/
-      - nfl-data: https://docs.sundayslate.org/rustdoc/nfl_data/
-      - nfl-model: https://docs.sundayslate.org/rustdoc/nfl_model/
-      - nflverse-data: https://docs.sundayslate.org/rustdoc/nflverse_data/
-      - sunday-slate: https://docs.sundayslate.org/rustdoc/sunday_slate/
-      - tank01-data: https://docs.sundayslate.org/rustdoc/tank01_data/
-      - utils: https://docs.sundayslate.org/rustdoc/utils/
-  - About These Documents: about.md
+      - Configuration: configuration.md
+      - NFL data: nfl-data-sources.md
+  - Development: development.md
 
 theme:
   name: material
