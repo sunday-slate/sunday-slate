@@ -49,3 +49,32 @@ jobs:
         run: |
           docker load < result
           scripts/smoke-test-container.sh
+  # Publishes each main build as a signed Nix binary cache in one tar, named by
+  # commit, on the main-builds pre-release. The 20 most recent are kept.
+  publish:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.lock') }}-${{ github.sha }}
+      - name: Build the package
+        run: nix copy --to "file://$PWD/main-build" .#sunday-slate -L
+      - name: Sign the package
+        env:
+          SIGNING_KEY: ${{ secrets.MAIN_BUILDS_SIGNING_KEY }}
+        run: nix store sign --all --store "file://$PWD/main-build" --key-file <(echo "$SIGNING_KEY")
+      - name: Publish the package
+        run: |
+          tar -cf "sunday-slate-$GITHUB_SHA.tar" -C main-build .
+          gh release view main-builds || gh release create main-builds --prerelease --latest=false --notes "Signed builds of main"
+          gh release upload main-builds "sunday-slate-$GITHUB_SHA.tar" --clobber
+          gh release view main-builds --json assets --jq '.assets | sort_by(.createdAt) | .[:-20][].name' |
+            xargs -r -n1 gh release delete-asset main-builds --yes
