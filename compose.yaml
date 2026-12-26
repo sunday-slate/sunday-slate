@@ -1,7 +1,7 @@
 # Example Compose file for Sunday Slate. See docs/deploy-with-docker.md.
 services:
   sunday-slate:
-    image: sunday-slate:latest
+    image: ghcr.io/sunday-slate/sunday-slate:latest
     restart: unless-stopped
     ports:
       # Only this machine until the admin account exists; see the docs.
