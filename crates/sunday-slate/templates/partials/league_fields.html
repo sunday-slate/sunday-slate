@@ -1,0 +1,14 @@
+{% macro name_field(name, errors) %}
+<fieldset class="fieldset">
+  <legend class="fieldset-legend">League name</legend>
+  <input type="text" name="name" required maxlength="80"
+         value="{{ name }}"
+         class="input w-full" placeholder="Sunday Funday">
+  <p class="label text-xs text-base-content/60">
+    Letters, numbers, spaces, and ' - . , &amp; only.
+  </p>
+  {% for msg in errors.field("name") %}
+  <p class="label text-xs text-error">{{ msg }}</p>
+  {% endfor %}
+</fieldset>
+{% endmacro %}

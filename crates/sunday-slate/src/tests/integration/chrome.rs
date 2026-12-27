@@ -497,9 +497,9 @@ async fn overflow_menu_lives_in_the_tab_bar() {
     );
 }
 
-/// A single-league commissioner (not an admin) sees Invites, Rules & Scoring
-/// and Sign out in the overflow menu — no league switcher (one league) and no
-/// Admin Tools.
+/// A single-league commissioner (not an admin) sees Invites, League
+/// Settings, Rules & Scoring and Sign out in the overflow menu — no league
+/// switcher (one league) and no Admin Tools.
 #[tokio::test]
 async fn overflow_menu_lists_items_gated_by_role() {
     let app = TestApp::new().await;
@@ -511,7 +511,12 @@ async fn overflow_menu_lists_items_gated_by_role() {
     let body = resp.text();
     assert_eq!(
         overflow_menu_items(&body),
-        ["Invites", "Rules &amp; Scoring", "Sign out"],
+        [
+            "Invites",
+            "League Settings",
+            "Rules &amp; Scoring",
+            "Sign out"
+        ],
         "the overflow menu's items, in order: {body}"
     );
 }

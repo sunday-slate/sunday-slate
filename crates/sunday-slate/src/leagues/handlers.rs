@@ -1,6 +1,7 @@
 use super::resolve::{set_active, usable_league};
-use crate::auth::{AdminUser, CurrentUser};
-use crate::leagues::store as leagues;
+use crate::auth::{AdminUser, Commissioner, CurrentUser};
+use crate::chrome::Chrome;
+use crate::leagues::{CurrentLeague, store as leagues};
 use crate::validation::{normalize_name, valid_name_chars};
 use crate::web::{FormErrors, FormInput, Valid, redirect};
 use crate::{AppError, AppState, form_view};
@@ -9,6 +10,7 @@ use axum::Form;
 use axum::extract::State;
 use axum::response::{Html, IntoResponse, Response};
 use axum_htmx::HxRequest;
+use axum_messages::Messages;
 use garde::Validate;
 use serde::Deserialize;
 use tower_sessions::Session;
@@ -67,6 +69,71 @@ pub async fn create(
     super::set_pending_creation(&session, league.id).await?;
 
     Ok(redirect(is_htmx, "/teams/new"))
+}
+
+#[derive(Template)]
+#[template(path = "leagues/settings.html", blocks = ["form"])]
+pub struct LeagueSettingsTemplate {
+    errors: FormErrors,
+    name: String,
+    chrome: Chrome,
+}
+form_view!(LeagueSettingsTemplate);
+
+impl LeagueSettingsTemplate {
+    fn new(name: String, errors: FormErrors) -> Self {
+        Self {
+            errors,
+            name,
+            chrome: Chrome::unlit("League Settings"),
+        }
+    }
+}
+
+/// Validated like a new league, but rendered back into the settings page on
+/// error.
+#[derive(Deserialize, Validate)]
+#[serde(transparent)]
+#[garde(transparent)]
+pub struct LeagueSettingsInput(#[garde(dive)] LeagueInput);
+
+impl FormInput for LeagueSettingsInput {
+    type View = LeagueSettingsTemplate;
+    type Ctx = ();
+
+    fn normalize(&mut self) {
+        self.0.normalize();
+    }
+
+    fn to_view(&self, (): (), errors: FormErrors) -> Self::View {
+        LeagueSettingsTemplate::new(self.0.name.clone(), errors)
+    }
+}
+
+pub async fn settings(
+    _: Commissioner,
+    CurrentLeague(league): CurrentLeague,
+) -> Result<Html<String>, AppError> {
+    Ok(Html(
+        LeagueSettingsTemplate::new(league.name, FormErrors::default()).render()?,
+    ))
+}
+
+pub async fn update_settings(
+    _: Commissioner,
+    CurrentLeague(league): CurrentLeague,
+    HxRequest(is_htmx): HxRequest,
+    messages: Messages,
+    State(state): State<AppState>,
+    Valid(LeagueSettingsInput(form)): Valid<LeagueSettingsInput>,
+) -> Result<Response, AppError> {
+    state
+        .db
+        .write_tx(async |conn| leagues::update_name(&mut *conn, league.id, &form.name).await)
+        .await?;
+
+    messages.success("League name saved.");
+    Ok(redirect(is_htmx, "/leagues/settings"))
 }
 
 #[derive(Deserialize)]

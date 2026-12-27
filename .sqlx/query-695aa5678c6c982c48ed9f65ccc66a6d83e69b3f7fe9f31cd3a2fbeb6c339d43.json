@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE leagues SET name = ?2 WHERE id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "695aa5678c6c982c48ed9f65ccc66a6d83e69b3f7fe9f31cd3a2fbeb6c339d43"
+}
