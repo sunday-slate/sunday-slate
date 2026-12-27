@@ -77,6 +77,16 @@ where
     .await
 }
 
+pub async fn update_name<'e, E>(ex: E, id: i64, name: &str) -> Result<(), sqlx::Error>
+where
+    E: sqlx::Executor<'e, Database = Sqlite>,
+{
+    sqlx::query!("UPDATE leagues SET name = ?2 WHERE id = ?1", id, name)
+        .execute(ex)
+        .await
+        .map(|_| ())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

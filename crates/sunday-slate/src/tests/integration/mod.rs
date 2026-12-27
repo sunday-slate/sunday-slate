@@ -13,6 +13,7 @@ mod home;
 mod invites;
 mod league_creation;
 mod league_resolution;
+mod league_settings;
 mod mail;
 mod nfl_data_admin;
 mod password_reset;

@@ -43,4 +43,8 @@ pub fn router() -> Router<AppState> {
         .route("/leagues/new", get(handlers::new))
         .route("/leagues", post(handlers::create))
         .route("/leagues/switch", post(handlers::switch))
+        .route(
+            "/leagues/settings",
+            get(handlers::settings).post(handlers::update_settings),
+        )
 }

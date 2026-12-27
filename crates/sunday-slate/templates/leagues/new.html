@@ -1,4 +1,5 @@
 {% extends "layout.html" %}
+{% import "partials/league_fields.html" as fields %}
 {% block title %}Create your league{% endblock %}
 {% block content %}
 <div class="mx-auto max-w-sm">
@@ -14,18 +15,7 @@
               hx-swap="innerMorph"
               class="flex flex-col gap-4">
           {% block form %}
-          <fieldset class="fieldset">
-            <legend class="fieldset-legend">League name</legend>
-            <input type="text" name="name" required maxlength="80"
-                   value="{{ name }}"
-                   class="input w-full" placeholder="Sunday Funday">
-            <p class="label text-xs text-base-content/60">
-              Letters, numbers, spaces, and ' - . , &amp; only.
-            </p>
-            {% for msg in errors.field("name") %}
-            <p class="label text-xs text-error">{{ msg }}</p>
-            {% endfor %}
-          </fieldset>
+          {% call fields::name_field(name, errors) %}{% endcall %}
           <button type="submit" class="btn btn-primary mt-2">Create league</button>
           {% endblock %}
         </form>

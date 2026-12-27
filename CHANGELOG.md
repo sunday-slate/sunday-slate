@@ -4,6 +4,10 @@ What changed in each release of Sunday Slate, newest first.
 
 ## Unreleased
 
+### Added
+
+- The commissioner can rename the league.
+
 ### Changed
 
 - The NixOS module uses the flake's own package by default.
