@@ -35,20 +35,8 @@ The first build compiles from source, except on x86-64 with the
 
 ## First run
 
-The first account created on a new server becomes the admin. Create it before
-sharing the address.
-
-1. Open the site and create the admin account.
-2. Create the league, then your team.
-3. After the NFL data has synced, upload the week's FanDuel salary file under
-   More > Admin Tools > NFL Data Admin > Salary imports.
-4. Set [`base_url`](docs/configuration.md#public-url) to the server's public
-   address, which is used in invite links.
-5. Invite the other members under More > Invites. If email is not configured,
-   copy each invite link and send it yourself.
-
-Live scoring is optional and requires a Tank01 subscription, about $25 a month.
-See [NFL data](docs/nfl-data-sources.md#tank01).
+After installing, follow [First run](docs/first-run.md) to create the admin
+account and the league.
 
 ## Documentation
 

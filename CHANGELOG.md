@@ -2,6 +2,12 @@
 
 What changed in each release of Sunday Slate, newest first.
 
+## Unreleased
+
+### Changed
+
+- The NixOS module uses the flake's own package by default.
+
 ## 0.3.0 - 2026-12-26
 
 ### Added
@@ -63,11 +69,11 @@ First tagged release.
 
 ### Upgrading
 
-- Settings were renamed or removed. See
-  [changed settings](https://docs.sundayslate.org/configuration/#changed-settings).
+- Settings were renamed or removed. The server does not start if a renamed
+  setting is still set, and the error gives the new name.
 - If your databases or media are outside `./storage`, stop the server and move
   them into the storage folder, with the
   [expected names](https://docs.sundayslate.org/configuration/#storage-folder),
   before you start the new version.
-- On NixOS, see
-  [replacing `environmentFile`](https://docs.sundayslate.org/deploy-with-nix/#upgrading-from-environmentfile).
+- On NixOS, `environmentFile` was removed. Use `smtpPasswordFile` and
+  `tank01ApiKeyFile` for secrets, and `settings` for everything else.

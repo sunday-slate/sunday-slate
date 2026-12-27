@@ -18,8 +18,7 @@ docker run -d --name sunday-slate --restart unless-stopped \
 With Compose, save the example [compose.yaml](https://github.com/sunday-slate/sunday-slate/blob/main/compose.yaml) and run
 `docker compose up -d` in the same folder.
 
-Open <http://localhost:3000> and create the admin account. The first account
-created becomes the admin, so create it before sharing the address. For a remote
+Open <http://localhost:3000> and follow [First run](first-run.md). For a remote
 server, forward the port with `ssh -L 3000:localhost:3000 you@server` and open the
 same address.
 
