@@ -89,14 +89,3 @@ with that ID.
 and invite acceptance pages. Use it only for debugging.
 
 For health checks, `/healthz` returns `ok`.
-
-## Changed settings
-
-Settings were renamed in 0.2.0. If an old name is set, the server does not start,
-and the error gives the new name.
-
-Before 0.2.0, each database had its own path setting. All databases are now in the
-[storage folder](#storage-folder), with the file names listed there. If the
-databases have other paths or names, stop the server and move them, their `-wal`
-files and the media folder before starting the new version. Otherwise the server
-creates empty databases.

@@ -1,3 +1,4 @@
+self:
 { lib, pkgs, config, ... }:
 
 let
@@ -46,10 +47,7 @@ in {
 
     package = lib.mkOption {
       type = lib.types.package;
-      default = pkgs.callPackage ./package.nix {
-        src = ../.;
-        tailwindcss = pkgs.tailwindcss_4;
-      };
+      default = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
       description = "The Sunday Slate server package.";
     };
 

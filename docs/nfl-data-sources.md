@@ -19,13 +19,9 @@ fetch them at `/admin/avatars`.
 
 ## Salaries
 
-Lineups can only include players with a salary. Each week, download the FanDuel
-player list as a CSV file and upload it at `/nfl-data-admin/salary-imports`.
-Players that can't be matched to nflverse are listed there and can be linked
-manually.
-
-Live scoring follows the latest week with salaries. Import the next week's file
-only after the current week has official stats.
+Lineups can only include players with a salary. Salaries come from the FanDuel
+player list, which an admin uploads each week. For the steps, see
+[Weekly tasks](first-run.md#weekly-tasks).
 
 ## Tank01
 

@@ -62,7 +62,7 @@
           }).container;
         });
 
-      nixosModules.default = import ./nix/module.nix;
+      nixosModules.default = import ./nix/module.nix self;
 
       checks.x86_64-linux =
         let

@@ -25,11 +25,6 @@ nix.settings = {
 Run `nixos-rebuild switch` before enabling the service, because the settings apply
 only to later builds.
 
-By default, the module builds the package with your nixpkgs, which doesn't match
-the cached build. To use the cached build, also add
-`{ services.sunday-slate.package = sunday-slate.packages.x86_64-linux.default; }`
-to `modules` in the `flake.nix` below.
-
 On other distributions, add the same values to `extra-substituters` and
 `extra-trusted-public-keys` in `/etc/nix/nix.conf`, then restart the Nix daemon.
 
@@ -82,8 +77,8 @@ an HTTPS reverse proxy:
 }
 ```
 
-Run `nixos-rebuild switch`, then open the site and create the admin account. The
-first account created becomes the admin, so create it before sharing the address.
+Run `nixos-rebuild switch`, then open the site and follow
+[First run](first-run.md).
 
 `settings` accepts every setting in the [Configuration](configuration.md) table,
 by its `config.toml` name.
@@ -109,17 +104,3 @@ To back it up or upgrade, see [Backup and upgrade](backup-and-upgrade.md).
 View the logs with `journalctl -u sunday-slate`. To change the
 [log level](configuration.md#logs), set
 `systemd.services.sunday-slate.environment.RUST_LOG` and rebuild.
-
-## Upgrading from `environmentFile`
-
-Version 0.2.0 removed `environmentFile`. To upgrade:
-
-1. Store the SMTP password and Tank01 key in separate files, and set
-   `smtpPasswordFile` and `tank01ApiKeyFile`.
-2. Move the other variables into `settings`. Move `RUST_LOG` to
-   `systemd.services.sunday-slate.environment`.
-3. Remove `environmentFile`, and remove the `*_database_url` keys, `media_dir` and
-   `nflverse_github_token` from `settings`.
-
-If the databases are not in `/var/lib/sunday-slate/storage`, move them there
-first, as described in [Changed settings](configuration.md#changed-settings).

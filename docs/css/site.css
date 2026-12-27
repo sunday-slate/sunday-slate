@@ -1,0 +1,30 @@
+/* Fonts and green from https://sundayslate.org. */
+
+@font-face { font-family: "Barlow"; font-weight: 400; font-display: swap; src: url("../fonts/barlow/barlow-400.woff2") format("woff2"); }
+@font-face { font-family: "Barlow"; font-weight: 600; font-display: swap; src: url("../fonts/barlow/barlow-600.woff2") format("woff2"); }
+@font-face { font-family: "Barlow Condensed"; font-weight: 800; font-display: swap; src: url("../fonts/barlow-condensed/barlow-condensed-800.woff2") format("woff2"); }
+
+:root {
+  --md-text-font: "Barlow";
+  --md-primary-fg-color: #0F3D26;
+  --md-primary-fg-color--dark: #0F3D26;
+  --md-accent-fg-color: #1E7A48;
+  --md-accent-fg-color--transparent: #1E7A481A;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-typeset-a-color: #7CC79A;
+  --md-accent-fg-color: #A5DDBB;
+  --md-accent-fg-color--transparent: #A5DDBB1A;
+}
+
+.md-header__topic:first-child {
+  font-family: "Barlow Condensed", sans-serif;
+  font-size: 1.1rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* The green alone is too close to the black text to show a link. */
+.md-typeset a:not(.headerlink) { text-decoration: underline; }
