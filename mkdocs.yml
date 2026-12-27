@@ -18,9 +18,17 @@ nav:
 
 theme:
   variant: classic
+  font: false
+  palette:
+    scheme: slate
+    primary: custom
+    accent: custom
   features:
     - content.action.edit
     - content.action.view
+
+extra_css:
+  - css/site.css
 
 plugins:
   - search
