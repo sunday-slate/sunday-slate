@@ -13,10 +13,10 @@ use time::OffsetDateTime;
 use time::macros::datetime;
 use utils::background::RunnerState;
 
-use super::{BaseSnapshot, SalariedPlayers, select_current_slate_id, select_live_slate_id};
+use super::{BaseSnapshot, SalariedPlayers, select_current_slate_id};
 use crate::salaried_players::{SalariedPlayer, SalariedPlayersBySlot, WeeklyStats};
 use crate::scoring::{score_defense, score_player};
-use crate::slates::{self, Slate, SlateId};
+use crate::slates::{self, Slate, SlateId, SlateStatus};
 use crate::store::player_link::{self, PlayerLink};
 use crate::{
     Game, NflData, NflDataConfig, Player, PlayerWeekStats, Season, SeasonWeek, TeamAbbr,
@@ -622,9 +622,10 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
     assert!(slate.upcoming(datetime!(2027-01-09 20:00 UTC)));
     assert!(!slate.locked(datetime!(2027-01-09 20:00 UTC)));
     assert!(slate.live(datetime!(2027-01-10 20:00 UTC)));
-    assert!(!slate.finished(datetime!(2027-01-10 20:00 UTC)));
-    assert!(slate.finished(datetime!(2027-01-11 05:00 UTC)));
-    assert!(!slate.live(datetime!(2027-01-11 05:00 UTC)));
+    assert_eq!(
+        slate.status(datetime!(2027-01-11 05:00 UTC)),
+        SlateStatus::Finished
+    );
 }
 
 #[tokio::test]
@@ -1140,36 +1141,6 @@ fn default_snapshot_has_no_current_week_or_current_slate() {
     let snapshot = BaseSnapshot::default();
     assert_eq!(snapshot.current_week_slates().count(), 0);
     assert!(snapshot.current_slate().is_none());
-}
-
-#[test]
-fn the_dev_feed_follows_the_latest_slate_kicked_off_by_its_clock() {
-    let at = |id, kickoff| Slate {
-        kickoff: Some(kickoff),
-        ..accessor_slate(id, "Week")
-    };
-    let slates = std::collections::BTreeMap::from([
-        (SlateId(1), at(1, datetime!(2026-10-04 17:00 UTC))),
-        (SlateId(2), at(2, datetime!(2026-10-08 00:15 UTC))),
-        (SlateId(3), at(3, datetime!(2026-10-11 17:00 UTC))),
-    ]);
-    let current = Some(SlateId(3));
-
-    assert_eq!(
-        select_live_slate_id(&slates, current, None),
-        current,
-        "production polls the current slate"
-    );
-    assert_eq!(
-        select_live_slate_id(&slates, current, Some(datetime!(2026-10-08 01:00 UTC))),
-        Some(SlateId(2)),
-        "the dev feed replays the latest kicked-off slate, not the unplayed current one"
-    );
-    assert_eq!(
-        select_live_slate_id(&slates, current, Some(datetime!(2026-10-01 12:00 UTC))),
-        None,
-        "nothing has kicked off yet"
-    );
 }
 
 #[test]

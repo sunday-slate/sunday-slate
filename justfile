@@ -2,7 +2,6 @@ export DATABASE_FILE := "./storage/sunday-slate.db"
 export DATABASE_URL := "sqlite://./storage/sunday-slate.db"
 
 export NFLVERSE_DATABASE_FILE := "./storage/nflverse-cache.db"
-# Not exported: nfl-sync rejects the retired NFLVERSE_DATABASE_URL variable.
 NFLVERSE_DATABASE_URL := "sqlite://./storage/nflverse-cache.db"
 
 export FANDUEL_DATABASE_FILE := "./storage/fanduel-data.db"
@@ -108,11 +107,6 @@ db-migrate:
 [group('db')]
 db-browser:
     uvx datasette serve --crossdb $DATABASE_FILE $NFLVERSE_DATABASE_FILE $FANDUEL_DATABASE_FILE $NFL_DATA_DATABASE_FILE
-
-# Fetch the latest nflverse data into storage/nflverse-cache.db (the server also refreshes it hourly)
-[group('nfl')]
-nfl-sync *ARGS:
-    cargo run -p nflverse-data --bin nfl-sync -- {{ARGS}}
 
 # Polls every 5 minutes from 10 minutes before the first kickoff until every
 # game's final follow-ups; repeat --game for each game on one Eastern date, e.g.

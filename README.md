@@ -78,10 +78,9 @@ The crates are in `crates/`:
 
 - `sunday-slate`: the web app and server.
 - `nfl-data`: players, slates, salaries and scoring, and the NFL data admin.
-- `nflverse-data`: syncs and caches nflverse data, and includes the `nfl-sync`
-  tool.
+- `nflverse-data`: syncs and caches nflverse data.
 - `fanduel-data`: parses and stores FanDuel salary files.
-- `tank01-data`: polls Tank01 for live data, with capture and replay.
+- `tank01-data`: polls Tank01 for live data, and captures it.
 - `nfl-model`: shared NFL records and Eastern-time helpers.
 - `utils`: shared credentials and background-job helpers.
 

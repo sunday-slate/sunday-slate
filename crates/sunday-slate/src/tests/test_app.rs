@@ -38,7 +38,7 @@ impl TestApp {
 
     /// Like `from_pool` but accepts a custom `Mailer` (e.g. `failing_mailer()`).
     pub async fn from_pool_with_mailer(pool: SqlitePool, mailer: Mailer) -> Self {
-        Self::build(pool, mailer, None, false, None).await
+        Self::build(pool, mailer, None, None).await
     }
 
     /// Like `from_pool_at`, with an explicit NFL-data handle (e.g. one whose
@@ -52,7 +52,6 @@ impl TestApp {
             pool,
             Mailer::capture("Sunday Slate <no-reply@example.com>"),
             Some(now),
-            false,
             Some(nfl),
         )
         .await
@@ -62,7 +61,6 @@ impl TestApp {
         pool: SqlitePool,
         mailer: Mailer,
         now_override: Option<OffsetDateTime>,
-        live_dev_feed: bool,
         nfl_override: Option<Arc<NflData>>,
     ) -> Self {
         let storage_dir = tempfile::tempdir().expect("temp storage dir");
@@ -78,8 +76,6 @@ impl TestApp {
             mail_from: "Sunday Slate <no-reply@example.com>".to_string(),
             storage_dir: storage_dir.path().to_path_buf(),
             tank01_api_key: None,
-            live_dev_feed,
-            live_dev_feed_tick_ms: 3000,
             nflverse_sync_interval_secs: 0,
             season: nfl.season().0,
             smtp: None,
@@ -139,7 +135,6 @@ impl TestApp {
             utils::in_memory_pool().await,
             Mailer::capture("Sunday Slate <no-reply@example.com>"),
             None,
-            false,
             Some(nfl),
         )
         .await

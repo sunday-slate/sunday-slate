@@ -19,7 +19,6 @@ use crate::{Game, TeamAbbr};
 pub struct Snapshot {
     base: Arc<BaseSnapshot>,
     pub(crate) live: Option<Arc<LiveSlateSnapshot>>,
-    live_overrides_official: bool,
 }
 
 impl Deref for Snapshot {
@@ -31,20 +30,8 @@ impl Deref for Snapshot {
 }
 
 impl Snapshot {
-    pub(crate) fn new(
-        base: Arc<BaseSnapshot>,
-        live: Option<Arc<LiveSlateSnapshot>>,
-        live_overrides_official: bool,
-    ) -> Self {
-        Self {
-            base,
-            live,
-            live_overrides_official,
-        }
-    }
-
-    pub fn base(&self) -> &Arc<BaseSnapshot> {
-        &self.base
+    pub(crate) fn new(base: Arc<BaseSnapshot>, live: Option<Arc<LiveSlateSnapshot>>) -> Self {
+        Self { base, live }
     }
 
     /// Whether `slate`'s data is unchanged between the two publications, so a
@@ -78,12 +65,9 @@ impl Snapshot {
                 ScoreStatus::Upcoming
             };
         }
-        let live = self.live_for(slate).is_some();
-        if live && self.live_overrides_official {
-            ScoreStatus::Live
-        } else if self.stats_available(slate) {
+        if self.stats_available(slate) {
             ScoreStatus::Official
-        } else if live {
+        } else if self.live_for(slate).is_some() {
             ScoreStatus::Live
         } else {
             ScoreStatus::Unavailable

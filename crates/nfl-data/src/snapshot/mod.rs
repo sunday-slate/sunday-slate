@@ -11,7 +11,6 @@ use nfl_model::{
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
-use time::OffsetDateTime;
 
 mod scores;
 
@@ -162,23 +161,6 @@ async fn annotate_projections(
     Ok(())
 }
 
-/// Live polling follows the current slate. The dev feed replays played games,
-/// so it follows the latest slate kicked off by its (usually pinned) clock.
-fn select_live_slate_id(
-    slates: &BTreeMap<SlateId, Slate>,
-    current: Option<SlateId>,
-    dev_now: Option<OffsetDateTime>,
-) -> Option<SlateId> {
-    let Some(now) = dev_now else {
-        return current;
-    };
-    slates
-        .values()
-        .filter(|slate| slate.kickoff.is_some_and(|kickoff| kickoff <= now))
-        .max_by_key(|slate| (slate.kickoff, slate.id))
-        .map(|slate| slate.id)
-}
-
 // Input is ordered by SlateId. A slate stays current until its official stats
 // publish, so the hand-off to the next slate happens only on a rebuild.
 fn select_current_slate_id<'a>(
@@ -210,8 +192,6 @@ pub struct BaseSnapshot {
     games: HashMap<SlateId, Vec<Game>>,
     salaried_players: HashMap<SlateId, SalariedPlayers>,
     stats_available: HashSet<SlateId>,
-    /// The slate live polling targets; see [`select_live_slate_id`].
-    live_slate_id: Option<SlateId>,
     live_identity: Option<Arc<LiveIdentityIndex>>,
 }
 
@@ -274,8 +254,7 @@ impl BaseSnapshot {
             &stats_available,
         );
 
-        let live_slate_id = select_live_slate_id(&slates, current_slate_id, nfl.dev_live_now());
-        let live_identity = match live_slate_id.and_then(|id| slates.get(&id)) {
+        let live_identity = match current_slate_id.and_then(|id| slates.get(&id)) {
             Some(slate) if nfl.live_enabled() => {
                 let mut teams = games
                     .get(&slate.id)
@@ -299,15 +278,8 @@ impl BaseSnapshot {
             games,
             salaried_players: salaried,
             stats_available,
-            live_slate_id,
             live_identity,
         })
-    }
-
-    pub(crate) fn live_slate(&self) -> Option<&Slate> {
-        self.live_slate_id
-            .as_ref()
-            .and_then(|slate_id| self.slates.get(slate_id))
     }
 
     pub(crate) fn live_identity(&self) -> Option<Arc<LiveIdentityIndex>> {

@@ -196,10 +196,6 @@ pub struct InjuryReport {
     pub entries: Vec<InjuryEntry>,
 }
 
-pub trait InjuryProvider: Send + Sync {
-    fn current_injuries(&self) -> impl Future<Output = ProviderResponse<InjuryReport>> + Send;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

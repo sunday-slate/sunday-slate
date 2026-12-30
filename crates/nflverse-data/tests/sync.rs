@@ -589,51 +589,6 @@ async fn sync_event_closed_receiver_is_ignored() {
 }
 
 #[tokio::test]
-async fn sync_notify_channel_keeps_success_only_semantics() {
-    let server = mock_nflverse(&fixtures()).await;
-    let dir = tempfile::tempdir().unwrap();
-    let (tx, mut notify) = mpsc::unbounded_channel::<()>();
-    let nfl = NflverseData::connect_with_sync_notify(config(&server, &dir), Some(tx.clone()))
-        .await
-        .unwrap();
-
-    nfl.sync().await.unwrap();
-    notify
-        .try_recv()
-        .expect("notified after the fresh successful sync");
-    nfl.sync().await.unwrap(); // unchanged
-    notify
-        .try_recv()
-        .expect("unchanged syncs still notify the legacy channel");
-    assert!(notify.try_recv().is_err(), "one notification per sync");
-    drop(nfl);
-    drop(server);
-
-    // A partially failed sync completes without notifying the legacy channel.
-    let mut assets = fixtures();
-    let pbp = assets.iter_mut().find(|a| a.tag == "pbp").unwrap();
-    pbp.updated_at = "2026-01-16T00:00:00Z";
-    pbp.body = malformed_body();
-    let server = mock_nflverse(&assets).await;
-    let nfl = NflverseData::connect_with_sync_notify(
-        NflverseDataConfig {
-            github_api_base: server.uri(),
-            ..config(&server, &dir)
-        },
-        Some(tx),
-    )
-    .await
-    .unwrap();
-
-    let report = nfl.sync().await.unwrap();
-    assert!(!report.all_ok());
-    assert!(
-        notify.try_recv().is_err(),
-        "partial failures must not notify the legacy channel"
-    );
-}
-
-#[tokio::test]
 async fn sync_keeps_only_the_configured_season() {
     // 2026 has player stats upstream but no rosters, pbp or games.
     let mut assets = fixtures();

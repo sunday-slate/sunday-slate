@@ -45,8 +45,6 @@ pub struct Config {
     pub mail_from: String,
     pub storage_dir: PathBuf,
     pub tank01_api_key: Option<Secret>,
-    pub live_dev_feed: bool,
-    pub live_dev_feed_tick_ms: u64,
     pub nflverse_sync_interval_secs: u64,
     pub season: u16,
     pub smtp: Option<SmtpConfig>,
@@ -63,8 +61,6 @@ struct Settings {
     mail_from: Option<String>,
     season: Option<u16>,
     nflverse_sync_interval_secs: Option<u64>,
-    live_dev_feed: Option<bool>,
-    live_dev_feed_tick_ms: Option<u64>,
     #[serde(default)]
     smtp: SmtpSettings,
 }
@@ -148,8 +144,6 @@ impl Config {
             mail_from,
             storage_dir: settings.storage_dir.unwrap_or_else(|| "./storage".into()),
             tank01_api_key: secret(TANK01_API_KEY)?,
-            live_dev_feed: settings.live_dev_feed.unwrap_or(false),
-            live_dev_feed_tick_ms: settings.live_dev_feed_tick_ms.unwrap_or(3000),
             nflverse_sync_interval_secs: settings.nflverse_sync_interval_secs.unwrap_or(3600),
             season: settings.season.unwrap_or_else(|| {
                 nfl_model::Season::on(now.unwrap_or_else(OffsetDateTime::now_utc).date()).0
@@ -331,14 +325,6 @@ fn setter(key: &str) -> Option<Setter> {
         },
         "NFLVERSE_SYNC_INTERVAL_SECS" => |s, v| {
             s.nflverse_sync_interval_secs = Some(parse_var(v)?);
-            Ok(())
-        },
-        "LIVE_DEV_FEED" => |s, v| {
-            s.live_dev_feed = Some(parse_var(v)?);
-            Ok(())
-        },
-        "LIVE_DEV_FEED_TICK_MS" => |s, v| {
-            s.live_dev_feed_tick_ms = Some(parse_var(v)?);
             Ok(())
         },
         "SMTP_HOST" => |s, v| {

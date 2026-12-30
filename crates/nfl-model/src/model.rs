@@ -96,12 +96,6 @@ pub enum SeasonType {
     Post = 1,
 }
 
-impl SeasonType {
-    pub fn is_reg(&self) -> bool {
-        self == &SeasonType::Reg
-    }
-}
-
 impl Display for SeasonType {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.into())

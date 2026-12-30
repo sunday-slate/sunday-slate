@@ -12,6 +12,11 @@ What changed in each release of Sunday Slate, newest first.
 
 - The NixOS module uses the flake's own package by default.
 
+### Removed
+
+- The dev feed. The server does not start while `SUNDAY_SLATE_LIVE_DEV_FEED` or
+  `SUNDAY_SLATE_LIVE_DEV_FEED_TICK_MS` is set.
+
 ### Fixed
 
 - Live projections for defenses account for the points they are expected to allow.

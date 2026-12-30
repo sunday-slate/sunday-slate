@@ -25,24 +25,10 @@ environment. They listen on all interfaces on port 3000; to use another port, ru
 it, set `SUNDAY_SLATE_BASE_URL`.
 
 Data is stored in `./storage`. The server syncs the nflverse cache automatically.
-To sync it without running the server, use `just nfl-sync`. The cache holds one
-season, so `just nfl-sync --season 2025` deletes other seasons.
+The cache holds one season.
 
-## Dev feed
-
-The dev feed replays a past slate for testing live scoring. It requires that
-week's stats and salaries in the local databases, and is ignored if a Tank01 key
-is set. Set `SUNDAY_SLATE_NOW` to a time during the games:
-
-```sh
-export SUNDAY_SLATE_LIVE_DEV_FEED=true
-export SUNDAY_SLATE_NOW=2026-12-20T19:00:00Z
-just dev
-```
-
-Scores update every 3 seconds. To change the interval, set
-`SUNDAY_SLATE_LIVE_DEV_FEED_TICK_MS`. `SUNDAY_SLATE_NOW` fixes the server's clock
-and can be used without the dev feed.
+To fix the server's clock, set `SUNDAY_SLATE_NOW` to a time such as
+`2026-12-20T19:00:00Z`.
 
 ## Tank01 captures
 

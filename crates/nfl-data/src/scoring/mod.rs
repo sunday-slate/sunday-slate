@@ -1,12 +1,11 @@
 mod ranks;
 mod service;
 
-use crate::{PlayerWeekStats as NflPlayerWeekStats, TeamAbbr, TeamWeekStats as NflTeamWeekStats};
-use nfl_model::{NflPlayerId, ProjectedDefenseStats, ProjectedPlayerStats};
-use std::collections::HashMap;
+use crate::{PlayerWeekStats as NflPlayerWeekStats, TeamWeekStats as NflTeamWeekStats};
+use nfl_model::{ProjectedDefenseStats, ProjectedPlayerStats};
 
 pub use ranks::{MatchupRank, PositionRanks};
-pub use service::{SeasonAverages, season_averages, week_stats};
+pub use service::{SeasonAverages, season_averages};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScoreLine {
@@ -177,14 +176,6 @@ fn defense_score(counts: &ProjectedDefenseStats) -> Score {
     Score { total, lines }
 }
 
-/// One NFL week's stat lookups, typed. A `WeekStats` is week-scoped, so
-/// scoring needs no week parameter. The default is empty: nothing scores.
-#[derive(Default, Clone, Debug)]
-pub struct WeekStats {
-    pub players: HashMap<NflPlayerId, NflPlayerWeekStats>,
-    pub defenses: HashMap<TeamAbbr, NflTeamWeekStats>,
-}
-
 /// A score in whole hundredths — the precision at which the league reads a
 /// score, and so the precision at which two scores are the same score.
 fn hundredths(points: f64) -> i64 {
@@ -220,6 +211,7 @@ fn group_digits(digits: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::TeamAbbr;
     use crate::{Season, SeasonWeek, Week};
     fn zero_player() -> NflPlayerWeekStats {
         NflPlayerWeekStats {

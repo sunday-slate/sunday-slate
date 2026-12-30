@@ -942,8 +942,6 @@ pub(crate) fn is_long_name(name: &str) -> bool {
     name.chars().count() > LONG_NAME_CHARS
 }
 
-/// `game_line` with any scores stripped, for pre-kickoff pages: replayed dev
-/// data may already carry them, but nothing has been played yet.
 /// The team's slate kickoff as `"Sun 11/23 1:00pm"` Eastern, `None` while
 /// unscheduled.
 pub(crate) fn team_kickoff(slate: &[Game], team: &str) -> Option<String> {
@@ -1126,7 +1124,7 @@ pub async fn page(state: &AppState, viewer: &User, id: EntryId) -> Result<EntryV
 mod tests {
     use super::*;
     use crate::tests::factories;
-    use nfl_data::scoring::{WeekStats, score_defense, score_player};
+    use nfl_data::scoring::{score_defense, score_player};
     use nfl_data::{
         DfsPosition, Game, PlayerWeekStats as NflPlayerWeekStats, ScoreSource, TeamAbbr,
         TeamWeekStats as NflTeamWeekStats,
@@ -1166,6 +1164,11 @@ mod tests {
             )
         })
         .collect()
+    }
+
+    struct WeekStats {
+        players: HashMap<NflPlayerId, NflPlayerWeekStats>,
+        defenses: HashMap<TeamAbbr, NflTeamWeekStats>,
     }
 
     /// RB1 with 100 rushing yards (13.00) and the KC defense allowing 3
