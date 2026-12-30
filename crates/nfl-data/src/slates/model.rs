@@ -49,11 +49,6 @@ impl Slate {
         self.status(now) == SlateStatus::Live
     }
 
-    /// Whether the slate's games are over.
-    pub fn finished(&self, now: OffsetDateTime) -> bool {
-        self.status(now) == SlateStatus::Finished
-    }
-
     /// Whether the slate has kicked off: a known kickoff at or before `now`.
     pub fn locked(&self, now: OffsetDateTime) -> bool {
         !self.upcoming(now)
@@ -121,7 +116,6 @@ mod tests {
         assert_eq!(slate.status(now), expected, "status at {now}");
         assert_eq!(slate.upcoming(now), expected == SlateStatus::Upcoming);
         assert_eq!(slate.live(now), expected == SlateStatus::Live);
-        assert_eq!(slate.finished(now), expected == SlateStatus::Finished);
         assert_eq!(slate.locked(now), expected != SlateStatus::Upcoming);
     }
 

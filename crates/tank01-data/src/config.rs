@@ -2,6 +2,8 @@ use std::time::Duration;
 
 use utils::Secret;
 
+use crate::poll::POLL_INTERVAL;
+
 const DEFAULT_API_BASE_URL: &str =
     "https://tank01-nfl-live-in-game-real-time-statistics-nfl.p.rapidapi.com";
 const DEFAULT_RAPIDAPI_HOST: &str =
@@ -13,6 +15,8 @@ pub struct Tank01Config {
     pub api_base_url: String,
     pub rapidapi_host: String,
     pub timeout: Duration,
+    /// How often live games are polled; every poll counts against the key's request limit.
+    pub poll_interval: Duration,
 }
 
 impl std::fmt::Debug for Tank01Config {
@@ -23,6 +27,7 @@ impl std::fmt::Debug for Tank01Config {
             .field("api_base_url", &self.api_base_url)
             .field("rapidapi_host", &self.rapidapi_host)
             .field("timeout", &self.timeout)
+            .field("poll_interval", &self.poll_interval)
             .finish()
     }
 }
@@ -34,6 +39,7 @@ impl Tank01Config {
             api_base_url: DEFAULT_API_BASE_URL.into(),
             rapidapi_host: DEFAULT_RAPIDAPI_HOST.into(),
             timeout: Duration::from_secs(20),
+            poll_interval: POLL_INTERVAL,
         }
     }
 
@@ -42,17 +48,9 @@ impl Tank01Config {
         self
     }
 
-    pub fn with_api_base_url(self, api_base_url: impl Into<String>) -> Self {
-        self.with_base_url(api_base_url)
-    }
-
     pub fn with_rapidapi_host(mut self, rapidapi_host: impl Into<String>) -> Self {
         self.rapidapi_host = rapidapi_host.into();
         self
-    }
-
-    pub fn with_host(self, rapidapi_host: impl Into<String>) -> Self {
-        self.with_rapidapi_host(rapidapi_host)
     }
 
     pub fn with_timeout(mut self, timeout: Duration) -> Self {

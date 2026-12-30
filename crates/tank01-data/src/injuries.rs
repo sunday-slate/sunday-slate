@@ -1,8 +1,6 @@
-use std::collections::HashMap;
-
 use nfl_model::{
-    EspnPlayerId, InjuryDesignation, InjuryEntry, InjuryProvider, InjuryReport, LiveProviderError,
-    ProviderOutcome, ProviderResponse, TeamAbbr,
+    EspnPlayerId, InjuryDesignation, InjuryEntry, InjuryReport, LiveProviderError, ProviderOutcome,
+    ProviderResponse, TeamAbbr,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -34,12 +32,8 @@ struct RawRow {
 }
 
 impl Tank01Client {
-    /// Preserves duplicate source rows; the legacy trait adapter is last-row-wins.
+    /// Keeps duplicate source rows.
     pub async fn current_injuries(&self) -> ProviderResponse<InjuryReport> {
-        self.request_injuries().await
-    }
-
-    async fn request_injuries(&self) -> ProviderResponse<InjuryReport> {
         let observation = self.request(INJURIES_ENDPOINT, &[]).await;
         let parsed = Tank01Client::classify_http(&observation).and_then(Tank01Client::parse);
         match parsed {
@@ -80,24 +74,6 @@ impl Tank01Client {
     }
 }
 
-fn dedupe_by_espn_id(entries: Vec<InjuryEntry>) -> Vec<InjuryEntry> {
-    let mut out: Vec<InjuryEntry> = Vec::with_capacity(entries.len());
-    let mut slots: HashMap<String, usize> = HashMap::new();
-    for entry in entries {
-        match entry.espn_id.as_ref() {
-            Some(EspnPlayerId(key)) => match slots.get(key).copied() {
-                Some(slot) => out[slot] = entry,
-                None => {
-                    slots.insert(key.clone(), out.len());
-                    out.push(entry);
-                }
-            },
-            None => out.push(entry),
-        }
-    }
-    out
-}
-
 fn map_row(raw: &RawRow) -> Option<InjuryEntry> {
     let designation = match raw.designation.as_str() {
         "Q" => InjuryDesignation::Questionable,
@@ -131,16 +107,6 @@ fn map_row(raw: &RawRow) -> Option<InjuryEntry> {
         position: raw.pos.clone(),
         designation,
     })
-}
-
-impl InjuryProvider for Tank01Client {
-    async fn current_injuries(&self) -> ProviderResponse<InjuryReport> {
-        let mut response = Tank01Client::current_injuries(self).await;
-        if let ProviderOutcome::Value(report) = &mut response.outcome {
-            report.entries = dedupe_by_espn_id(std::mem::take(&mut report.entries));
-        }
-        response
-    }
 }
 
 #[cfg(test)]
@@ -223,53 +189,6 @@ mod tests {
         assert_eq!(kupp.espn_id, Some(EspnPlayerId("18538".into())));
         assert_eq!(kupp.team, Some(TeamAbbr::SEA));
         assert_eq!(kupp.position.as_deref(), Some("WR"));
-    }
-
-    #[tokio::test]
-    async fn legacy_provider_deduplicates_with_the_later_row_winning() {
-        let server = MockServer::start().await;
-        let body = bodies()[0].clone();
-        Mock::given(method("GET"))
-            .and(path("/getNFLInjuriesByDate"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header("content-type", "application/json")
-                    .set_body_json(body),
-            )
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let response = InjuryProvider::current_injuries(&client(&server)).await;
-        let report = match &response.outcome {
-            ProviderOutcome::Value(report) => report,
-            other => panic!("expected parsed injuries, got {other:?}"),
-        };
-        assert_eq!(
-            report.entries.len(),
-            4,
-            "the duplicate ESPN id and the unknown designation each drop one row"
-        );
-        let kupp: Vec<_> = report
-            .entries
-            .iter()
-            .filter(|entry| entry.name == "Cooper Kupp")
-            .collect();
-        assert_eq!(kupp.len(), 1);
-        assert_eq!(kupp[0].designation, InjuryDesignation::Doubtful);
-        for (name, designation) in [
-            ("Matt Hennessy", InjuryDesignation::InjuredReserve),
-            ("Jalen Carter", InjuryDesignation::Out),
-            ("Josh Allen", InjuryDesignation::Questionable),
-        ] {
-            assert!(
-                report
-                    .entries
-                    .iter()
-                    .any(|entry| { entry.name == name && entry.designation == designation }),
-                "{name} survives with its designation"
-            );
-        }
     }
 
     #[tokio::test]

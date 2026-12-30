@@ -20,11 +20,10 @@ use tokio::{
 use crate::client::LIVE_PROJECTION_QUERY;
 use crate::normalize;
 
-pub(crate) const POLL_INTERVAL_SECONDS: u64 = 20;
 pub(crate) const FINAL_FOLLOWUP_INTERVAL_SECONDS: u64 = 300;
 pub(crate) const PLAY_BY_PLAY_INTERVAL: u64 = 5;
 pub(crate) const EVERY_FIFTH_PLAY_BY_PLAY: bool = PLAY_BY_PLAY_INTERVAL == 5;
-const POLL_INTERVAL: Duration = Duration::from_secs(POLL_INTERVAL_SECONDS);
+pub(crate) const POLL_INTERVAL: Duration = Duration::from_secs(20);
 const FINAL_FOLLOWUP_INTERVAL: Duration = Duration::from_secs(FINAL_FOLLOWUP_INTERVAL_SECONDS);
 pub(crate) const FINAL_FOLLOWUPS: u32 = 3;
 

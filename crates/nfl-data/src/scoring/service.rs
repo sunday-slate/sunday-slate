@@ -5,7 +5,7 @@ use crate::{NflData, NflDataError, SeasonWeek, TeamAbbr, Week};
 use nfl_model::NflPlayerId;
 use std::collections::{HashMap, HashSet};
 
-use crate::scoring::{self, PointsPerGame, WeekStats};
+use crate::scoring::{self, PointsPerGame};
 
 /// Season-to-date FPPG and games played for both NFL Players and Team DST
 #[derive(Debug, Default)]
@@ -71,37 +71,6 @@ pub async fn season_averages(
             })
             .collect(),
     })
-}
-
-/// Load all fantasy stats for completed weeks.
-pub async fn week_stats(
-    nfl: &NflData,
-    weeks: impl IntoIterator<Item = SeasonWeek>,
-) -> Result<HashMap<SeasonWeek, WeekStats>, NflDataError> {
-    let mut stats: HashMap<SeasonWeek, WeekStats> = HashMap::new();
-    let mut seen: HashSet<SeasonWeek> = HashSet::new();
-    for week in weeks {
-        if !seen.insert(week) {
-            continue;
-        }
-        let players: HashMap<NflPlayerId, _> = nfl
-            .player_week_stats(week)
-            .await?
-            .into_iter()
-            .map(|p| (NflPlayerId(p.gsis_id.clone()), p))
-            .collect();
-        let defenses: HashMap<_, _> = nfl
-            .team_week_stats(week)
-            .await?
-            .into_iter()
-            .map(|t| (t.team, t))
-            .collect();
-        if players.is_empty() || defenses.is_empty() {
-            continue;
-        }
-        stats.insert(week, WeekStats { players, defenses });
-    }
-    Ok(stats)
 }
 
 #[cfg(test)]
@@ -177,49 +146,6 @@ mod tests {
         .await
         .expect("seed 2026");
         nfl
-    }
-
-    #[tokio::test]
-    async fn season_week_week_stats_keys_each_season_separately() {
-        let nfl = seeded().await;
-        let stats = week_stats(
-            &nfl,
-            [week(2025, 1), week(2026, 1), week(2025, 1), week(2025, 1)],
-        )
-        .await
-        .expect("load stats");
-
-        assert_eq!(stats.len(), 2, "the duplicate identity collapses");
-        let id = NflPlayerId("00-RB".into());
-
-        let older = &stats[&week(2025, 1)];
-        assert_eq!(scoring::score_player(&older.players[&id]).total, 10.0);
-        assert_eq!(
-            scoring::score_defense(&older.defenses[&TeamAbbr::KC]).total,
-            10.0
-        );
-
-        let newer = &stats[&week(2026, 1)];
-        assert_eq!(scoring::score_player(&newer.players[&id]).total, 20.0);
-        assert_eq!(
-            scoring::score_defense(&newer.defenses[&TeamAbbr::KC]).total,
-            4.0
-        );
-    }
-
-    #[tokio::test]
-    async fn season_week_week_stats_skips_a_week_without_defenses() {
-        let nfl = NflData::in_memory().await.expect("in-memory handle");
-        nfl.seed_week_stats_for_test(Season(2025), &[receptions(week(2025, 2), 20)], &[])
-            .await
-            .expect("seed players only");
-
-        assert!(
-            week_stats(&nfl, [week(2025, 2)])
-                .await
-                .expect("load stats")
-                .is_empty()
-        );
     }
 
     #[tokio::test]

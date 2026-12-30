@@ -1,5 +1,4 @@
 mod config;
-mod data_revision;
 mod error;
 mod espn;
 mod identity;
@@ -30,7 +29,6 @@ use tokio::task::JoinHandle;
 use tracing::Instrument;
 
 pub use config::NflDataConfig;
-pub use data_revision::DataRevision;
 pub use error::NflDataError;
 pub use espn::{ESPN_API_BASE, PlayerNews, RotowireNote};
 pub use identity::PlayerIdentity;
@@ -39,9 +37,9 @@ pub use live::{
     ScoreStatus, SlateScores,
 };
 pub use nfl_model::live::{
-    EspnPlayerId, InjuryDesignation, InjuryEntry, InjuryProvider, LiveGame, LiveGamePhase,
-    LiveGameSnapshot, LivePlayerStats, LiveProviderError, LiveScoreProvider, LiveScoreboard,
-    LiveScoreboardGame, LiveSlate, LiveTeamStats, ProviderOutcome, ProviderResponse,
+    EspnPlayerId, InjuryDesignation, InjuryEntry, LiveGame, LiveGamePhase, LiveGameSnapshot,
+    LivePlayerStats, LiveProviderError, LiveScoreboard, LiveSlate, LiveTeamStats, ProviderOutcome,
+    ProviderResponse,
 };
 pub use nfl_model::{
     DfsPosition, Game, Player, PlayerWeekStats, Season, SeasonType, SeasonWeek, TeamAbbr,
@@ -125,18 +123,11 @@ impl NflData {
                 .transpose()
                 .map_err(NflDataError::EspnClient)?,
         );
-        // A real Tank01 key wins, so a stray dev flag never hides live scores.
-        let provider = match (tank01, config.live_dev_feed_tick) {
-            (Some(client), _) => Some(live::LiveProvider::Tank01(client)),
-            (None, Some(tick)) => Some(live::LiveProvider::DevFeed { tick }),
-            (None, None) => None,
-        };
-        let dev_feed = matches!(provider, Some(live::LiveProvider::DevFeed { .. }));
         let clock = live::Clock::new(config.now_override);
         let live = live::LiveState::new(
-            live::Publisher::new(clock, dev_feed),
-            provider.clone(),
-            provider.is_some(),
+            live::Publisher::new(clock),
+            tank01.clone(),
+            tank01.is_some(),
         );
         let refresh_interval = config
             .refresh_interval
@@ -208,7 +199,7 @@ impl NflData {
             store,
             refresh_interval: None,
             season: Season::default(),
-            live: live::LiveState::new(live::Publisher::new(clock, false), None, true),
+            live: live::LiveState::new(live::Publisher::new(clock), None, true),
             clock,
             publication: tokio::sync::Mutex::new(()),
             publish_pending: std::sync::atomic::AtomicBool::new(false),

@@ -53,9 +53,6 @@ impl App {
                     .clone()
                     .map(nfl_data::Tank01Config::new),
                 espn_api_base: Some(nfl_data::ESPN_API_BASE.into()),
-                live_dev_feed_tick: config
-                    .live_dev_feed
-                    .then(|| Duration::from_millis(config.live_dev_feed_tick_ms.max(1))),
                 now_override: config.now_override,
                 ..Default::default()
             })

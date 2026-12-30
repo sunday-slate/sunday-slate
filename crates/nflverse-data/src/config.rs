@@ -12,16 +12,6 @@ pub struct NflDataConfig {
 /// The cache's file name inside the server's storage directory.
 pub const CACHE_FILE: &str = "nflverse-cache.db";
 
-impl NflDataConfig {
-    /// The cache inside `storage_dir`, with every other setting at its default.
-    pub fn in_storage_dir(storage_dir: &std::path::Path) -> Self {
-        Self {
-            database_url: format!("sqlite://{}", storage_dir.join(CACHE_FILE).display()),
-            ..Self::default()
-        }
-    }
-}
-
 impl Default for NflDataConfig {
     fn default() -> Self {
         Self {

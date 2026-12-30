@@ -1,12 +1,15 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use nfl_model::{InjuryReport, NflPlayerId};
-use tank01_data::{PollEvent, PollRequest};
+use serde_json::json;
+use tank01_data::{PollEvent, PollRequest, Tank01Client, Tank01Config};
+use time::OffsetDateTime;
 use time::macros::datetime;
-use time::{Date, OffsetDateTime};
+use utils::Secret;
+use wiremock::matchers::{path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::identity::LiveIdentityIndex;
 use super::reducer::{LiveSlateSnapshot, SnapshotReducer};
@@ -15,9 +18,8 @@ use crate::slates::SlateId;
 use crate::test::factories;
 use crate::{
     EspnPlayerId, Game, InjuryDesignation, InjuryEntry, LiveGame, LiveGamePhase, LiveGameSnapshot,
-    LivePlayerStats, LiveProviderError, LiveScoreProvider, LiveScoreboard, LiveScoreboardGame,
-    LiveTeamStats, NflData, Player, PlayerWeekStats, ProviderOutcome, ProviderResponse, Season,
-    SeasonWeek, TeamAbbr, TeamWeekStats, Week,
+    LivePlayerStats, LiveProviderError, LiveTeamStats, NflData, Player, PlayerWeekStats,
+    ProviderOutcome, ProviderResponse, Season, SeasonWeek, TeamAbbr, TeamWeekStats, Week,
 };
 
 const SEASON: Season = Season(2026);
@@ -733,7 +735,7 @@ async fn fixture(now: OffsetDateTime) -> NflData {
         ..factories::game_at("", 5, KICKOFF)
     };
     let mack = Player {
-        espn_id: Some("ESPN-MACK".into()),
+        espn_id: Some("4242".into()),
         ..kc_rb("00-MACK", None, "Mack Runner")
     };
     nfl.seed_for_test(&[mack], &[game])
@@ -754,7 +756,7 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
         &[crate::store::PlayerLink {
             fd_player_id: 1,
             gsis_player_id: "00-MACK".into(),
-            espn_player_id: Some("ESPN-MACK".into()),
+            espn_player_id: Some("4242".into()),
         }],
     )
     .await
@@ -795,7 +797,7 @@ async fn a_base_rebuild_during_a_live_slate_publishes_live_state_for_the_new_gam
     nfl.apply_live_box_score_for_test(in_progress(
         &game,
         DURING,
-        Some(vec![runner_row(Some("ESPN-MACK"), "Mack Runner", 100)]),
+        Some(vec![runner_row(Some("4242"), "Mack Runner", 100)]),
         None,
     ));
     let live = nfl.snapshot();
@@ -807,7 +809,7 @@ async fn a_base_rebuild_during_a_live_slate_publishes_live_state_for_the_new_gam
 
     nfl.rebuild_snapshot().await.expect("rebuild");
     let rebuilt = nfl.snapshot();
-    assert!(!Arc::ptr_eq(live.base(), rebuilt.base()));
+    assert!(!std::ptr::eq(&**live, &**rebuilt));
     assert_eq!(
         rebuilt.player_score(&slate_id(), &mack(), DURING).points,
         Some(13.0),
@@ -819,7 +821,7 @@ async fn a_base_rebuild_during_a_live_slate_publishes_live_state_for_the_new_gam
     nfl.apply_live_box_score_for_test(in_progress(
         &game,
         DURING,
-        Some(vec![runner_row(Some("ESPN-MACK"), "Mack Runner", 150)]),
+        Some(vec![runner_row(Some("4242"), "Mack Runner", 150)]),
         None,
     ));
     nfl.rebuild_snapshot().await.expect("rebuild");
@@ -871,7 +873,7 @@ async fn live_picks_project_from_the_stored_pregame_line() {
         &[
             crate::store::projections::ProjectionUpdate {
                 subject: crate::store::projections::ProjectionSubject::Player {
-                    espn_id: "ESPN-MACK".into(),
+                    espn_id: "4242".into(),
                 },
                 points: 14.0,
                 points_allowed: None,
@@ -917,7 +919,7 @@ async fn live_picks_project_from_the_stored_pregame_line() {
     nfl.retain_injury_report_for_test(InjuryReport {
         report_date: None,
         entries: vec![InjuryEntry {
-            espn_id: Some(EspnPlayerId("ESPN-MACK".into())),
+            espn_id: Some(EspnPlayerId("4242".into())),
             name: "Mack Runner".into(),
             team: None,
             position: None,
@@ -939,7 +941,7 @@ async fn live_picks_project_from_the_stored_pregame_line() {
         Some(vec![LivePlayerStats {
             fantasy_points: Some(4.0),
             fantasy_points_projection: Some(11.5),
-            ..runner_row(Some("ESPN-MACK"), "Mack Runner", 40)
+            ..runner_row(Some("4242"), "Mack Runner", 40)
         }]),
         None,
     ));
@@ -1014,7 +1016,7 @@ async fn official_stats_switch_the_live_slate_in_one_publication() {
     nfl.apply_live_box_score_for_test(in_progress(
         &game,
         DURING,
-        Some(vec![runner_row(Some("ESPN-MACK"), "Mack Runner", 100)]),
+        Some(vec![runner_row(Some("4242"), "Mack Runner", 100)]),
         None,
     ));
     let revisions = nfl.subscribe();
@@ -1035,61 +1037,44 @@ async fn official_stats_switch_the_live_slate_in_one_publication() {
     assert_eq!(score.source, Some(ScoreSource::Official));
 }
 
-#[derive(Clone)]
-struct OneBoxScore {
-    game: LiveGame,
-    date: Date,
-    box_scores: Arc<AtomicUsize>,
+/// A Tank01 server with KC at BUF in the first quarter: Mack Runner has 100 yards.
+async fn tank01_with_mack_at_100_yards() -> MockServer {
+    let server = MockServer::start().await;
+    let game = json!({
+        "gameID": "20261004_KC@BUF", "home": "BUF", "away": "KC",
+        "gameStatus": "Live - In Progress", "gameStatusCode": "1",
+        "currentPeriod": "1st", "gameClock": "10:00", "homePts": "7", "awayPts": "0",
+        "playerStats": {"4242": {
+            "playerID": "4242", "longName": "Mack Runner", "teamAbv": "KC",
+            "Rushing": {"carries": "1", "rushYds": "100", "rushTD": "0"},
+        }},
+    });
+    Mock::given(path("/getNFLScoresOnly"))
+        .and(query_param("gameDate", "20261004"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"20261004_KC@BUF": game})))
+        .mount(&server)
+        .await;
+    Mock::given(path("/getNFLBoxScore"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(game))
+        .mount(&server)
+        .await;
+    server
 }
 
-impl OneBoxScore {
-    fn new(nfl: &NflData) -> Self {
-        Self {
-            date: crate::to_eastern(KICKOFF).date(),
-            game: slate_game(nfl),
-            box_scores: Arc::default(),
-        }
-    }
-}
-
-impl LiveScoreProvider for OneBoxScore {
-    async fn scoreboard(&self, date: Date) -> ProviderResponse<LiveScoreboard> {
-        assert_eq!(date, self.date, "one feed per Eastern kickoff date");
-        let games = vec![LiveScoreboardGame {
-            tank01_game_id: self.game.tank01_game_id.clone(),
-            phase: LiveGamePhase::InProgress,
-            period: Some("1".into()),
-            clock: Some("10:00".into()),
-            home_team: self.game.home_team,
-            away_team: self.game.away_team,
-            home_score: Some(0),
-            away_score: Some(7),
-        }];
-        response(ProviderOutcome::Value(LiveScoreboard { games }), DURING)
-    }
-
-    async fn box_score(&self, game: &LiveGame, _: bool) -> ProviderResponse<LiveGameSnapshot> {
-        self.box_scores.fetch_add(1, Ordering::SeqCst);
-        let snapshot = in_progress(
-            game,
-            DURING,
-            Some(vec![runner_row(Some("ESPN-MACK"), "Mack Runner", 100)]),
-            None,
-        );
-        response(ProviderOutcome::Value(snapshot), DURING)
-    }
+fn start_polling(nfl: &NflData, tank01: &MockServer) -> tokio::task::JoinHandle<()> {
+    let mut config = Tank01Config::new(Secret::new("fake-key")).with_base_url(tank01.uri());
+    config.poll_interval = Duration::from_millis(10);
+    tokio::spawn(coordinator::run(
+        Arc::clone(&nfl.live.publisher),
+        Tank01Client::new(config).expect("client"),
+    ))
 }
 
 #[tokio::test]
 async fn the_coordinator_polls_the_live_slate_until_its_official_stats_publish() {
     let nfl = fixture(DURING).await;
-    let provider = OneBoxScore::new(&nfl);
-    let box_scores = Arc::clone(&provider.box_scores);
-    let task = tokio::spawn(coordinator::run(
-        Arc::clone(&nfl.live.publisher),
-        provider,
-        Some(Duration::from_millis(10)),
-    ));
+    let tank01 = tank01_with_mack_at_100_yards().await;
+    let task = start_polling(&nfl, &tank01);
 
     let mut revisions = nfl.subscribe();
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -1104,6 +1089,15 @@ async fn the_coordinator_polls_the_live_slate_until_its_official_stats_publish()
     })
     .await
     .expect("the box score reaches the published snapshot");
+    let requests = async || tank01.received_requests().await.unwrap().len();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        // The first poll asks for the scoreboard and one box score.
+        while requests().await <= 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("polling repeats at the configured interval");
     let snapshot = nfl.snapshot();
     assert_eq!(
         snapshot.scored_games(&slate_id(), DURING)[0].home_score,
@@ -1115,10 +1109,10 @@ async fn the_coordinator_polls_the_live_slate_until_its_official_stats_publish()
     nfl.rebuild_snapshot().await.expect("rebuild");
     // Give the coordinator time to see the rebuild and drop its feeds.
     tokio::time::sleep(Duration::from_millis(100)).await;
-    let stopped_at = box_scores.load(Ordering::SeqCst);
+    let stopped_at = requests().await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(
-        box_scores.load(Ordering::SeqCst),
+        requests().await,
         stopped_at,
         "polling stops once the slate is official"
     );
@@ -1134,16 +1128,14 @@ async fn the_coordinator_polls_the_live_slate_until_its_official_stats_publish()
 async fn the_coordinator_leaves_an_upcoming_slate_alone() {
     let before = datetime!(2026-10-04 16:00 UTC);
     let nfl = fixture(before).await;
-    let task = tokio::spawn(coordinator::run(
-        Arc::clone(&nfl.live.publisher),
-        OneBoxScore::new(&nfl),
-        Some(Duration::from_millis(10)),
-    ));
+    let tank01 = tank01_with_mack_at_100_yards().await;
+    let task = start_polling(&nfl, &tank01);
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(
         nfl.snapshot().live.is_none(),
         "nothing starts before kickoff"
     );
+    assert!(tank01.received_requests().await.unwrap().is_empty());
     assert_eq!(
         nfl.snapshot().score_status(&slate_id(), before),
         ScoreStatus::Upcoming

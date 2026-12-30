@@ -30,10 +30,6 @@ async fn empty_nflverse_reads_preserve_missing_result_behavior() {
     assert!(nfl.weekly_roster(week, &team).await.unwrap().is_empty());
     assert!(nfl.player_week_stats(week).await.unwrap().is_empty());
     assert!(nfl.team_week_stats(week).await.unwrap().is_empty());
-    assert_eq!(
-        nfl.data_revision().await.unwrap(),
-        nfl.data_revision().await.unwrap()
-    );
 }
 
 #[tokio::test]
@@ -98,9 +94,5 @@ async fn seeded_records_preserve_identity_and_prefer_players() {
         identities[&nfl_model::NflPlayerId("00-R".into())]
             .headshot_url
             .is_none()
-    );
-    assert_eq!(
-        nfl.data_revision().await.unwrap(),
-        nfl.data_revision().await.unwrap()
     );
 }

@@ -22,10 +22,9 @@ pub use config::{CACHE_FILE, NflDataConfig as NflverseDataConfig};
 pub use eastern::{eastern_offset, to_eastern};
 pub use error::NflDataError as NflverseDataError;
 pub use live::{
-    EspnPlayerId, InjuryDesignation, InjuryEntry, InjuryProvider, InjuryReport, LiveGame,
-    LiveGamePhase, LiveGameSnapshot, LivePlayerStats, LiveProviderError, LiveScoreProvider,
-    LiveScoreboard, LiveScoreboardGame, LiveSlate, LiveTeamStats, ProviderOutcome,
-    ProviderResponse, RawBody,
+    EspnPlayerId, InjuryDesignation, InjuryEntry, InjuryReport, LiveGame, LiveGamePhase,
+    LiveGameSnapshot, LivePlayerStats, LiveProviderError, LiveScoreProvider, LiveScoreboard,
+    LiveScoreboardGame, LiveSlate, LiveTeamStats, ProviderOutcome, ProviderResponse, RawBody,
 };
 pub use model::{
     AssetUpdate, Dataset, DatasetFreshness, DatasetReport, DatasetStatus, Game, Player,
@@ -42,32 +41,24 @@ struct Inner {
     store: Store,
     config: NflDataConfig,
     refresh: refresh::Refresh,
-    /// Notified after each successful sync
-    sync_notify: Option<mpsc::UnboundedSender<()>>,
     /// Sent one [`SyncEvent`] per completed sync — unchanged and fully failed
     /// runs included. Setup failures emit nothing; closed receivers are
     /// ignored.
     sync_events: Option<mpsc::UnboundedSender<SyncEvent>>,
 }
 
-/// Publishes one [`SyncEvent`] per completed run — unchanged and fully failed
-/// runs included — and, for fully successful runs only, one `()` on the legacy
-/// channel. An `Err` outcome returns before either channel is touched.
+/// Publishes one [`SyncEvent`] per completed run, unchanged and fully failed
+/// runs included. An `Err` outcome publishes nothing.
 fn complete_sync(
     outcome: Result<sync::SyncOutcome, NflverseDataError>,
-    sync_notify: Option<&mpsc::UnboundedSender<()>>,
     sync_events: Option<&mpsc::UnboundedSender<SyncEvent>>,
 ) -> Result<SyncReport, NflverseDataError> {
     let outcome = outcome?;
-    let all_ok = outcome.report.all_ok();
     if let Some(sync_events) = sync_events {
         let _ = sync_events.send(SyncEvent {
-            all_ok,
+            all_ok: outcome.report.all_ok(),
             updates: outcome.updates,
         });
-    }
-    if all_ok && let Some(sync_notify) = sync_notify {
-        let _ = sync_notify.send(());
     }
     Ok(outcome.report)
 }
@@ -75,16 +66,7 @@ fn complete_sync(
 impl NflverseData {
     /// Opens (creating if missing) the cache database and runs migrations.
     pub async fn connect(config: NflverseDataConfig) -> Result<Self, NflverseDataError> {
-        Self::connect_with_sync_notify(config, None).await
-    }
-
-    /// [`Self::connect`], also notifying `sync_notify` after each fully
-    /// successful sync.
-    pub async fn connect_with_sync_notify(
-        config: NflverseDataConfig,
-        sync_notify: Option<mpsc::UnboundedSender<()>>,
-    ) -> Result<Self, NflverseDataError> {
-        Self::connect_with_channels(config, sync_notify, None).await
+        Self::connect_with_sync_events(config, None).await
     }
 
     /// [`Self::connect`], also sending one [`SyncEvent`] per completed sync on
@@ -93,21 +75,12 @@ impl NflverseData {
         config: NflverseDataConfig,
         sync_events: Option<mpsc::UnboundedSender<SyncEvent>>,
     ) -> Result<Self, NflverseDataError> {
-        Self::connect_with_channels(config, None, sync_events).await
-    }
-
-    async fn connect_with_channels(
-        config: NflverseDataConfig,
-        sync_notify: Option<mpsc::UnboundedSender<()>>,
-        sync_events: Option<mpsc::UnboundedSender<SyncEvent>>,
-    ) -> Result<Self, NflverseDataError> {
         let store = Store::open(&config.database_url).await?;
         Ok(Self {
             inner: Arc::new(Inner {
                 store,
                 config,
                 refresh: refresh::Refresh::default(),
-                sync_notify,
                 sync_events,
             }),
         })
@@ -122,7 +95,6 @@ impl NflverseData {
                 store: Store::in_memory().await?,
                 config: NflDataConfig::default(),
                 refresh: refresh::Refresh::default(),
-                sync_notify: None,
                 sync_events: None,
             }),
         })
@@ -300,7 +272,6 @@ impl NflverseData {
     pub async fn sync(&self) -> Result<SyncReport, NflverseDataError> {
         complete_sync(
             sync::run(&self.inner.store, &self.inner.config).await,
-            self.inner.sync_notify.as_ref(),
             self.inner.sync_events.as_ref(),
         )
     }
@@ -367,8 +338,7 @@ mod sync_completion_tests {
     use super::*;
 
     #[test]
-    fn setup_failure_emits_no_completion_event_and_no_legacy_notification() {
-        let (notify_tx, mut notify_rx) = mpsc::unbounded_channel();
+    fn setup_failure_emits_no_completion_event() {
         let (events_tx, mut events_rx) = mpsc::unbounded_channel();
 
         let result = complete_sync(
@@ -376,7 +346,6 @@ mod sync_completion_tests {
                 status: 404,
                 url: "https://example.invalid/releases/tags/schedules".into(),
             }),
-            Some(&notify_tx),
             Some(&events_tx),
         );
 
@@ -387,10 +356,6 @@ mod sync_completion_tests {
         assert!(
             events_rx.try_recv().is_err(),
             "setup failures emit no completion event"
-        );
-        assert!(
-            notify_rx.try_recv().is_err(),
-            "setup failures do not notify the legacy channel"
         );
     }
 }

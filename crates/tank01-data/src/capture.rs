@@ -12,10 +12,10 @@ use tokio::sync::mpsc::Receiver;
 
 use crate::poll::{
     CompletionReason, EVERY_FIFTH_PLAY_BY_PLAY, FINAL_FOLLOWUP_INTERVAL_SECONDS, FINAL_FOLLOWUPS,
-    POLL_INTERVAL_SECONDS, PollEvent, safe_tank01_game_id,
+    PollEvent, safe_tank01_game_id,
 };
 
-pub(crate) const SCHEMA_VERSION: u32 = 1;
+const SCHEMA_VERSION: u32 = 1;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CaptureError {
@@ -36,7 +36,7 @@ pub struct CaptureReport {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Manifest {
+struct Manifest {
     pub schema_version: u32,
     pub created_at: OffsetDateTime,
     pub completed_at: Option<OffsetDateTime>,
@@ -48,14 +48,14 @@ pub(crate) struct Manifest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct ManifestGame {
+struct ManifestGame {
     pub game_id: String,
     pub tank01_game_id: String,
     pub file_name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct ManifestPolicy {
+struct ManifestPolicy {
     pub scoreboard_cadence_seconds: u64,
     pub box_score_cadence_seconds: u64,
     pub every_fifth_play_by_play: bool,
@@ -64,7 +64,7 @@ pub(crate) struct ManifestPolicy {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct LineEnvelope {
+struct LineEnvelope {
     pub schema_version: u32,
     pub event: PollEvent,
 }
@@ -79,13 +79,7 @@ pub struct CaptureWriter {
 }
 
 impl CaptureWriter {
-    pub fn create(root: impl AsRef<Path>, slate: &LiveSlate) -> Result<Self, CaptureError> {
-        Self::create_with_cadence(root, slate, POLL_INTERVAL_SECONDS)
-    }
-
-    /// Records a poller run at a cadence other than the live poller's. Replay
-    /// accepts only the live cadence, so such a capture is for inspection.
-    pub fn create_with_cadence(
+    pub fn create(
         root: impl AsRef<Path>,
         slate: &LiveSlate,
         cadence_seconds: u64,
@@ -254,7 +248,7 @@ impl CaptureWriter {
         }
     }
 }
-pub(crate) fn game_file_name(safe_name: &str) -> String {
+fn game_file_name(safe_name: &str) -> String {
     format!("games/{safe_name}.ndjson")
 }
 
@@ -270,7 +264,7 @@ fn write_line<T: Serialize>(file: &mut BufWriter<File>, value: &T) -> Result<(),
     Ok(())
 }
 
-pub(crate) fn write_manifest(root: &Path, manifest: &Manifest) -> Result<(), CaptureError> {
+fn write_manifest(root: &Path, manifest: &Manifest) -> Result<(), CaptureError> {
     let temporary = root.join(".manifest.json.tmp");
     {
         let mut file = File::create(&temporary)?;
@@ -280,11 +274,6 @@ pub(crate) fn write_manifest(root: &Path, manifest: &Manifest) -> Result<(), Cap
     }
     fs::rename(temporary, root.join("manifest.json"))?;
     Ok(())
-}
-
-pub(crate) fn read_manifest(path: &Path) -> Result<Manifest, CaptureError> {
-    let bytes = fs::read(path.join("manifest.json"))?;
-    Ok(serde_json::from_slice(&bytes)?)
 }
 
 #[cfg(test)]
@@ -298,6 +287,10 @@ mod tests {
         ProviderResponse, RawBody, Season, TeamAbbr, Week,
     };
     use time::macros::{date, datetime};
+
+    fn read_manifest(root: &Path) -> Manifest {
+        serde_json::from_slice(&fs::read(root.join("manifest.json")).unwrap()).unwrap()
+    }
 
     fn game() -> LiveGame {
         LiveGame {
@@ -340,7 +333,7 @@ mod tests {
             date: date!(2026 - 09 - 10),
             games: vec![game()],
         };
-        let writer = CaptureWriter::create(directory.path(), &slate).unwrap();
+        let writer = CaptureWriter::create(directory.path(), &slate, 20).unwrap();
         let (sender, receiver) = tokio::sync::mpsc::channel(4);
         sender.send(scoreboard_event(1)).await.unwrap();
         sender
@@ -362,7 +355,7 @@ mod tests {
                 .exists()
         );
         assert!(!directory.path().join("polls.ndjson").exists());
-        let manifest = read_manifest(directory.path()).unwrap();
+        let manifest = read_manifest(directory.path());
         assert_eq!(manifest.schema_version, 1);
         assert_eq!(manifest.policy.final_followups, 3);
         assert_eq!(manifest.policy.final_followup_interval_seconds, 300);
@@ -379,13 +372,13 @@ mod tests {
             date: date!(2026 - 09 - 10),
             games: vec![game()],
         };
-        let writer = CaptureWriter::create(directory.path(), &slate).unwrap();
+        let writer = CaptureWriter::create(directory.path(), &slate, 20).unwrap();
         let (sender, receiver) = tokio::sync::mpsc::channel(2);
         sender.send(scoreboard_event(1)).await.unwrap();
         drop(sender);
         let report = writer.consume(receiver).await.unwrap();
         assert!(!report.completed);
-        let manifest = read_manifest(directory.path()).unwrap();
+        let manifest = read_manifest(directory.path());
         assert_eq!(manifest.completed_at, None);
         assert_eq!(manifest.completion_reason, None);
     }
@@ -397,7 +390,7 @@ mod tests {
             date: date!(2026 - 09 - 10),
             games: vec![game()],
         };
-        let mut writer = CaptureWriter::create(directory.path(), &slate).unwrap();
+        let mut writer = CaptureWriter::create(directory.path(), &slate, 20).unwrap();
         writer
             .consume_event(PollEvent::BoxScore {
                 sequence: 1,
@@ -461,7 +454,7 @@ mod tests {
         };
 
         assert!(matches!(
-            CaptureWriter::create(directory.path(), &slate),
+            CaptureWriter::create(directory.path(), &slate, 20),
             Err(CaptureError::Invalid(message)) if message.contains("absent or empty")
         ));
     }

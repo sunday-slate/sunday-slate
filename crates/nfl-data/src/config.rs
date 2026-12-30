@@ -11,15 +11,11 @@ pub struct NflDataConfig {
     pub github_api_base: String,
     /// Background refresh cadence; `None` disables it.
     pub refresh_interval: Option<Duration>,
-    /// Tank01 access for injuries and live scores; `None` disables both,
-    /// unless the dev feed replaces live scores.
+    /// Tank01 access for injuries and live scores; `None` disables both.
     pub tank01: Option<crate::Tank01Config>,
     /// Where player notes and stories come from, usually
     /// [`ESPN_API_BASE`](crate::ESPN_API_BASE); `None` disables them.
     pub espn_api_base: Option<String>,
-    /// `Some(tick)` replaces Tank01 live scores with a feed that replays
-    /// nflverse finals, advancing one step per tick. Development only.
-    pub live_dev_feed_tick: Option<Duration>,
     /// A fixed clock for live polling, for development and tests.
     pub now_override: Option<time::OffsetDateTime>,
 }
@@ -46,7 +42,6 @@ impl Default for NflDataConfig {
             refresh_interval: None,
             tank01: None,
             espn_api_base: None,
-            live_dev_feed_tick: None,
             now_override: None,
         }
     }
@@ -67,7 +62,6 @@ mod tests {
             refresh_interval: Some(std::time::Duration::from_secs(30)),
             tank01: None,
             espn_api_base: None,
-            live_dev_feed_tick: None,
             now_override: None,
         }
         .into();

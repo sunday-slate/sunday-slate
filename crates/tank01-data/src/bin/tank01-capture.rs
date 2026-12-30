@@ -112,7 +112,7 @@ async fn run(args: Args) -> anyhow::Result<bool> {
     let api_key = std::env::var("SUNDAY_SLATE_TANK01_API_KEY")
         .context("SUNDAY_SLATE_TANK01_API_KEY is not set")?;
     let client = Tank01Client::new(Tank01Config::new(Secret::new(api_key)))?;
-    let writer = CaptureWriter::create_with_cadence(&args.out, &slate, args.interval_secs)
+    let writer = CaptureWriter::create(&args.out, &slate, args.interval_secs)
         .with_context(|| format!("creating capture folder {}", args.out.display()))?;
 
     let start = first_kickoff - time::Duration::minutes(args.lead_mins);

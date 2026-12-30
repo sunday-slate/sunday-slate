@@ -1,18 +1,17 @@
 //! Polls the live slate's games while that slate is locked and has no
-//! official stats, and stops otherwise. The live slate is the current slate,
-//! or with the dev feed the latest slate its clock has seen kick off.
+//! official stats, and stops otherwise.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use tank01_data::{PollEvent, PollerError, SlatePoller};
+use tank01_data::{PollEvent, PollerError, SlatePoller, Tank01Client};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 
 use super::{Publisher, feed_slates, same_feed};
 use crate::slates::{Slate, SlateId};
-use crate::{Game, LiveScoreProvider, LiveSlate};
+use crate::{Game, LiveSlate};
 
 const RECONCILE_INTERVAL: Duration = Duration::from_secs(20);
 /// A restart this long after a slate's last kickoff leaves the slate alone.
@@ -37,17 +36,14 @@ struct Coordinator {
     finished: Vec<LiveSlate>,
 }
 
-pub(super) async fn run<P>(publisher: Arc<Publisher>, provider: P, poll_interval: Option<Duration>)
-where
-    P: LiveScoreProvider + Clone + 'static,
-{
+pub(super) async fn run(publisher: Arc<Publisher>, client: Tank01Client) {
     let mut bases = publisher.subscribe_bases();
     let mut reconcile = tokio::time::interval(RECONCILE_INTERVAL);
     reconcile.set_missed_tick_behavior(MissedTickBehavior::Skip);
     reconcile.tick().await;
     let mut coordinator = Coordinator::default();
     loop {
-        coordinator.reconcile(&publisher, &provider, poll_interval);
+        coordinator.reconcile(&publisher, &client);
         tokio::select! {
             _ = reconcile.tick() => publisher.refresh_live(),
             changed = bases.changed() => {
@@ -60,20 +56,13 @@ where
 }
 
 impl Coordinator {
-    fn reconcile<P>(
-        &mut self,
-        publisher: &Arc<Publisher>,
-        provider: &P,
-        poll_interval: Option<Duration>,
-    ) where
-        P: LiveScoreProvider + Clone + 'static,
-    {
+    fn reconcile(&mut self, publisher: &Arc<Publisher>, client: &Tank01Client) {
         let now = publisher.now();
         let snapshot = publisher.snapshot();
-        let target = snapshot.live_slate().filter(|slate| {
+        let target = snapshot.current_slate().filter(|slate| {
             let games = snapshot.games_for_slate(&slate.id);
             slate.locked(now)
-                && (publisher.live_overrides_official || !snapshot.stats_available(&slate.id))
+                && !snapshot.stats_available(&slate.id)
                 && (self.slate == Some(slate.id) || recently_played(games, now))
         });
         if target.map(|slate| slate.id) != self.slate {
@@ -89,25 +78,21 @@ impl Coordinator {
         }
         self.reconcile_feeds(
             publisher,
-            provider,
-            poll_interval,
+            client,
             slate,
             snapshot.games_for_slate(&slate.id),
             now,
         );
     }
 
-    fn reconcile_feeds<P>(
+    fn reconcile_feeds(
         &mut self,
         publisher: &Arc<Publisher>,
-        provider: &P,
-        poll_interval: Option<Duration>,
+        client: &Tank01Client,
         slate: &Slate,
         games: &[Game],
         now: ::time::OffsetDateTime,
-    ) where
-        P: LiveScoreProvider + Clone + 'static,
-    {
+    ) {
         let due = feed_slates(games)
             .into_iter()
             .filter(|feed| {
@@ -140,8 +125,7 @@ impl Coordinator {
             }
             let handle = tokio::spawn(run_feed(
                 Arc::clone(publisher),
-                provider.clone(),
-                poll_interval,
+                client.clone(),
                 slate.id,
                 feed.clone(),
             ));
@@ -167,21 +151,16 @@ enum FeedStep {
     EventsClosed,
 }
 
-async fn run_feed<P>(
+async fn run_feed(
     publisher: Arc<Publisher>,
-    provider: P,
-    poll_interval: Option<Duration>,
+    client: Tank01Client,
     slate: SlateId,
     feed: LiveSlate,
-) where
-    P: LiveScoreProvider + Clone + 'static,
-{
+) {
     let (sender, mut receiver) = mpsc::channel(256);
-    let poller = match SlatePoller::new(provider, feed.clone(), sender) {
-        Ok(poller) => match poll_interval {
-            Some(interval) => poller.with_poll_interval(interval),
-            None => poller,
-        },
+    let poll_interval = client.config().poll_interval;
+    let poller = match SlatePoller::new(client, feed.clone(), sender) {
+        Ok(poller) => poller.with_poll_interval(poll_interval),
         Err(error) => {
             tracing::warn!(error = ?error, "live feed rejected");
             publisher.fail_feed(slate, &feed);

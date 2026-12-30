@@ -7,13 +7,11 @@
 //! one moment paired with live state built against another.
 
 mod coordinator;
-mod dev_feed;
 pub(crate) mod identity;
 mod reducer;
 mod replay;
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use arc_swap::ArcSwap;
 use tank01_data::{PollEvent, Tank01Client};
@@ -178,19 +176,13 @@ pub(crate) struct Publisher {
     /// Counts base publications so the coordinator reacts to rebuilds.
     bases: watch::Sender<u64>,
     clock: Clock,
-    /// The dev feed replays slates that already have official stats.
-    live_overrides_official: bool,
 }
 
 impl Publisher {
-    pub(crate) fn new(clock: Clock, live_overrides_official: bool) -> Self {
+    pub(crate) fn new(clock: Clock) -> Self {
         let base = Arc::new(BaseSnapshot::default());
         Self {
-            published: ArcSwap::from_pointee(Snapshot::new(
-                Arc::clone(&base),
-                None,
-                live_overrides_official,
-            )),
+            published: ArcSwap::from_pointee(Snapshot::new(Arc::clone(&base), None)),
             composition: Mutex::new(Composition {
                 base,
                 live: None,
@@ -199,7 +191,6 @@ impl Publisher {
             revisions: watch::channel(0).0,
             bases: watch::channel(0).0,
             clock,
-            live_overrides_official,
         }
     }
 
@@ -233,7 +224,7 @@ impl Publisher {
         let base = Arc::clone(&composition.base);
         let live = composition.live.take().and_then(|registration| {
             let identity = base.live_identity()?;
-            (base.live_slate().map(|slate| slate.id) == Some(registration.slate)).then(|| {
+            (base.current_slate().map(|slate| slate.id) == Some(registration.slate)).then(|| {
                 register(
                     &base,
                     registration.slate,
@@ -263,7 +254,7 @@ impl Publisher {
         let Some(identity) = base.live_identity() else {
             return false;
         };
-        if base.live_slate().map(|live| live.id) != Some(slate) {
+        if base.current_slate().map(|live| live.id) != Some(slate) {
             return false;
         }
         composition.live = Some(register(&base, slate, identity, Vec::new(), self.now()));
@@ -340,11 +331,8 @@ impl Publisher {
             .live
             .as_ref()
             .map(|live| Arc::new(live.reducer.snapshot()));
-        self.published.store(Arc::new(Snapshot::new(
-            Arc::clone(&composition.base),
-            live,
-            self.live_overrides_official,
-        )));
+        self.published
+            .store(Arc::new(Snapshot::new(Arc::clone(&composition.base), live)));
         self.revisions
             .send_modify(|revision| *revision = revision.wrapping_add(1));
     }
@@ -419,24 +407,17 @@ fn same_feed(a: &LiveSlate, b: &LiveSlate) -> bool {
     a.date == b.date && games(a) == games(b)
 }
 
-/// The provider that polls the live slate.
-#[derive(Clone)]
-pub(crate) enum LiveProvider {
-    Tank01(Tank01Client),
-    DevFeed { tick: Duration },
-}
-
 /// Live polling's configuration and its background task.
 pub(crate) struct LiveState {
     pub(crate) publisher: Arc<Publisher>,
-    provider: Option<LiveProvider>,
+    provider: Option<Tank01Client>,
     /// In-memory handles have no provider but still accept live state.
     enabled: bool,
     coordinator: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl LiveState {
-    pub(crate) fn new(publisher: Publisher, provider: Option<LiveProvider>, enabled: bool) -> Self {
+    pub(crate) fn new(publisher: Publisher, provider: Option<Tank01Client>, enabled: bool) -> Self {
         Self {
             publisher: Arc::new(publisher),
             provider,
@@ -473,21 +454,13 @@ impl NflData {
         self.live.publisher.subscribe()
     }
 
-    /// The clock the dev feed's slate choice follows; `None` outside the dev feed.
-    pub(crate) fn dev_live_now(&self) -> Option<OffsetDateTime> {
-        self.live
-            .publisher
-            .live_overrides_official
-            .then(|| self.clock.now())
-    }
-
     /// Whether this handle publishes live scores: a live provider is
     /// configured, or the handle is an in-memory test cache.
     pub fn live_enabled(&self) -> bool {
         self.live.enabled()
     }
 
-    pub(crate) fn start_live_polling(self: &Arc<Self>) {
+    pub(crate) fn start_live_polling(&self) {
         let Some(provider) = self.live.provider.clone() else {
             return;
         };
@@ -496,14 +469,7 @@ impl NflData {
             return;
         }
         let publisher = Arc::clone(&self.live.publisher);
-        *coordinator = Some(match provider {
-            LiveProvider::Tank01(client) => tokio::spawn(coordinator::run(publisher, client, None)),
-            LiveProvider::DevFeed { tick } => tokio::spawn(coordinator::run(
-                publisher,
-                dev_feed::DevFeed::new(Arc::downgrade(self), self.clock, tick),
-                Some(tick),
-            )),
-        });
+        *coordinator = Some(tokio::spawn(coordinator::run(publisher, provider)));
     }
 
     /// Stops polling; aborting the coordinator drops and aborts its feeds.
@@ -518,7 +484,7 @@ impl NflData {
     #[doc(hidden)]
     pub fn apply_live_box_score_for_test(&self, snapshot: crate::LiveGameSnapshot) {
         let published = self.snapshot();
-        let Some(slate) = published.live_slate().map(|slate| slate.id) else {
+        let Some(slate) = published.current_slate().map(|slate| slate.id) else {
             return;
         };
         if !self.live.publisher.start(slate) {
