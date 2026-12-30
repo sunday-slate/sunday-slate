@@ -19,6 +19,8 @@ pub struct SalariedPlayer {
     pub injury: Option<InjuryDesignation>,
     /// Pregame projected FanDuel points, frozen at the game's kickoff.
     pub projected_points: Option<f64>,
+    /// Only for defenses.
+    pub projected_points_allowed: Option<f64>,
     pub scored_stats: Option<ScoredStats>,
 }
 

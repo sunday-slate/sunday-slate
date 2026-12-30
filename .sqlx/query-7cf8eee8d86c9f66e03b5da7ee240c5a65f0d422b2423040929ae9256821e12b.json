@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO projections (season_week, kind, subject_id, points, points_allowed, updated_at)\n                       VALUES (?, ?, ?, ?, ?, ?)\n                       ON CONFLICT (season_week, kind, subject_id) DO UPDATE\n                       SET points = excluded.points, points_allowed = excluded.points_allowed,\n                           updated_at = excluded.updated_at\n                       WHERE ? AND (points != excluded.points\n                                    OR points_allowed IS NOT excluded.points_allowed)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "7cf8eee8d86c9f66e03b5da7ee240c5a65f0d422b2423040929ae9256821e12b"
+}

@@ -147,11 +147,13 @@ impl NflData {
                 espn_id: (*espn_id).to_owned(),
             },
             points: *points,
+            points_allowed: None,
             frozen: false,
         });
         let defenses = defenses.iter().map(|(team, points)| ProjectionUpdate {
             subject: ProjectionSubject::Defense(*team),
             points: *points,
+            points_allowed: None,
             frozen: false,
         });
         let updates: Vec<_> = players.chain(defenses).collect();
@@ -374,6 +376,7 @@ impl NflData {
                 espn_id: player.espn_id.0.clone(),
             },
             points: scoring::score_projected_player(&player.stats),
+            points_allowed: None,
             frozen: kicked_off(
                 gsis_by_espn
                     .get(&player.espn_id.0)
@@ -384,6 +387,7 @@ impl NflData {
         let defenses = report.defenses.iter().map(|defense| ProjectionUpdate {
             subject: ProjectionSubject::Defense(defense.team),
             points: scoring::score_projected_defense(&defense.stats),
+            points_allowed: defense.stats.points_allowed,
             frozen: kicked_off(kickoffs.teams.get(&defense.team)),
         });
         let updates: Vec<_> = players.chain(defenses).collect();

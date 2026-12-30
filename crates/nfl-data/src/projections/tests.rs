@@ -120,6 +120,7 @@ fn report(rushing_yards: f64, sacks: f64) -> ProjectionReport {
         team,
         stats: ProjectedDefenseStats {
             sacks,
+            points_allowed: Some(21.9),
             ..Default::default()
         },
     };
@@ -148,6 +149,7 @@ async fn projections_attach_to_salaried_players_and_freeze_at_kickoff() {
     let update = |subject, points| ProjectionUpdate {
         subject,
         points,
+        points_allowed: None,
         frozen: false,
     };
     projections::save(
@@ -156,7 +158,7 @@ async fn projections_attach_to_salaried_players_and_freeze_at_kickoff() {
         &[
             update(mack, 9.0),
             update(adrift.clone(), 3.0),
-            update(ProjectionSubject::Defense(TeamAbbr::NYG), 1.0),
+            update(ProjectionSubject::Defense(TeamAbbr::NYG), 5.0),
         ],
         before_kickoff,
     )
@@ -173,27 +175,26 @@ async fn projections_attach_to_salaried_players_and_freeze_at_kickoff() {
             .expect("salaried")
             .projected_points
     };
-    let defense = |team| {
-        snapshot
-            .defense(&slate, &team)
-            .expect("salaried")
-            .projected_points
-    };
+    let defense = |team| snapshot.defense(&slate, &team).expect("salaried");
     assert_eq!(player("00-MACK"), Some(9.0), "KC kicked off: frozen");
     assert_eq!(player("00-GIANT"), Some(12.0), "NYG has not: refreshed");
     assert_eq!(player("00-NOPROJ"), None, "no projection, no number");
     assert_eq!(
-        defense(TeamAbbr::BUF),
+        defense(TeamAbbr::BUF).projected_points,
         Some(5.0),
         "a kicked-off game still fills a missing row"
     );
-    assert_eq!(defense(TeamAbbr::NYG), Some(5.0));
+    assert_eq!(
+        defense(TeamAbbr::NYG).projected_points_allowed,
+        Some(21.9),
+        "refreshed when only the points allowed change"
+    );
     let stored = projections::for_season(nfl.store.reader(), WEEK.season)
         .await
         .expect("stored projections");
     assert_eq!(
-        stored.get(&(WEEK, adrift)),
-        Some(&3.0),
+        stored.get(&(WEEK, adrift)).map(|row| row.points),
+        Some(3.0),
         "a row with no scheduled team is never refreshed"
     );
     assert_eq!(nfl.projections.week.borrow().map(|w| w.week), Some(Week(5)));
@@ -301,6 +302,7 @@ mod backfill {
         let stored = ProjectionUpdate {
             subject: mack(),
             points: 1.0,
+            points_allowed: None,
             frozen: false,
         };
         projections::save(&nfl.store, STORED, &[stored], NOW)
@@ -320,13 +322,13 @@ mod backfill {
             .await
             .unwrap();
         assert_eq!(
-            season.get(&(FILLS, mack())),
-            Some(&10.0),
+            season.get(&(FILLS, mack())).map(|row| row.points),
+            Some(10.0),
             "a missing week fills"
         );
         assert_eq!(
-            season.get(&(STORED, mack())),
-            Some(&1.0),
+            season.get(&(STORED, mack())).map(|row| row.points),
+            Some(1.0),
             "a week with rows is never refetched"
         );
 

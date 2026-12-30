@@ -2,7 +2,7 @@ use crate::live::identity::LiveIdentityIndex;
 use crate::salaried_players::{self, SalariedPlayer, SalariedPlayersBySlot};
 use crate::slates::{self, Slate, SlateId};
 use crate::store::player_link;
-use crate::store::projections::{self, ProjectionSubject};
+use crate::store::projections::{self, ProjectionSubject, StoredProjection};
 use crate::{NflData, NflDataError};
 use nfl_model::{
     DfsPositionSlotType, Game, InjuryDesignation, NflPlayerId, PlayerOrDefenseId, SeasonWeek,
@@ -127,9 +127,10 @@ async fn annotate_projections(
     built: &mut HashMap<SlateId, SalariedPlayersBySlot>,
     slates: &BTreeMap<SlateId, Slate>,
 ) -> Result<(), NflDataError> {
-    let mut players: HashMap<SeasonWeek, HashMap<NflPlayerId, f64>> = HashMap::new();
-    let mut defenses: HashMap<SeasonWeek, HashMap<TeamAbbr, f64>> = HashMap::new();
-    for ((week, subject), points) in projections::for_season(nfl.store.reader(), nfl.season).await?
+    let mut players: HashMap<SeasonWeek, HashMap<NflPlayerId, StoredProjection>> = HashMap::new();
+    let mut defenses: HashMap<SeasonWeek, HashMap<TeamAbbr, StoredProjection>> = HashMap::new();
+    for ((week, subject), projection) in
+        projections::for_season(nfl.store.reader(), nfl.season).await?
     {
         match subject {
             ProjectionSubject::Player { espn_id } => {
@@ -137,11 +138,11 @@ async fn annotate_projections(
                     players
                         .entry(week)
                         .or_default()
-                        .insert(NflPlayerId(gsis_id.clone()), points);
+                        .insert(NflPlayerId(gsis_id.clone()), projection);
                 }
             }
             ProjectionSubject::Defense(team) => {
-                defenses.entry(week).or_default().insert(team, points);
+                defenses.entry(week).or_default().insert(team, projection);
             }
         }
     }
@@ -150,11 +151,12 @@ async fn annotate_projections(
             continue;
         };
         for row in by_slot.values_mut().flatten() {
-            row.projected_points = match &row.id {
+            let projection = match &row.id {
                 Some(id) => players.get(&week).and_then(|week| week.get(id)),
                 None => defenses.get(&week).and_then(|week| week.get(&row.team)),
-            }
-            .copied();
+            };
+            row.projected_points = projection.map(|row| row.points);
+            row.projected_points_allowed = projection.and_then(|row| row.points_allowed);
         }
     }
     Ok(())

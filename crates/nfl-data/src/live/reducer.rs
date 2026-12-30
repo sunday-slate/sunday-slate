@@ -182,7 +182,7 @@ impl LiveGameState {
 
     /// A pick's projected final. Before kickoff it is the pregame projection;
     /// once final, its points. In between it is the points so far plus the
-    /// provider's rest-of-game estimate, or else the remaining minutes' share
+    /// row's rest-of-game estimate, or else the remaining minutes' share
     /// of the pregame line.
     fn projection(
         &self,
@@ -220,6 +220,21 @@ impl LiveGameState {
 
     fn remaining_share(&self, pregame: Option<f64>, now: OffsetDateTime) -> Option<f64> {
         pregame.map(|pregame| pregame * self.minutes_remaining(now) / GAME_REGULATION_MINUTES)
+    }
+
+    /// Negative when the expected points allowed cost more than the plays add.
+    fn defense_rest_of_game(
+        &self,
+        stats: &LiveTeamStats,
+        pregame: Option<f64>,
+        pregame_allowed: Option<f64>,
+        now: OffsetDateTime,
+    ) -> Option<f64> {
+        let tier = scoring::points_allowed_points;
+        let allowed = f64::from(stats.points_allowed?);
+        let plays = self.remaining_share(Some(pregame? - tier(pregame_allowed?)), now)?;
+        let expected = allowed + self.remaining_share(pregame_allowed, now)?;
+        Some(plays + tier(expected) - tier(allowed))
     }
 
     /// Before the game is under way a pick scores a known zero, unless its
@@ -387,12 +402,13 @@ impl LiveSlateSnapshot {
         }
     }
 
-    /// `pregame` is the defense's stored pregame projection; Tank01 projects no
-    /// defenses live, so the rest of the game takes its share of `pregame`.
+    /// `pregame` and `pregame_allowed` are the defense's stored projected points
+    /// and points allowed; Tank01 projects no defenses live.
     pub(crate) fn defense_score(
         &self,
         team: &TeamAbbr,
         pregame: Option<f64>,
+        pregame_allowed: Option<f64>,
         now: OffsetDateTime,
     ) -> PickScore {
         let state = self.game_for_team(team);
@@ -422,7 +438,14 @@ impl LiveSlateSnapshot {
                 None => pregame,
                 Some(state) => {
                     let row = match row {
-                        Some(_) => Row::Observed { rest_of_game: None },
+                        Some(stats) => Row::Observed {
+                            rest_of_game: state.defense_rest_of_game(
+                                stats,
+                                pregame,
+                                pregame_allowed,
+                                now,
+                            ),
+                        },
                         None => Row::Missing,
                     };
                     state.projection(points, row, pregame, now)
@@ -444,8 +467,8 @@ impl LiveSlateSnapshot {
     }
 }
 
-/// Whether a pick has a box-score row, and the provider's estimate of the
-/// points it has still to score.
+/// Whether a pick has a box-score row, and the points it is expected to add,
+/// where they are known better than from the pregame line.
 #[derive(Debug, Clone, Copy)]
 enum Row {
     /// A defense's row has not arrived: a data gap, so its pregame line stands.
