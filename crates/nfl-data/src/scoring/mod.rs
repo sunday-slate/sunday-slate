@@ -124,8 +124,8 @@ pub fn score_projected_player(s: &ProjectedPlayerStats) -> f64 {
 
 /// FanDuel points-allowed tier from the defense's points-allowed count.
 /// Uses nfl-data's points_allowed (excludes non-defensive scoring).
-fn points_allowed_points(pa: i32) -> f64 {
-    match pa {
+pub(crate) fn points_allowed_points(pa: f64) -> f64 {
+    match pa.round() as i32 {
         0 => 10.0,
         1..=6 => 7.0,
         7..=13 => 4.0,
@@ -168,7 +168,7 @@ fn defense_score(counts: &ProjectedDefenseStats) -> Score {
     push("DE/B", counts.blocked_kicks, 2.0);
     push("DE/XPR", counts.conversion_returns, 2.0);
     if let Some(pa) = counts.points_allowed {
-        let pts = points_allowed_points(pa.round() as i32);
+        let pts = points_allowed_points(pa);
         if pts != 0.0 {
             lines.push(line("DE/PA", pa, pts));
         }

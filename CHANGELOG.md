@@ -12,6 +12,10 @@ What changed in each release of Sunday Slate, newest first.
 
 - The NixOS module uses the flake's own package by default.
 
+### Fixed
+
+- Live projections for defenses account for the points they are expected to allow.
+
 ## 0.3.0 - 2026-12-26
 
 ### Added

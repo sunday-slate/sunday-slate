@@ -272,7 +272,8 @@ async fn real_capture_projects_live_points_through_the_game() {
                     5.17,
                     "Tank01 takes over once he has a row",
                 );
-                let defense = snapshot.defense_score(&TeamAbbr::SF, PREGAME, frame.requested_at);
+                let defense =
+                    snapshot.defense_score(&TeamAbbr::SF, PREGAME, None, frame.requested_at);
                 assert_close(
                     defense.projected_points,
                     defense.points.expect("points") + 10.0 * 15.0 / 60.0,
@@ -295,14 +296,14 @@ async fn real_capture_projects_live_points_through_the_game() {
                     24.7 + 3.0,
                     "Tank01's 24.7 plus our 100-yard bonus",
                 );
-                let lac = snapshot.defense_score(&TeamAbbr::LAC, PREGAME, frame.requested_at);
+                let lac = snapshot.defense_score(&TeamAbbr::LAC, PREGAME, None, frame.requested_at);
                 assert_close(
                     lac.points,
                     13.0,
                     "2 sacks, an interception, a fumble recovery, a blocked FG returned \
                      for a TD, and 31 allowed",
                 );
-                let sf = snapshot.defense_score(&TeamAbbr::SF, PREGAME, frame.requested_at);
+                let sf = snapshot.defense_score(&TeamAbbr::SF, PREGAME, None, frame.requested_at);
                 assert_close(
                     sf.points,
                     9.0,

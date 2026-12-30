@@ -149,7 +149,12 @@ impl Snapshot {
                         salaried.and_then(|player| player.injury),
                         now,
                     ),
-                    PlayerOrDefenseId::Defense(team) => live.defense_score(team, pregame, now),
+                    PlayerOrDefenseId::Defense(team) => live.defense_score(
+                        team,
+                        pregame,
+                        salaried.and_then(|player| player.projected_points_allowed),
+                        now,
+                    ),
                 })
                 .unwrap_or_else(|| PickScore::unavailable(pregame)),
             ScoreStatus::Upcoming | ScoreStatus::Unavailable => PickScore::unavailable(pregame),

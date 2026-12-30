@@ -174,7 +174,9 @@ fn live_defense_keeps_interception_points_while_points_allowed_is_pending() {
             &box_event(&game, ProviderOutcome::Value(snapshot), now),
             std::slice::from_ref(&game),
         );
-        let score = reducer.snapshot().defense_score(&TeamAbbr::KC, None, now);
+        let score = reducer
+            .snapshot()
+            .defense_score(&TeamAbbr::KC, None, None, now);
         assert_eq!((score.points, score.coverage), (Some(points), coverage));
         assert_eq!(score.opponent, Some(TeamAbbr::BUF));
         assert!(score.has_stats);
@@ -215,7 +217,7 @@ fn omitted_sections_preserve_last_good_data_and_errors_mark_it_stale() {
     assert!(!player.stale);
     assert_eq!(
         snapshot
-            .defense_score(&TeamAbbr::KC, None, second_at)
+            .defense_score(&TeamAbbr::KC, None, None, second_at)
             .points,
         Some(4.0)
     );
@@ -237,7 +239,11 @@ fn omitted_sections_preserve_last_good_data_and_errors_mark_it_stale() {
         "a failure keeps the last good rows"
     );
     assert!(player.stale, "and marks them stale");
-    assert!(snapshot.defense_score(&TeamAbbr::KC, None, error_at).stale);
+    assert!(
+        snapshot
+            .defense_score(&TeamAbbr::KC, None, None, error_at)
+            .stale
+    );
     assert!(snapshot.is_delayed(error_at));
 }
 
@@ -267,7 +273,7 @@ fn scheduled_picks_are_zero_but_a_missing_live_defense_is_unavailable() {
     );
     let defense = reducer
         .snapshot()
-        .defense_score(&TeamAbbr::KC, None, observed_at);
+        .defense_score(&TeamAbbr::KC, None, None, observed_at);
     assert_eq!(
         (defense.points, defense.coverage),
         (None, Coverage::Unavailable)
@@ -405,7 +411,7 @@ fn live_projections_correct_tank01_for_bonuses_and_fall_back_to_pregame() {
     );
     assert_eq!(
         scheduled
-            .defense_score(&TeamAbbr::KC, DEFENSE_PREGAME, at)
+            .defense_score(&TeamAbbr::KC, DEFENSE_PREGAME, None, at)
             .projected_points,
         DEFENSE_PREGAME
     );
@@ -467,7 +473,7 @@ fn live_projections_correct_tank01_for_bonuses_and_fall_back_to_pregame() {
         Some(0.0),
         "an unprojected player projects their points so far"
     );
-    let defense = snapshot.defense_score(&TeamAbbr::KC, DEFENSE_PREGAME, now);
+    let defense = snapshot.defense_score(&TeamAbbr::KC, DEFENSE_PREGAME, None, now);
     assert!(
         (defense.projected_points.expect("projected") - (6.0 + 8.0 * 55.0 / 60.0)).abs() < 1e-9,
         "a defense adds the remaining minutes' share of its pregame line"
@@ -480,12 +486,51 @@ fn live_projections_correct_tank01_for_bonuses_and_fall_back_to_pregame() {
         .for_each(|state| state.phase = LiveGamePhase::Final);
     let back_score = finished.player_score(&back, PLAYER_PREGAME, None, now);
     assert_eq!(back_score.projected_points, back_score.points);
-    let defense = finished.defense_score(&TeamAbbr::KC, DEFENSE_PREGAME, now);
+    let defense = finished.defense_score(&TeamAbbr::KC, DEFENSE_PREGAME, None, now);
     assert_eq!(
         defense.projected_points,
         Some(6.0),
         "a final game projects its actual points"
     );
+}
+
+#[test]
+fn a_live_defense_projects_the_tier_of_the_expected_points_allowed() {
+    // 21 points allowed is worth 0, so all 8 points are for sacks and other plays.
+    let projected = |period: &str, clock: &str, allowed| {
+        let now = datetime!(2025-09-07 18:00 UTC);
+        let (mut reducer, game) = reducer(&[], now);
+        let live = LiveGameSnapshot {
+            period: Some(period.into()),
+            clock: Some(clock.into()),
+            ..in_progress(&game, now, None, Some(vec![kc_defense(0, Some(allowed))]))
+        };
+        reducer.apply(
+            &box_event(&game, ProviderOutcome::Value(live), now),
+            std::slice::from_ref(&game),
+        );
+        let score = reducer
+            .snapshot()
+            .defense_score(&TeamAbbr::KC, Some(8.0), Some(21.0), now);
+        (score.points.unwrap(), score.projected_points.unwrap())
+    };
+
+    assert_eq!(
+        projected("1st", "15:00", 0),
+        (10.0, 8.0),
+        "at kickoff: the pregame projection"
+    );
+    assert_eq!(
+        projected("Halftime", "", 0),
+        (10.0, 8.0),
+        "half of 8 + the tier for 10.5 allowed"
+    );
+    assert_eq!(
+        projected("Halftime", "", 17),
+        (1.0, 3.0),
+        "half of 8 + the tier for 27.5 allowed"
+    );
+    assert_eq!(projected("4th", "0:00", 17), (1.0, 1.0));
 }
 
 #[test]
@@ -697,6 +742,7 @@ async fn fixture(now: OffsetDateTime) -> NflData {
     let csv = "\
 Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,Injury Indicator,Injury Details,Tier,,,Roster Position
 9001-1,RB,Mack,Mack Runner,Runner,,0,9000,KC@BUF,KC,BUF,,,,,,RB/FLEX
+9002-2,D,Kansas City,Kansas City Chiefs,Chiefs,,0,4500,KC@BUF,KC,BUF,,,,,,DEF
 ";
     let rows = crate::salaries::parse_fanduel_csv(&nfl.fanduel, WEEK_5, csv.as_bytes())
         .expect("parse salaries");
@@ -822,13 +868,22 @@ async fn live_picks_project_from_the_stored_pregame_line() {
     crate::store::projections::save(
         &nfl.store,
         WEEK_5,
-        &[crate::store::projections::ProjectionUpdate {
-            subject: crate::store::projections::ProjectionSubject::Player {
-                espn_id: "ESPN-MACK".into(),
+        &[
+            crate::store::projections::ProjectionUpdate {
+                subject: crate::store::projections::ProjectionSubject::Player {
+                    espn_id: "ESPN-MACK".into(),
+                },
+                points: 14.0,
+                points_allowed: None,
+                frozen: false,
             },
-            points: 14.0,
-            frozen: false,
-        }],
+            crate::store::projections::ProjectionUpdate {
+                subject: crate::store::projections::ProjectionSubject::Defense(TeamAbbr::KC),
+                points: 8.0,
+                points_allowed: Some(21.0),
+                frozen: false,
+            },
+        ],
         KICKOFF,
     )
     .await
@@ -841,11 +896,23 @@ async fn live_picks_project_from_the_stored_pregame_line() {
             .projected_points
     };
 
-    nfl.apply_live_box_score_for_test(in_progress(&game, DURING, Some(Vec::new()), None));
+    nfl.apply_live_box_score_for_test(in_progress(
+        &game,
+        DURING,
+        Some(Vec::new()),
+        Some(vec![kc_defense(0, Some(0))]),
+    ));
     assert_eq!(
         projected(&nfl),
         Some(14.0 * 55.0 / 60.0),
         "no box-score row yet at Q1 10:00"
+    );
+    let defense = nfl
+        .snapshot()
+        .defense_score(&slate_id(), &TeamAbbr::KC, DURING);
+    assert!(
+        (defense.projected_points.unwrap() - (8.0 * 55.0 / 60.0 + 1.0)).abs() < 1e-9,
+        "55/60 of the pregame line plus the tier for 19.25 allowed"
     );
     nfl.retain_injury_report_for_test(InjuryReport {
         report_date: None,

@@ -1717,6 +1717,7 @@ mod tests {
             fppg,
             injury: None,
             projected_points: None,
+            projected_points_allowed: None,
             scored_stats: None,
         }
     }

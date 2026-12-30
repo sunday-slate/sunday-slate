@@ -224,6 +224,7 @@ mod tests {
             fppg: pace.map_or(0.0, |(avg, _)| avg),
             injury: None,
             projected_points: None,
+            projected_points_allowed: None,
             scored_stats: None,
         }
     }
