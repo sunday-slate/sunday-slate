@@ -2,17 +2,15 @@
 //! button, and the links that reach it from lineups and live player cards.
 
 use nfl_data::slates::SlateId;
-use nfl_data::{
-    Game, LiveGamePhase, LiveGameSnapshot, NflData, Player, PlayerWeekStats, ScoreStatus, Season,
-    SeasonWeek, TeamAbbr, TeamWeekStats, Week,
-};
+use nfl_data::{Game, Player, PlayerWeekStats, Season, SeasonWeek, TeamAbbr, TeamWeekStats, Week};
+use nfl_fakes::LiveWeek;
 use time::OffsetDateTime;
 use time::macros::datetime;
 
 use crate::tests::TestApp;
 use crate::tests::factories::{self, GeneratedTeam, TeamOptions};
 use crate::tests::utils::{href_before, text_of, texts};
-use crate::tests::{publish_slate, upload_slate};
+use crate::tests::{publish_live_slate, publish_slate, upload_slate};
 
 const KICKOFF: OffsetDateTime = datetime!(2025-09-21 17:00 UTC);
 const BEFORE_KICKOFF: OffsetDateTime = datetime!(2025-09-21 16:00 UTC);
@@ -371,34 +369,15 @@ async fn a_player_who_did_not_play_shows_no_result() {
 
 #[tokio::test]
 async fn games_in_progress_keep_the_outlook() {
-    let kickoff = datetime!(2026-09-20 17:00 UTC);
-    let week = SeasonWeek {
-        season: Season(2026),
-        week: Week(3),
-    };
-    let app = TestApp::live_at(kickoff).await;
+    let app = TestApp::live().await;
     let team = factories::team(&app.pool, TeamOptions::default()).await;
-    let game = Game {
-        season_week: week,
-        ..factories::game_at("2026_03_BUF_KC", 3, kickoff)
-    };
-    let slate = publish_slate(&app, week, std::slice::from_ref(&game), &players()).await;
+    let live = LiveWeek::new(app.nfl.season());
+    let slate = publish_live_slate(&app, &live, &players()).await;
     app.login_as(&team.owner).await;
-    app.nfl.apply_live_box_score_for_test(LiveGameSnapshot {
-        game: NflData::live_game_for_test(&game).expect("fixture game has a Tank01 game id"),
-        observed_at: kickoff,
-        phase: LiveGamePhase::InProgress,
-        period: Some("1".into()),
-        clock: Some("10:00".into()),
-        home_score: Some(7),
-        away_score: Some(0),
-        players: None,
-        defenses: None,
-    });
-    assert_eq!(
-        app.nfl.snapshot().score_status(&slate, kickoff),
-        ScoreStatus::Live
-    );
+    app.tank01.report(&live.current[0], &[]);
+    app.nfl.start_background_tasks();
+    app.wait_until(|snapshot| snapshot.slate_scores(&slate, app.state.now()).active)
+        .await;
 
     let outlook = slate_box(&app, slate, "00-A").await;
 

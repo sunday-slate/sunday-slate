@@ -1,3 +1,4 @@
+mod frame_pace;
 mod handlers;
 mod players;
 pub mod service;

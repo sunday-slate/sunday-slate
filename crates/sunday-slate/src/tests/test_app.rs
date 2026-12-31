@@ -2,7 +2,7 @@ use axum::Router;
 use axum_test::multipart::{MultipartForm, Part};
 use nfl_data::{
     AdminConfig, Game, NflData, NflDataConfig, Player, PlayerWeekStats, Season, SeasonWeek,
-    Tank01Config, TeamAbbr, TeamWeekStats, Week, slates::SlateId,
+    Snapshot, Tank01Config, TeamAbbr, TeamWeekStats, Week, slates::SlateId,
 };
 use std::path::Path;
 use std::sync::Arc;
@@ -12,7 +12,7 @@ use time::{OffsetDateTime, macros::datetime};
 
 use axum::http::StatusCode;
 use axum_test::{TestResponse, TestServer};
-use nfl_fakes::FakeNflverse;
+use nfl_fakes::{FakeNflverse, FakeTank01, LiveWeek};
 use nfl_model::NflPlayerId;
 use sqlx::SqlitePool;
 use utils::Secret;
@@ -23,11 +23,16 @@ use crate::{App, AppState, Config, User};
 
 pub struct TestApp {
     pub server: TestServer,
+    /// For pages that `server` cannot read, because they stay open.
+    pub router: Router,
     pub pool: SqlitePool,
     pub mailer: Mailer,
     pub nfl: Arc<NflData>,
     /// Where `nfl` syncs from.
     pub nflverse: FakeNflverse,
+    /// Where live scores, injuries and projections come from in an app made with `live` or
+    /// `live_at`, once the test starts the background tasks.
+    pub tank01: FakeTank01,
     pub state: AppState,
     // Keeps the per-test storage directory alive; removed on drop.
     pub _storage_dir: TempDir,
@@ -48,27 +53,47 @@ impl TestApp {
         .await
     }
 
-    /// Like `at`, with live scoring on. Tank01 cannot be reached, so only a
-    /// test's own reports arrive.
+    /// Like `new`, with live scoring on.
+    pub async fn live() -> Self {
+        Self::live_with(|_| ()).await
+    }
+
+    /// Like `at`, with live scoring on.
     pub async fn live_at(now: OffsetDateTime) -> Self {
-        Self::new_with(|config| {
+        Self::live_with(|config| {
             config.nfl.season = Season::on(now.date());
             config.nfl.now_override = Some(now);
-            config.nfl.tank01 =
-                Some(Tank01Config::new(Secret::new("key")).with_base_url("http://127.0.0.1:1"));
+        })
+        .await
+    }
+
+    /// Live games are polled all the time.
+    async fn live_with(configure: impl FnOnce(&mut Config)) -> Self {
+        let tank01 = FakeTank01::start().await;
+        let access = Tank01Config {
+            poll_interval: Duration::from_millis(20),
+            ..Tank01Config::new(Secret::new("key")).with_base_url(tank01.uri())
+        };
+        Self::with_tank01(tank01, |config| {
+            config.nfl.tank01 = Some(access);
+            configure(config);
         })
         .await
     }
 
     /// Like `new`, with settings changed before the app starts.
     pub async fn new_with(configure: impl FnOnce(&mut Config)) -> Self {
+        Self::with_tank01(FakeTank01::start().await, configure).await
+    }
+
+    async fn with_tank01(tank01: FakeTank01, configure: impl FnOnce(&mut Config)) -> Self {
         let storage_dir = tempfile::tempdir().expect("temp storage dir");
         let mut config = config(storage_dir.path(), Season::default());
         configure(&mut config);
         let nflverse = FakeNflverse::start(config.nfl.season).await;
         config.nfl.github_api_base = nflverse.uri();
         let app = App::build(config).await.expect("the app builds");
-        Self::start(app, storage_dir, nflverse).await
+        Self::start(app, storage_dir, nflverse, tank01).await
     }
 
     /// Like `new`, but sends mail through `mailer` (e.g. `failing_mailer()`).
@@ -80,7 +105,7 @@ impl TestApp {
         let app = App::build_with_mailer(config, mailer)
             .await
             .expect("the app builds");
-        Self::start(app, storage_dir, nflverse).await
+        Self::start(app, storage_dir, nflverse, FakeTank01::start().await).await
     }
 
     /// The same site, restarted at `now`. Nobody is signed in.
@@ -88,20 +113,27 @@ impl TestApp {
         let mut config = (*self.state.config).clone();
         config.nfl.now_override = Some(now);
         let app = App::build(config).await.expect("the app builds");
-        Self::start(app, self._storage_dir, self.nflverse).await
+        Self::start(app, self._storage_dir, self.nflverse, self.tank01).await
     }
 
-    async fn start(app: App, storage_dir: TempDir, nflverse: FakeNflverse) -> Self {
+    async fn start(
+        app: App,
+        storage_dir: TempDir,
+        nflverse: FakeNflverse,
+        tank01: FakeTank01,
+    ) -> Self {
         let App { router, state } = app;
         let pool = SqlitePool::connect(&state.config.database_url())
             .await
             .expect("a second connection to the app database");
         TestApp {
-            server: test_server(router),
+            server: test_server(router.clone()),
+            router,
             pool,
             mailer: state.mailer.clone(),
             nfl: state.nfl.clone(),
             nflverse,
+            tank01,
             state,
             _storage_dir: storage_dir,
         }
@@ -139,6 +171,18 @@ impl TestApp {
         .await
         .expect("the sync ends");
         assert!(page.contains("Last sync completed"), "{page}");
+    }
+
+    /// Wait until the app has published data that `arrived` accepts.
+    pub async fn wait_until(&self, arrived: impl Fn(&Snapshot) -> bool) {
+        let mut published = self.nfl.subscribe();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !arrived(&self.nfl.snapshot()) {
+                published.changed().await.expect("the app is running");
+            }
+        })
+        .await
+        .expect("the data arrives");
     }
 
     /// The NFL data admin pages without the app's sign-in around them.
@@ -358,6 +402,13 @@ pub async fn publish_slate(
 ) -> SlateId {
     app.import(players, games).await;
     upload_slate(app, week, games, players).await
+}
+
+/// Publish `live`'s contest while its first game is being played, and return its slate id.
+/// Nothing is scored until the test starts the background tasks.
+pub async fn publish_live_slate(app: &TestApp, live: &LiveWeek, players: &[Player]) -> SlateId {
+    publish_slate(app, live.season_week, &live.scheduled, players).await;
+    publish_slate(app, live.season_week, &live.current, players).await
 }
 
 /// Re-upload after stat seeding: seeding alone does not publish a Snapshot.

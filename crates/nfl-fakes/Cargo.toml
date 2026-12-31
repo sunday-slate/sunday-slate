@@ -12,4 +12,6 @@ csv.workspace = true
 nfl-model = { path = "../nfl-model" }
 serde.workspace = true
 serde_json.workspace = true
+time.workspace = true
+tokio.workspace = true
 wiremock.workspace = true

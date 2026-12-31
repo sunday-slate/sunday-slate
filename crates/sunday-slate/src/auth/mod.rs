@@ -19,7 +19,7 @@ use handlers::{
 pub use middleware::bootstrap;
 
 pub fn router() -> Router<AppState> {
-    let router = Router::new()
+    Router::new()
         .route("/login", get(login).post(handle_login))
         .route("/logout", post(handle_logout))
         .route(
@@ -30,12 +30,5 @@ pub fn router() -> Router<AppState> {
             "/reset-password",
             get(reset_password).post(handle_reset_password),
         )
-        .route("/setup", get(setup).post(handle_setup));
-
-    // Test-only backdoor: establish a session directly from a user id,
-    // bypassing the login form. Compiled out of release binaries.
-    #[cfg(test)]
-    let router = router.route("/__test/login/{user_id}", post(handlers::handle_test_login));
-
-    router
+        .route("/setup", get(setup).post(handle_setup))
 }

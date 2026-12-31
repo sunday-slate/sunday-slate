@@ -95,24 +95,6 @@ fn safe_next(next: Option<String>) -> String {
     crate::web::local_path(next).unwrap_or_else(|| "/".to_string())
 }
 
-/// Test-only: establish a session for `user_id` without the login form.
-/// Routed at `/__test/login/{user_id}` behind `#[cfg(test)]` in `auth::router()`.
-#[cfg(test)]
-pub async fn handle_test_login(
-    axum::extract::Path(user_id): axum::extract::Path<i64>,
-    auth_session: AuthSession<Db>,
-) -> Result<impl IntoResponse, AppError> {
-    use axum_login::AuthnBackend;
-
-    let user = auth_session
-        .backend()
-        .get_user(&user_id)
-        .await?
-        .expect("test login: user not found");
-    auth_session.login(&user).await?;
-    Ok(http::StatusCode::NO_CONTENT)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -334,20 +316,5 @@ mod tests {
             !html.contains(r#"hx-post="/logout""#),
             "login must not show sign out: {html}"
         );
-    }
-
-    #[tokio::test]
-    async fn test_login_route_authenticates_by_user_id() {
-        let app = TestApp::new().await;
-        let gen_user = factories::user(&app.pool, UserOptions::default()).await;
-
-        let resp = app
-            .server
-            .post(&format!("/__test/login/{}", gen_user.user.id))
-            .await;
-
-        resp.assert_status(StatusCode::NO_CONTENT);
-        let cookie = resp.header("set-cookie").to_str().unwrap().to_string();
-        assert!(cookie.contains("id="), "missing session cookie: {cookie}");
     }
 }

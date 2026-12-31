@@ -18,12 +18,6 @@ pub struct Db {
 }
 
 impl Db {
-    /// Runs the crate's migrations against a caller-built test pool.
-    #[cfg(any(feature = "test-support", test))]
-    pub async fn migrate_pool(pool: &SqlitePool) -> Result<(), sqlx::migrate::MigrateError> {
-        MIGRATOR.run(pool).await
-    }
-
     pub async fn open(path: &str) -> anyhow::Result<Self> {
         let base = SqliteConnectOptions::from_str(path)?
             .create_if_missing(true)
@@ -81,49 +75,12 @@ impl Db {
         tx.commit().await.map_err(E::from)?;
         Ok(value)
     }
-
-    /// Test-only constructor: `read` and `write` both alias the same pool.
-    /// The production read/write split and `max_connections=1` write
-    /// serialization do not apply. Tests own their database, so
-    /// serialization is unnecessary.
-    ///
-    /// Tests that need concurrent writes (multiple in-flight `oneshot`
-    /// requests hitting handlers that write) must NOT use this — they
-    /// need a real production-shaped `Db`. No existing tests do that.
-    #[cfg(any(feature = "test-support", test))]
-    pub fn test(pool: SqlitePool) -> Self {
-        Self {
-            read: pool.clone(),
-            write: pool,
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::leagues::store as leagues;
-
-    #[sqlx::test]
-    async fn test_db_test_constructor(pool: SqlitePool) {
-        let db = Db::test(pool.clone());
-        // Both reader and writer pool should serve the same underlying database
-        let mut write_conn = db.write.acquire().await.unwrap();
-        sqlx::query("CREATE TABLE IF NOT EXISTS widgets (id INTEGER PRIMARY KEY)")
-            .execute(&mut *write_conn)
-            .await
-            .unwrap();
-
-        // Read through the reader pool — the table should be visible
-        let mut read_conn = db.reader().acquire().await.unwrap();
-        let tables: Vec<(String,)> =
-            sqlx::query_as("SELECT name FROM sqlite_master WHERE type='table' AND name='widgets'")
-                .fetch_all(&mut *read_conn)
-                .await
-                .unwrap();
-        assert_eq!(tables.len(), 1);
-        assert_eq!(tables[0].0, "widgets");
-    }
 
     #[tokio::test]
     async fn dropping_a_write_rolls_it_back_and_frees_the_connection() {

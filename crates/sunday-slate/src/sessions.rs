@@ -19,14 +19,6 @@ pub async fn layer(config: &Config) -> anyhow::Result<(Layer, SqliteStore)> {
     Ok((layer, store))
 }
 
-/// Build a session layer backed by an in-memory SQLite database, for tests.
-/// The pool below uses a single connection, so the in-memory database lives
-/// exactly as long as the returned `SqliteStore` (i.e. the whole test).
-pub async fn layer_in_memory() -> anyhow::Result<(Layer, SqliteStore)> {
-    let (layer, store) = build_layer("sqlite::memory:").await?;
-    Ok((layer.with_secure(false), store))
-}
-
 async fn build_layer(database_url: &str) -> anyhow::Result<(Layer, SqliteStore)> {
     let options = SqliteConnectOptions::from_str(database_url)?
         .create_if_missing(true)

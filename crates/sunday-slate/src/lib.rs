@@ -10,9 +10,6 @@ mod compression;
 mod config;
 pub mod contests;
 pub mod context;
-#[cfg(any(feature = "test-support", test))]
-pub mod db;
-#[cfg(not(any(feature = "test-support", test)))]
 mod db;
 pub mod draft_entry;
 pub mod entries;

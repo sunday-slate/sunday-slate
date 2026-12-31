@@ -22,7 +22,7 @@ use tokio::task::JoinHandle;
 use crate::scoring::Score;
 use crate::slates::SlateId;
 use crate::snapshot::{BaseSnapshot, Snapshot};
-use crate::{Game, LiveGame, LiveGamePhase, LiveSlate, NflData, PlayerWeekStats, TeamAbbr};
+use crate::{Game, LiveGamePhase, LiveSlate, NflData, PlayerWeekStats, TeamAbbr};
 
 pub use reducer::LiveSlateSnapshot;
 use reducer::SnapshotReducer;
@@ -480,7 +480,7 @@ impl NflData {
     }
 
     /// Start the live slate's state and apply one box score to it,
-    /// as a poll would. For hosts' tests, which have no provider.
+    /// as a poll would. For tests, which have no provider.
     #[doc(hidden)]
     pub fn apply_live_box_score_for_test(&self, snapshot: crate::LiveGameSnapshot) {
         let published = self.snapshot();
@@ -524,12 +524,6 @@ impl NflData {
                 },
             },
         );
-    }
-
-    /// The Tank01 form of a slate game, for hosts' tests that build box scores.
-    #[doc(hidden)]
-    pub fn live_game_for_test(game: &Game) -> Option<LiveGame> {
-        live_game(game)
     }
 }
 
