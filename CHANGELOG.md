@@ -2,38 +2,46 @@
 
 What changed in each release of Sunday Slate, newest first.
 
-## Unreleased
+## 0.4.0 - 2026-12-31
 
 ### Added
 
 - The commissioner can rename the league.
-- Live scores, projected points, injury designations and player pages without a Tank01
-  key.
+- Live scores, injury designations and projected points without a Tank01 key.
+- Snap shares, injury notes and expected team points on player pages without a
+  Tank01 key.
+- Log warnings when ESPN and Sleeper differ on a player's points, or by 5 or more
+  on projected points.
+- Signed Nix binary cache with the newest builds of `main`, for x86-64 Linux.
 
 ### Changed
 
-- The NixOS module uses the flake's own package by default.
-- Live scores come from ESPN, and from Sleeper in the playoffs and when ESPN stops
-  answering. Injury designations come from ESPN. A Tank01 key no longer changes them.
-- Projected points are the average of ESPN's and Sleeper's projections, so they can
-  differ slightly from before.
-- Live projections account for the score of the game and for players who are ruled out
-  during it.
-- A Tank01 key is only used for projected points in the playoffs. A paid plan is no
-  longer needed.
+- Live scores come from ESPN, or from Sleeper in the playoffs and when ESPN stops
+  answering.
+- Injury designations come from ESPN.
+- Projected points are the average of ESPN's and Sleeper's projections.
+- A Tank01 key is only used for projected points in the playoffs, and the free plan
+  is enough.
+- Live projections for quarterbacks, receivers and tight ends account for the score
+  of the game.
+- Live projections stop adding points for a player ruled out during the game.
 - Player pages show expected team points only until kickoff.
-
-### Removed
-
-- The dev feed. The server does not start while `SUNDAY_SLATE_LIVE_DEV_FEED` or
-  `SUNDAY_SLATE_LIVE_DEV_FEED_TICK_MS` is set.
-- `SUNDAY_SLATE_NOW`, which fixed the server's clock. The server does not start
-  while it is set.
+- Player pages show projected points only for weeks in which the player had a salary.
+- The NixOS module uses the flake's own package by default.
+- The `nfl-sync` command was removed.
 
 ### Fixed
 
 - Live projections for defenses account for the points they are expected to allow.
 - Players lose 2 points for a fumble lost on a return, in past contests too.
+- The contest page no longer shows entries as open and live scores together at
+  kickoff.
+
+### Upgrading
+
+- The server does not start while `SUNDAY_SLATE_LIVE_DEV_FEED`,
+  `SUNDAY_SLATE_LIVE_DEV_FEED_TICK_MS` or `SUNDAY_SLATE_NOW` is set, or while
+  `live_dev_feed` or `live_dev_feed_tick_ms` is in `config.toml`.
 
 ## 0.3.0 - 2026-12-26
 
