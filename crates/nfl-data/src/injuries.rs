@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
-use nfl_model::{InjuryReport, ProviderOutcome, ProviderResponse};
-use tank01_data::{InjuryPoller, Tank01Client};
+use nfl_model::InjuryReport;
+use tank01_data::{InjuryPoller, ProviderOutcome, ProviderResponse, Tank01Client};
 use tracing::Instrument;
 
 use crate::NflData;

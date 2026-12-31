@@ -1,13 +1,11 @@
 use std::{borrow::Cow, collections::BTreeMap, time::Instant};
 
-use nfl_model::{
-    LiveGame, LiveGameSnapshot, LiveProviderError, LiveScoreProvider, LiveScoreboard,
-    ProviderOutcome, ProviderResponse, RawBody,
-};
+use nfl_model::{LiveGame, LiveGameSnapshot, LiveScoreboard};
 use reqwest::{Url, header::HeaderMap};
 use serde_json::Value;
 use time::{Date, OffsetDateTime};
 
+use crate::response::{LiveProviderError, ProviderOutcome, ProviderResponse, RawBody};
 use crate::{config::Tank01Config, normalize};
 
 /// Asks box scores for fantasy points and a projected final under FanDuel's
@@ -221,10 +219,8 @@ impl Tank01Client {
             }),
         }
     }
-}
 
-impl LiveScoreProvider for Tank01Client {
-    async fn scoreboard(&self, date: Date) -> ProviderResponse<LiveScoreboard> {
+    pub async fn scoreboard(&self, date: Date) -> ProviderResponse<LiveScoreboard> {
         let date = normalize::compact_date(date);
         let observation = self
             .request("getNFLScoresOnly", &[("gameDate", &date)])
@@ -244,7 +240,7 @@ impl LiveScoreProvider for Tank01Client {
         }
     }
 
-    async fn box_score(
+    pub async fn box_score(
         &self,
         game: &LiveGame,
         play_by_play: bool,
@@ -348,10 +344,8 @@ fn redact_json(value: &mut Value, secret: &str) {
 mod tests {
     use std::time::Duration;
 
-    use nfl_model::{
-        LiveGame, LiveGamePhase, LiveScoreProvider, ProviderOutcome, RawBody, Season, TeamAbbr,
-        Week,
-    };
+    use crate::response::{ProviderOutcome, RawBody};
+    use nfl_model::{LiveGame, LiveGamePhase, Season, TeamAbbr, Week};
     use time::macros::{date, datetime};
     use utils::Secret;
     use wiremock::matchers::{header, method, path, query_param, query_param_is_missing};

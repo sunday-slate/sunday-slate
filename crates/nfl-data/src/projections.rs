@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
-use nfl_model::{NflPlayerId, ProjectionReport, ProviderOutcome, SeasonWeek};
-use tank01_data::{ProjectionPoller, Tank01Client};
+use nfl_model::{NflPlayerId, ProjectionReport, SeasonWeek};
+use tank01_data::{ProjectionPoller, ProviderOutcome, Tank01Client};
 use time::OffsetDateTime;
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;

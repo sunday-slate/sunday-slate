@@ -3,8 +3,7 @@
 use std::future::Future;
 use std::sync::{Arc, Mutex, Weak};
 
-use nfl_model::ProviderResponse;
-use tank01_data::IntervalPoller;
+use tank01_data::{IntervalPoller, ProviderResponse};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 

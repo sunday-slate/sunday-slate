@@ -4,9 +4,9 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use tank01_data::PollEvent;
+use tank01_data::{PollEvent, ProviderOutcome};
 
-use crate::{LiveGame, LiveSlate, ProviderOutcome};
+use crate::{LiveGame, LiveSlate};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FeedTerminal {

@@ -158,9 +158,8 @@ async fn run_feed(
     feed: LiveSlate,
 ) {
     let (sender, mut receiver) = mpsc::channel(256);
-    let poll_interval = client.config().poll_interval;
     let poller = match SlatePoller::new(client, feed.clone(), sender) {
-        Ok(poller) => poller.with_poll_interval(poll_interval),
+        Ok(poller) => poller,
         Err(error) => {
             tracing::warn!(error = ?error, "live feed rejected");
             publisher.fail_feed(slate, &feed);

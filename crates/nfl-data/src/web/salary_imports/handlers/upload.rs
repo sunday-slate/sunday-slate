@@ -17,7 +17,7 @@ pub async fn upload(
     State(state): State<AdminState>,
     mp: Multipart,
 ) -> Result<Response, SalaryAdminError> {
-    let SalaryUpload { season_week, csv } = read_upload(state.config.season, mp).await?;
+    let SalaryUpload { season_week, csv } = read_upload(state.nfl.season(), mp).await?;
     let salaries = salaries::parse_fanduel_csv(&state.nfl.fanduel, season_week, &csv)
         .map_err(|e| SalaryAdminError::BadRequest(e.to_string()))?;
     // Spawned so a dropped request cannot stop an import after its save.
@@ -109,10 +109,8 @@ async fn read_upload(season: Season, mut mp: Multipart) -> Result<SalaryUpload, 
 mod tests {
     use std::collections::HashMap;
 
-    use crate::web::tests::salary_fixture::{
-        admin_slate_id, admin_state, admin_state_in_season, upload_form,
-    };
-    use crate::{DfsPosition, Season};
+    use crate::DfsPosition;
+    use crate::web::tests::salary_fixture::{admin_slate_id, admin_state, upload_form};
     use axum::http::StatusCode;
     use axum_test::multipart::{MultipartForm, Part};
     use nfl_model::{DfsPositionSlotType, NflPlayerId};
@@ -248,7 +246,7 @@ mod tests {
 
     #[tokio::test]
     async fn uploaded_salaries_publish_matched_players_before_the_response() {
-        let state = admin_state_in_season(Season(2025)).await;
+        let state = admin_state().await;
 
         // Josh Allen auto-matches; the two receivers stay unmatched. The
         // handler rebuilds before responding, so no polling is involved.

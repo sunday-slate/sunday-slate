@@ -28,7 +28,7 @@ impl App {
         })?;
         tracing::info!(
             storage_dir = %config.storage_dir.display(),
-            season = config.season,
+            season = config.nfl.season.0,
             "starting"
         );
         let media_dir = config.media_dir();
@@ -42,22 +42,9 @@ impl App {
             .context("opening the session store")?;
 
         let nfl = Arc::new(
-            nfl_data::NflData::connect(nfl_data::NflDataConfig {
-                nflverse_database_url: config.nflverse_database_url(),
-                fanduel_database_url: config.fanduel_database_url(),
-                database_url: config.nfl_data_database_url(),
-                season: nfl_model::Season(config.season),
-                refresh_interval: config.nflverse_sync_interval(),
-                tank01: config
-                    .tank01_api_key
-                    .clone()
-                    .map(nfl_data::Tank01Config::new),
-                espn_api_base: Some(nfl_data::ESPN_API_BASE.into()),
-                now_override: config.now_override,
-                ..Default::default()
-            })
-            .await
-            .context("connecting the NFL data store")?,
+            nfl_data::NflData::connect(config.nfl.clone())
+                .await
+                .context("connecting the NFL data store")?,
         );
         let avatar_runner = Arc::new(crate::avatars::AvatarFetchRunner::new());
 
@@ -207,7 +194,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut config = (*fixture.state.config).clone();
         config.storage_dir = dir.path().join("storage");
-        config.nflverse_sync_interval_secs = 3600;
+        config.nfl = nfl_data::NflDataConfig {
+            refresh_interval: Some(std::time::Duration::from_secs(3600)),
+            ..nfl_data::NflDataConfig::in_dir(&config.storage_dir, config.nfl.season)
+        };
 
         let app = App::build_with_mailer(
             config,
@@ -237,8 +227,7 @@ mod tests {
             nfl_data::admin_router::<()>(
                 Arc::clone(&app.state.nfl),
                 nfl_data::AdminConfig {
-                    season: nfl_data::Season(app.state.config.season),
-                    now_override: app.state.config.now_override,
+                    now_override: app.state.config.nfl.now_override,
                 },
             ),
         );

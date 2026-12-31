@@ -2,7 +2,8 @@
 
 use std::collections::HashMap;
 
-use nfl_model::{LiveProviderError, ProjectedPlayerStats, Season, Week};
+use crate::response::LiveProviderError;
+use nfl_model::{ProjectedPlayerStats, Season, Week};
 use serde_json::{Map, Value};
 use time::Date;
 

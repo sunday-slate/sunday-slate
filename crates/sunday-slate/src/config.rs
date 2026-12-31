@@ -8,6 +8,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use anyhow::{Context, anyhow, bail};
+use nfl_data::{ESPN_API_BASE, NflDataConfig, Season, Tank01Config};
 use serde::Deserialize;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -44,11 +45,8 @@ pub struct Config {
     pub base_url: String,
     pub mail_from: String,
     pub storage_dir: PathBuf,
-    pub tank01_api_key: Option<Secret>,
-    pub nflverse_sync_interval_secs: u64,
-    pub season: u16,
     pub smtp: Option<SmtpConfig>,
-    pub now_override: Option<OffsetDateTime>,
+    pub nfl: NflDataConfig,
 }
 
 /// Non-secret settings as `config.toml` and the environment give them.
@@ -131,6 +129,21 @@ impl Config {
             .map(|value| OffsetDateTime::parse(value, &Rfc3339))
             .transpose()
             .context("SUNDAY_SLATE_NOW")?;
+        let storage_dir = settings.storage_dir.unwrap_or_else(|| "./storage".into());
+        let season = settings
+            .season
+            .map(Season)
+            .unwrap_or_else(|| Season::on(now.unwrap_or_else(OffsetDateTime::now_utc).date()));
+        let nfl = NflDataConfig {
+            refresh_interval: match settings.nflverse_sync_interval_secs.unwrap_or(3600) {
+                0 => None,
+                secs => Some(Duration::from_secs(secs)),
+            },
+            tank01: secret(TANK01_API_KEY)?.map(Tank01Config::new),
+            espn_api_base: Some(ESPN_API_BASE.into()),
+            now_override: now,
+            ..NflDataConfig::in_dir(&storage_dir, season)
+        };
         Ok(Self {
             bind_addr: settings
                 .bind_addr
@@ -142,14 +155,9 @@ impl Config {
                     .unwrap_or("http://localhost:3000"),
             ),
             mail_from,
-            storage_dir: settings.storage_dir.unwrap_or_else(|| "./storage".into()),
-            tank01_api_key: secret(TANK01_API_KEY)?,
-            nflverse_sync_interval_secs: settings.nflverse_sync_interval_secs.unwrap_or(3600),
-            season: settings.season.unwrap_or_else(|| {
-                nfl_model::Season::on(now.unwrap_or_else(OffsetDateTime::now_utc).date()).0
-            }),
+            storage_dir,
             smtp,
-            now_override: now,
+            nfl,
         })
     }
 
@@ -161,18 +169,6 @@ impl Config {
         self.sqlite_url("sunday-slate-sessions.db")
     }
 
-    pub fn nflverse_database_url(&self) -> String {
-        self.sqlite_url(nfl_data::NFLVERSE_CACHE_FILE)
-    }
-
-    pub fn fanduel_database_url(&self) -> String {
-        self.sqlite_url("fanduel-data.db")
-    }
-
-    pub fn nfl_data_database_url(&self) -> String {
-        self.sqlite_url("nfl-data.db")
-    }
-
     pub fn media_dir(&self) -> PathBuf {
         self.storage_dir.join("media")
     }
@@ -182,13 +178,9 @@ impl Config {
     }
 
     pub fn now(&self) -> OffsetDateTime {
-        self.now_override.unwrap_or_else(OffsetDateTime::now_utc)
-    }
-
-    /// Automatic nflverse-sync cadence, or None when disabled.
-    pub fn nflverse_sync_interval(&self) -> Option<Duration> {
-        (self.nflverse_sync_interval_secs > 0)
-            .then(|| Duration::from_secs(self.nflverse_sync_interval_secs))
+        self.nfl
+            .now_override
+            .unwrap_or_else(OffsetDateTime::now_utc)
     }
 }
 
@@ -429,26 +421,23 @@ mod tests {
             "sqlite://./storage/sunday-slate-sessions.db"
         );
         assert_eq!(
-            cfg.nflverse_database_url(),
+            cfg.nfl.nflverse_database_url,
             "sqlite://./storage/nflverse-cache.db"
         );
         assert_eq!(
-            cfg.fanduel_database_url(),
+            cfg.nfl.fanduel_database_url,
             "sqlite://./storage/fanduel-data.db"
         );
-        assert_eq!(
-            cfg.nfl_data_database_url(),
-            "sqlite://./storage/nfl-data.db"
-        );
+        assert_eq!(cfg.nfl.database_url, "sqlite://./storage/nfl-data.db");
         assert_eq!(cfg.media_dir(), Path::new("./storage/media"));
         assert_eq!(
-            cfg.nflverse_sync_interval(),
+            cfg.nfl.refresh_interval,
             Some(std::time::Duration::from_secs(3600))
         );
-        assert_eq!(cfg.season, 2026);
+        assert_eq!(cfg.nfl.season.0, 2026);
         assert_eq!(cfg.now(), datetime!(2026-12-16 12:00 UTC));
         assert!(cfg.smtp.is_none());
-        assert!(cfg.tank01_api_key.is_none());
+        assert!(cfg.nfl.tank01.is_none());
     }
 
     #[test]
@@ -478,14 +467,14 @@ mod tests {
         assert_eq!(cfg.base_url, "https://slate.example.com");
         assert_eq!(cfg.bind_addr, "127.0.0.1:9000");
         assert_eq!(cfg.database_url(), "sqlite:///srv/slate/sunday-slate.db");
-        assert_eq!(cfg.season, 2025);
-        assert_eq!(cfg.nflverse_sync_interval(), None);
+        assert_eq!(cfg.nfl.season.0, 2025);
+        assert_eq!(cfg.nfl.refresh_interval, None);
         let smtp = cfg.smtp.as_ref().unwrap();
         assert_eq!((smtp.host.as_str(), smtp.port), ("smtp.example.com", 465));
         assert_eq!(smtp.password.expose(), "smtp-sentinel");
         assert_eq!(cfg.mail_from, "Sunday Slate <file-user@example.com>");
         assert_eq!(
-            cfg.tank01_api_key.as_ref().unwrap().expose(),
+            cfg.nfl.tank01.as_ref().unwrap().api_key.expose(),
             "tank01-sentinel"
         );
         let debug = format!("{cfg:?}");
@@ -511,7 +500,10 @@ mod tests {
         assert_eq!(cfg.base_url, "https://slate.example.com");
         assert_eq!(cfg.smtp.unwrap().host, "smtp.example.com");
         assert_eq!(cfg.mail_from, "Sunday Slate <slate@example.com>");
-        assert_eq!(cfg.nflverse_sync_interval_secs, 3600);
+        assert_eq!(
+            cfg.nfl.refresh_interval,
+            Some(std::time::Duration::from_secs(3600))
+        );
     }
 
     #[test]
@@ -535,7 +527,7 @@ mod tests {
             &[("SUNDAY_SLATE_TANK01_API_KEY_FILE", path.to_str().unwrap())],
         )
         .unwrap();
-        assert_eq!(cfg.tank01_api_key.unwrap().expose(), "tank01-sentinel");
+        assert_eq!(cfg.nfl.tank01.unwrap().api_key.expose(), "tank01-sentinel");
 
         let err = error(
             None,

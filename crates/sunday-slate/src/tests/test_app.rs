@@ -3,7 +3,8 @@ use crate::{router, sessions, tests::utils};
 use axum::Router;
 use axum_test::multipart::{MultipartForm, Part};
 use nfl_data::{
-    AdminConfig, Game, NflData, Player, Season, SeasonWeek, TeamAbbr, Week, slates::SlateId,
+    AdminConfig, Game, NflData, NflDataConfig, Player, Season, SeasonWeek, TeamAbbr, Week,
+    slates::SlateId,
 };
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -75,11 +76,11 @@ impl TestApp {
             base_url: "http://localhost:3000".to_string(),
             mail_from: "Sunday Slate <no-reply@example.com>".to_string(),
             storage_dir: storage_dir.path().to_path_buf(),
-            tank01_api_key: None,
-            nflverse_sync_interval_secs: 0,
-            season: nfl.season().0,
             smtp: None,
-            now_override,
+            nfl: NflDataConfig {
+                now_override,
+                ..NflDataConfig::in_dir(storage_dir.path(), nfl.season())
+            },
         };
         std::fs::create_dir_all(config.media_dir()).expect("temp media dir");
 
@@ -293,7 +294,6 @@ pub async fn publish_headshot_slate(app: &TestApp, week: u8, players: &[Player])
         nfl_data::admin_router::<()>(
             Arc::clone(&app.nfl),
             AdminConfig {
-                season: Season(2026),
                 now_override: Some(datetime!(2026-09-01 00:00 UTC)),
             },
         ),
@@ -430,7 +430,6 @@ pub async fn upload_slate(
         nfl_data::admin_router::<()>(
             Arc::clone(&app.nfl),
             AdminConfig {
-                season: week.season,
                 now_override: Some(clock),
             },
         ),

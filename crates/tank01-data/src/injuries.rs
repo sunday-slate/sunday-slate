@@ -1,12 +1,10 @@
-use nfl_model::{
-    EspnPlayerId, InjuryDesignation, InjuryEntry, InjuryReport, LiveProviderError, ProviderOutcome,
-    ProviderResponse, TeamAbbr,
-};
+use nfl_model::{EspnPlayerId, InjuryDesignation, InjuryEntry, InjuryReport, TeamAbbr};
 use serde::Deserialize;
 use serde_json::Value;
 use time::Date;
 
 use crate::client::Tank01Client;
+use crate::response::{LiveProviderError, ProviderOutcome, ProviderResponse};
 
 const INJURIES_ENDPOINT: &str = "getNFLInjuriesByDate";
 
@@ -113,7 +111,7 @@ fn map_row(raw: &RawRow) -> Option<InjuryEntry> {
 mod tests {
     use std::time::Duration;
 
-    use nfl_model::LiveProviderError;
+    use crate::response::LiveProviderError;
     use utils::Secret;
 
     use wiremock::matchers::{method, path};

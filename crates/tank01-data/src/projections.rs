@@ -1,11 +1,12 @@
 use nfl_model::{
-    DefenseProjection, EspnPlayerId, LiveProviderError, PlayerProjection, ProjectedDefenseStats,
-    ProjectedPlayerStats, ProjectionReport, ProviderOutcome, ProviderResponse, SeasonWeek,
+    DefenseProjection, EspnPlayerId, PlayerProjection, ProjectedDefenseStats, ProjectedPlayerStats,
+    ProjectionReport, SeasonWeek,
 };
 use serde_json::{Map, Value};
 
 use crate::client::Tank01Client;
 use crate::normalize::{display_value_opt, tank01_team};
+use crate::response::{LiveProviderError, ProviderOutcome, ProviderResponse};
 
 const PROJECTIONS_ENDPOINT: &str = "getNFLProjections";
 

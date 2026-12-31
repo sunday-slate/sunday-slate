@@ -65,9 +65,7 @@ mod tests {
 
     use crate::DfsPosition;
     use crate::store::player_link;
-    use crate::web::tests::salary_fixture::{
-        admin_slate_id, admin_state, admin_state_in_season, upload_form,
-    };
+    use crate::web::tests::salary_fixture::{admin_slate_id, admin_state, upload_form};
     use axum::http::StatusCode;
     use nfl_model::{DfsPositionSlotType, NflPlayerId};
 
@@ -126,10 +124,7 @@ mod tests {
         let overview = crate::web::salary_imports::salary_week_overview(
             &crate::web::AdminState {
                 nfl: std::sync::Arc::clone(&state.nfl),
-                config: crate::web::AdminConfig {
-                    season: crate::Season(2025),
-                    now_override: None,
-                },
+                config: crate::web::AdminConfig { now_override: None },
             },
             crate::SeasonWeek {
                 season: crate::Season(2025),
@@ -179,7 +174,7 @@ mod tests {
 
     #[tokio::test]
     async fn resolving_publishes_the_linked_player_before_the_response() {
-        let state = admin_state_in_season(crate::Season(2025)).await;
+        let state = admin_state().await;
 
         // Upload first: Josh Allen auto-matches and publishes.
         state

@@ -15,37 +15,26 @@ pub(crate) struct AdminFixture {
 }
 
 pub(crate) async fn admin_state() -> AdminFixture {
-    let nfl = Arc::new(NflData::in_memory().await.unwrap());
-    seed_admin_slate(&nfl).await;
-    admin_fixture(nfl, Season(2025))
+    admin_state_with_fanduel("sqlite::memory:").await
 }
 
-/// An admin fixture whose handle is configured for `handle_season`: a build
-/// only publishes the configured season.
-pub(crate) async fn admin_state_in_season(handle_season: Season) -> AdminFixture {
-    admin_state_with_fanduel(handle_season, "sqlite::memory:").await
-}
-
-pub(crate) async fn admin_state_with_fanduel(
-    handle_season: Season,
-    fanduel_database_url: &str,
-) -> AdminFixture {
+pub(crate) async fn admin_state_with_fanduel(fanduel_database_url: &str) -> AdminFixture {
     let nfl = Arc::new(
         NflData::connect(NflDataConfig {
             nflverse_database_url: "sqlite::memory:".into(),
             fanduel_database_url: fanduel_database_url.into(),
             database_url: "sqlite::memory:".into(),
-            season: handle_season,
+            season: Season(2025),
             ..NflDataConfig::default()
         })
         .await
-        .expect("in-memory handle in the requested season"),
+        .expect("in-memory handle"),
     );
     seed_admin_slate(&nfl).await;
-    admin_fixture(nfl, handle_season)
+    admin_fixture(nfl)
 }
 
-/// Both admin fixtures' nflverse seeding: two players, the BUF@NYJ week-1
+/// The admin fixtures' nflverse seeding: two players, the BUF@NYJ week-1
 /// game, and the roster-only receiver, all in 2025. The seeded rows land after
 /// construction, so the slates are reconciled explicitly.
 async fn seed_admin_slate(nfl: &NflData) {
@@ -103,9 +92,8 @@ async fn seed_admin_slate(nfl: &NflData) {
     crate::slates::refresh(nfl).await.unwrap();
 }
 
-pub(crate) fn admin_fixture(nfl: Arc<NflData>, admin_season: Season) -> AdminFixture {
+pub(crate) fn admin_fixture(nfl: Arc<NflData>) -> AdminFixture {
     let config = AdminConfig {
-        season: admin_season,
         now_override: Some(datetime!(2025-10-06 18:00 UTC)),
     };
     let server = TestServer::new(Router::new().nest(

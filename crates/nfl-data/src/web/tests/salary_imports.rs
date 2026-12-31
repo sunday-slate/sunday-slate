@@ -5,12 +5,11 @@ use nfl_model::NflPlayerId;
 
 use super::salary_fixture::{
     AdminFixture, DASHBOARD_CSV, REPRESENTATIVE_CSV, admin_slate_id, admin_state,
-    admin_state_in_season, admin_state_with_fanduel, salary_upload_form, seed_representative_slate,
-    upload_form,
+    admin_state_with_fanduel, salary_upload_form, seed_representative_slate, upload_form,
 };
+use crate::NflData;
 use crate::store::player_link;
 use crate::test::test_support::{execute, poll_until};
-use crate::{NflData, Season};
 
 const UPLOAD: &str = "/nfl-data-admin/salary-imports";
 
@@ -215,7 +214,7 @@ async fn link_applies_globally_without_reimport_and_price_updates_flow_through()
 
 #[tokio::test]
 async fn an_import_dropped_right_after_the_save_still_links_and_publishes() {
-    let state = admin_state_in_season(Season(2025)).await;
+    let state = admin_state().await;
     // Holding the only connection stops the import between its save and its links.
     let held = state.nfl.store.reader().acquire().await.unwrap();
     let request = state.server.post(UPLOAD).multipart(upload_form());
@@ -239,7 +238,7 @@ async fn an_import_dropped_right_after_the_save_still_links_and_publishes() {
 
 #[tokio::test]
 async fn a_link_dropped_right_after_the_save_is_still_published() {
-    let state = admin_state_in_season(Season(2025)).await;
+    let state = admin_state().await;
     import_week(&state).await;
     let held = state.nfl.publication.lock().await;
     drop_once_saved(resolve(&state, 999, "00-roster-only"), async || {
@@ -259,7 +258,7 @@ async fn a_link_dropped_right_after_the_save_is_still_published() {
 
 #[tokio::test]
 async fn failed_linking_is_reported_and_repaired_by_the_same_upload() {
-    let state = admin_state_in_season(Season(2025)).await;
+    let state = admin_state().await;
     refuse_new_links(&state.nfl).await;
 
     let response = state.server.post(UPLOAD).multipart(upload_form()).await;
@@ -303,7 +302,7 @@ async fn a_stored_game_that_left_the_schedule_does_not_disturb_linking() {
 async fn a_failed_save_stores_nothing_and_is_a_server_error() {
     let dir = tempfile::tempdir().unwrap();
     let fanduel_url = format!("sqlite://{}", dir.path().join("fanduel.db").display());
-    let state = admin_state_with_fanduel(Season(2025), &fanduel_url).await;
+    let state = admin_state_with_fanduel(&fanduel_url).await;
     let fanduel = sqlx::SqlitePool::connect(&fanduel_url).await.unwrap();
     sqlx::query(
         "CREATE TRIGGER refuse_defenses BEFORE INSERT ON salaries WHEN NEW.position = 'DST'
@@ -330,7 +329,7 @@ async fn a_failed_save_stores_nothing_and_is_a_server_error() {
 
 #[tokio::test]
 async fn repeating_a_link_is_fine_and_publishes_what_failed_before() {
-    let state = admin_state_in_season(Season(2025)).await;
+    let state = admin_state().await;
     import_week(&state).await;
 
     execute(&state.nfl, "ALTER TABLE slates RENAME TO slates_broken").await;

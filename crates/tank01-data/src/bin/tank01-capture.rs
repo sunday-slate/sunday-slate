@@ -6,10 +6,10 @@ use std::{path::PathBuf, process::ExitCode, time::Duration};
 
 use anyhow::{Context, bail};
 use clap::Parser;
-use nfl_model::{
-    LiveGame, LiveSlate, ProviderOutcome, Season, SeasonWeek, TeamAbbr, Week, to_eastern,
+use nfl_model::{LiveGame, LiveSlate, Season, SeasonWeek, TeamAbbr, Week, to_eastern};
+use tank01_data::{
+    CaptureWriter, PollEvent, ProviderOutcome, SlatePoller, Tank01Client, Tank01Config,
 };
-use tank01_data::{CaptureWriter, PollEvent, SlatePoller, Tank01Client, Tank01Config};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio::sync::mpsc;
 use utils::Secret;
@@ -111,7 +111,9 @@ async fn run(args: Args) -> anyhow::Result<bool> {
     // From the environment only: a command-line key would show in process listings.
     let api_key = std::env::var("SUNDAY_SLATE_TANK01_API_KEY")
         .context("SUNDAY_SLATE_TANK01_API_KEY is not set")?;
-    let client = Tank01Client::new(Tank01Config::new(Secret::new(api_key)))?;
+    let mut config = Tank01Config::new(Secret::new(api_key));
+    config.poll_interval = Duration::from_secs(args.interval_secs);
+    let client = Tank01Client::new(config)?;
     let writer = CaptureWriter::create(&args.out, &slate, args.interval_secs)
         .with_context(|| format!("creating capture folder {}", args.out.display()))?;
 
@@ -121,8 +123,7 @@ async fn run(args: Args) -> anyhow::Result<bool> {
 
     let (sender, mut receiver) = mpsc::channel(256);
     let (forward, forwarded) = mpsc::channel(256);
-    let poller = SlatePoller::new(client, slate, sender)?
-        .with_poll_interval(Duration::from_secs(args.interval_secs));
+    let poller = SlatePoller::new(client, slate, sender)?;
     let writing = tokio::spawn(writer.consume(forwarded));
     let logging = tokio::spawn(async move {
         while let Some(event) = receiver.recv().await {

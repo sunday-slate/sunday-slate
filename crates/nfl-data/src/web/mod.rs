@@ -9,12 +9,11 @@ use std::sync::Arc;
 use axum::Router;
 use time::OffsetDateTime;
 
-use crate::{NflData, Season};
+use crate::NflData;
 
-/// Admin router config: season and optional test clock override.
+/// Admin router config: optional test clock override.
 #[derive(Debug, Clone)]
 pub struct AdminConfig {
-    pub season: Season,
     pub now_override: Option<OffsetDateTime>,
 }
 

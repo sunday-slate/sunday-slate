@@ -43,13 +43,7 @@ async fn server() -> (TestServer, MockServer) {
     (
         TestServer::new(Router::new().nest(
             "/nfl-data-admin",
-            admin_router::<()>(
-                Arc::new(nfl),
-                AdminConfig {
-                    season: Season(2025),
-                    now_override: None,
-                },
-            ),
+            admin_router::<()>(Arc::new(nfl), AdminConfig { now_override: None }),
         )),
         upstream,
     )
@@ -108,13 +102,7 @@ async fn nflverse_setup_errors_are_generic_500_responses() {
         .unwrap();
     let server = TestServer::new(Router::new().nest(
         "/nfl-data-admin",
-        admin_router::<()>(
-            Arc::new(nfl),
-            AdminConfig {
-                season: Season(2025),
-                now_override: None,
-            },
-        ),
+        admin_router::<()>(Arc::new(nfl), AdminConfig { now_override: None }),
     ));
     let fill = server
         .post("/nfl-data-admin/nflverse/fill-missing-espn-ids")
@@ -180,13 +168,7 @@ async fn nflverse_post_and_scheduled_refresh_are_single_flight() {
     );
     let server = TestServer::new(Router::new().nest(
         "/nfl-data-admin",
-        admin_router::<()>(
-            Arc::clone(&nfl),
-            AdminConfig {
-                season: Season(2025),
-                now_override: None,
-            },
-        ),
+        admin_router::<()>(Arc::clone(&nfl), AdminConfig { now_override: None }),
     ));
     nfl.start_background_tasks();
 

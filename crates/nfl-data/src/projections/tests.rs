@@ -380,10 +380,7 @@ mod backfill {
             "/nfl-data-admin",
             crate::web::router::<()>(
                 std::sync::Arc::clone(&nfl),
-                crate::AdminConfig {
-                    season: nfl.season(),
-                    now_override: None,
-                },
+                crate::AdminConfig { now_override: None },
             ),
         ));
 

@@ -282,9 +282,9 @@ mod tests {
 
     use super::*;
     use crate::poll::PollRequest;
+    use crate::response::{ProviderOutcome, ProviderResponse, RawBody};
     use nfl_model::{
-        LiveGame, LiveGamePhase, LiveGameSnapshot, LiveScoreboard, ProviderOutcome,
-        ProviderResponse, RawBody, Season, TeamAbbr, Week,
+        LiveGame, LiveGamePhase, LiveGameSnapshot, LiveScoreboard, Season, TeamAbbr, Week,
     };
     use time::macros::{date, datetime};
 

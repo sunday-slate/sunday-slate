@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use nfl_model::NflPlayerId;
-use tank01_data::PollEvent;
+use tank01_data::{PollEvent, ProviderOutcome, ProviderResponse};
 use time::OffsetDateTime;
 
 use super::identity::{IdentityMatch, IdentityRecord, LiveIdentityIndex, normalize_name};
@@ -14,7 +14,7 @@ use crate::scoring;
 use crate::slates::SlateId;
 use crate::{
     Game, InjuryDesignation, LiveGame, LiveGamePhase, LiveGameSnapshot, LivePlayerStats,
-    LiveTeamStats, PlayerWeekStats, ProviderOutcome, TeamAbbr,
+    LiveTeamStats, PlayerWeekStats, TeamAbbr,
 };
 
 /// How long an in-progress game's last observation stays fresh.
@@ -595,7 +595,7 @@ impl SnapshotReducer {
 
     fn apply_scoreboard(
         &mut self,
-        response: &crate::ProviderResponse<crate::LiveScoreboard>,
+        response: &ProviderResponse<crate::LiveScoreboard>,
         feed_games: &[LiveGame],
     ) {
         match &response.outcome {
@@ -636,11 +636,7 @@ impl SnapshotReducer {
         }
     }
 
-    fn apply_box_score(
-        &mut self,
-        game: &LiveGame,
-        response: &crate::ProviderResponse<LiveGameSnapshot>,
-    ) {
+    fn apply_box_score(&mut self, game: &LiveGame, response: &ProviderResponse<LiveGameSnapshot>) {
         match &response.outcome {
             ProviderOutcome::Value(snapshot) => {
                 let adapted_players = snapshot.players.as_ref().map(|players| {
