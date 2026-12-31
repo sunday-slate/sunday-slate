@@ -2,10 +2,9 @@
 
 use time::{Date, Month, OffsetDateTime, Time, UtcOffset, Weekday};
 
-use nfl_model::nfl_week_monday;
+use nfl_model::{Game, SeasonWeek, nfl_week_monday};
 
 use crate::slates::{SlateId, SlateProposal, spans_multiple_days};
-use crate::{Game, SeasonWeek};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Rule {
@@ -159,7 +158,7 @@ mod tests {
 
     use super::{opening_monday, proposals};
     use crate::slates::{SlateId, SlateProposal};
-    use crate::{Game, Season, SeasonWeek, Week};
+    use nfl_model::{Game, Season, SeasonWeek, Week};
 
     fn game(id: &str, season: u16, week: u8, kickoff: Option<OffsetDateTime>) -> Game {
         Game {

@@ -18,13 +18,11 @@ use crate::slates::{self, Slate, SlateId, SlateStatus};
 use crate::store::player_link::{self, PlayerLink};
 use crate::test::factories::{buf_player_stats, player_stats, team_stats};
 use crate::test::test_support::TestNfl;
-use crate::{
-    Game, NflData, NflDataConfig, Player, PlayerWeekStats, Season, SeasonWeek, TeamAbbr,
-    TeamWeekStats, Week,
-};
+use crate::{NflData, NflDataConfig};
 use nfl_model::{
-    DfsPosition, DfsPositionSlotType, EspnPlayerId, InjuryDesignation, InjuryEntry, InjuryReport,
-    NflPlayerId, PlayerOrDefenseId,
+    DfsPosition, DfsPositionSlotType, EspnPlayerId, Game, InjuryDesignation, InjuryEntry,
+    InjuryReport, NflPlayerId, Player, PlayerOrDefenseId, PlayerWeekStats, Season, SeasonWeek,
+    TeamAbbr, TeamWeekStats, Week,
 };
 
 const SEASON: Season = Season(2026);

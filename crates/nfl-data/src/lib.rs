@@ -23,6 +23,7 @@ mod web;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use nfl_model::Season;
 use nflverse_data::{NflverseData, SyncEvent};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -35,14 +36,6 @@ pub use identity::PlayerIdentity;
 pub use live::{
     Coverage, GAME_REGULATION_MINUTES, GameClock, LiveSlateSnapshot, PickScore, ScoreSource,
     ScoreStatus, SlateScores,
-};
-pub use nfl_model::live::{
-    EspnPlayerId, InjuryDesignation, InjuryEntry, LiveGame, LiveGamePhase, LiveGameSnapshot,
-    LivePlayerStats, LiveScoreboard, LiveSlate, LiveTeamStats,
-};
-pub use nfl_model::{
-    DfsPosition, Game, Player, PlayerWeekStats, Season, SeasonType, SeasonWeek, TeamAbbr,
-    TeamWeekStats, Week, WeeklyRosterEntry, eastern_offset, to_eastern,
 };
 pub use player_insights::{Appearance, PlayerInsights};
 pub(crate) use salaries::SalaryWeekOverview;

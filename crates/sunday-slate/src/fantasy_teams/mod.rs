@@ -11,7 +11,7 @@ use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, post};
 
-pub use extract::{CurrentTeam, MaybeTeam, NoTeam, OwnedTeam, TeamCreator, team_creation_target};
+pub use extract::{CurrentTeam, MaybeTeam, OwnedTeam, TeamCreator, team_creation_target};
 pub use model::{FantasyTeam, FantasyTeamId, LeagueTeam, monogram};
 
 pub fn router() -> Router<AppState> {

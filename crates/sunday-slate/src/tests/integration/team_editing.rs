@@ -1,5 +1,5 @@
 use crate::fantasy_teams::FantasyTeam;
-use crate::fantasy_teams::store::{logo_media_id, team_for_user};
+use crate::fantasy_teams::store::logo_media_id;
 use crate::media::MediaId;
 use crate::tests::factories::{self, LeagueOptions, TeamOptions, UserOptions};
 use crate::tests::test_app::TestApp;
@@ -10,11 +10,11 @@ use sqlx::SqlitePool;
 
 /// The stored `(name, owner_name)` of `team`.
 async fn stored_names(pool: &SqlitePool, team: &FantasyTeam) -> (String, String) {
-    let stored = team_for_user(pool, team.league_id, team.user_id)
+    sqlx::query_as("SELECT name, owner_name FROM fantasy_teams WHERE id = ?1")
+        .bind(team.id)
+        .fetch_one(pool)
         .await
         .expect("team row")
-        .expect("team exists");
-    (stored.name, stored.owner_name)
 }
 
 async fn stored_logo(pool: &SqlitePool, team_id: i64) -> Option<MediaId> {

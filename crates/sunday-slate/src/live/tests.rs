@@ -1,5 +1,6 @@
 use nfl_data::scoring::Score;
-use nfl_data::{GameClock, LiveGamePhase, PickScore, ScoreSource};
+use nfl_data::{GameClock, PickScore, ScoreSource};
+use nfl_model::LiveGamePhase;
 
 use super::*;
 

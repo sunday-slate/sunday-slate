@@ -11,7 +11,8 @@ use crate::slates::{self, Slate, SlateId};
 use crate::snapshot::BaseSnapshot;
 use crate::store;
 use crate::store::player_link;
-use crate::{NflData, NflDataError, Season};
+use crate::{NflData, NflDataError};
+use nfl_model::Season;
 
 /// Identity fallback can read weekly rosters from any season.
 fn update_is_relevant(update: &nflverse_data::AssetUpdate, season: Season) -> bool {

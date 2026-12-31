@@ -95,11 +95,10 @@ mod tests {
 
     use axum::{Router, http::StatusCode};
     use axum_test::TestServer;
-    use nfl_model::Player;
+    use nfl_model::{Player, Season};
     use time::macros::datetime;
 
     use crate::{
-        Season,
         store::player_link::{self, PlayerLink},
         test::{factories::game_at, test_support::TestNfl},
     };

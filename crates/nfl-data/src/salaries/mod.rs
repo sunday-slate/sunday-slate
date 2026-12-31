@@ -10,8 +10,9 @@ use std::collections::{BTreeSet, HashMap};
 
 use crate::salaries::matcher::{PlayerIndex, RosterIndex};
 use crate::store::{PlayerLink, player_link};
-use crate::{NflData, NflDataError, SeasonWeek, TeamAbbr};
+use crate::{NflData, NflDataError};
 use fanduel_data::{FanduelData, SalariedPlayer};
+use nfl_model::{SeasonWeek, TeamAbbr};
 
 /// One stored contest week and the source player IDs still needing a crosswalk.
 pub(crate) struct SalaryWeekOverview {

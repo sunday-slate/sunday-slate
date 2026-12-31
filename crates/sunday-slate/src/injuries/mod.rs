@@ -1,4 +1,4 @@
-use nfl_data::InjuryDesignation;
+use nfl_model::InjuryDesignation;
 
 pub struct InjuryChip {
     pub code: &'static str,

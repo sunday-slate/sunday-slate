@@ -93,14 +93,16 @@ impl NflData {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nfl_model::{EspnPlayerId, InjuryDesignation, InjuryEntry};
+    use nfl_model::{
+        EspnPlayerId, Game, InjuryDesignation, InjuryEntry, NflPlayerId, Player, Season,
+        SeasonWeek, TeamAbbr, Week,
+    };
     use time::macros::datetime;
 
+    use crate::NflData;
     use crate::salaries;
     use crate::store::player_link::{self, PlayerLink};
     use crate::test::test_support::TestNfl;
-    use crate::{Game, NflData, Player, Season, SeasonWeek, TeamAbbr, Week};
-    use nfl_model::NflPlayerId;
 
     const SEASON: Season = Season(2026);
     const WEEK: u8 = 5;

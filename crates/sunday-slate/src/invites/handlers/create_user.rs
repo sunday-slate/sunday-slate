@@ -1,8 +1,8 @@
 use crate::auth::password;
 use crate::auth::password::Password;
 use crate::invites::extract::NewInvitee;
-use crate::web::{FormErrors, form_response, redirect};
-use crate::{AppError, AppState, Db, form_view};
+use crate::web::{FormErrors, form_response, form_view, redirect};
+use crate::{AppError, AppState, Db};
 use askama::Template;
 use axum::Form;
 use axum::extract::State;

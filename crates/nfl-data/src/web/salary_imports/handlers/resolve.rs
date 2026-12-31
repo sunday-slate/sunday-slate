@@ -63,11 +63,10 @@ pub async fn resolve(
 mod tests {
     use std::collections::HashMap;
 
-    use crate::DfsPosition;
     use crate::store::player_link;
     use crate::web::tests::salary_fixture::{admin_slate_id, admin_state, upload_form};
     use axum::http::StatusCode;
-    use nfl_model::{DfsPositionSlotType, NflPlayerId};
+    use nfl_model::{DfsPosition, DfsPositionSlotType, NflPlayerId};
 
     #[tokio::test]
     async fn resolve_rejects_unknown_players() {
@@ -125,9 +124,9 @@ mod tests {
             &crate::web::AdminState {
                 nfl: std::sync::Arc::clone(&state.nfl),
             },
-            crate::SeasonWeek {
-                season: crate::Season(2025),
-                week: crate::Week(1),
+            nfl_model::SeasonWeek {
+                season: nfl_model::Season(2025),
+                week: nfl_model::Week(1),
             },
         )
         .await

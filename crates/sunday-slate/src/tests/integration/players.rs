@@ -2,8 +2,8 @@
 //! button, and the links that reach it from lineups and live player cards.
 
 use nfl_data::slates::SlateId;
-use nfl_data::{Game, Player, PlayerWeekStats, Season, SeasonWeek, TeamAbbr, TeamWeekStats, Week};
 use nfl_fakes::LiveWeek;
+use nfl_model::{Game, Player, PlayerWeekStats, Season, SeasonWeek, TeamAbbr, TeamWeekStats, Week};
 use time::OffsetDateTime;
 use time::macros::datetime;
 

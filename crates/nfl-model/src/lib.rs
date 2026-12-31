@@ -1,10 +1,10 @@
 //! Shared NFL records, live-game records, and Eastern-time helpers.
 
-pub mod eastern;
-pub mod live;
+mod eastern;
+mod live;
 mod model;
 mod models;
-pub mod projection;
+mod projection;
 
 pub use eastern::{eastern_offset, nfl_week_monday, to_eastern};
 pub use live::{

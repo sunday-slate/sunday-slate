@@ -57,7 +57,7 @@ async fn internal_sync_keeps_upstream_configuration_and_partial_failure_coverage
         ))
         .mount(&server)
         .await;
-    let nfl = TestNfl::new_with(crate::Season(2025), |config| {
+    let nfl = TestNfl::new_with(nfl_model::Season(2025), |config| {
         config.github_api_base = server.uri();
     })
     .await;
@@ -73,14 +73,14 @@ async fn internal_sync_keeps_upstream_configuration_and_partial_failure_coverage
             .all(|row| matches!(row.status, nflverse_data::DatasetStatus::Failed(_)))
     );
     assert_eq!(
-        crate::nflverse::games(&nfl.nflverse, crate::Season(2025))
+        crate::nflverse::games(&nfl.nflverse, nfl_model::Season(2025))
             .await
             .unwrap()
             .len(),
         1
     );
     assert!(
-        crate::nflverse::games(&nfl.nflverse, crate::Season(2024))
+        crate::nflverse::games(&nfl.nflverse, nfl_model::Season(2024))
             .await
             .unwrap()
             .is_empty()

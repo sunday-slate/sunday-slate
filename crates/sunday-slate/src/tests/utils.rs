@@ -6,6 +6,7 @@ use sqlx::SqlitePool;
 
 use crate::Db;
 use crate::mail::Mailer;
+use crate::tests::TestApp;
 use axum_test::multipart::{MultipartForm, Part};
 use image::{DynamicImage, ImageFormat, RgbImage};
 use std::io::Cursor;
@@ -37,6 +38,20 @@ pub async fn wait_for_mail(mailer: &Mailer) -> Vec<crate::mail::OutgoingEmail> {
         emails = mailer.all();
     }
     emails
+}
+
+/// The admin page for player images once its background fetch has reported, or whatever it shows
+/// after two seconds.
+pub async fn wait_for_avatar_report(app: &TestApp) -> String {
+    let mut page = app.get("/admin/avatars").await.text();
+    for _ in 0..200 {
+        if page.contains("Last fetch completed") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        page = app.get("/admin/avatars").await.text();
+    }
+    page
 }
 
 /// A value as it appears in rendered HTML.

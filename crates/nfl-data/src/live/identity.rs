@@ -3,9 +3,9 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use nfl_model::NflPlayerId;
+use nfl_model::{EspnPlayerId, NflPlayerId, Player, SeasonWeek, TeamAbbr, WeeklyRosterEntry};
 
-use crate::{EspnPlayerId, NflData, NflDataError, Player, SeasonWeek, TeamAbbr, WeeklyRosterEntry};
+use crate::{NflData, NflDataError};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum IdentityMatch {
@@ -224,7 +224,7 @@ mod tests {
     use super::*;
     use crate::test::factories::game_at;
     use crate::test::test_support::TestNfl;
-    use crate::{Season, Week};
+    use nfl_model::{Season, Week};
 
     fn player(gsis: &str, espn: Option<&str>, name: &str, team: &str, position: &str) -> Player {
         Player {

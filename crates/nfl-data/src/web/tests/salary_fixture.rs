@@ -5,9 +5,10 @@ use axum_test::TestServer;
 use axum_test::multipart::{MultipartForm, Part};
 use time::macros::datetime;
 
+use crate::NflData;
 use crate::store::player_link;
 use crate::test::test_support::TestNfl;
-use crate::{Game, NflData, Player, Season, SeasonWeek, Week};
+use nfl_model::{Game, Player, Season, SeasonWeek, Week};
 
 pub(crate) struct AdminFixture {
     pub(crate) server: TestServer,
@@ -20,7 +21,7 @@ pub(crate) async fn admin_state() -> AdminFixture {
     let nfl = TestNfl::new(Season(2025)).await;
     nfl.import(
         &[
-            crate::Player {
+            Player {
                 gsis_id: "00-1".into(),
                 espn_id: Some("3918298".into()),
                 full_name: "Josh Allen".into(),
@@ -30,7 +31,7 @@ pub(crate) async fn admin_state() -> AdminFixture {
                 latest_team: Some("BUF".parse().unwrap()),
                 headshot_url: None,
             },
-            crate::Player {
+            Player {
                 gsis_id: "00-avery".into(),
                 espn_id: Some("1111111".into()),
                 full_name: "Avery Smith".into(),
@@ -41,11 +42,11 @@ pub(crate) async fn admin_state() -> AdminFixture {
                 headshot_url: None,
             },
         ],
-        &[crate::Game {
+        &[Game {
             game_id: "2025_01_BUF_NYJ".into(),
-            season_week: crate::SeasonWeek {
+            season_week: SeasonWeek {
                 season: Season(2025),
-                week: crate::Week(1),
+                week: Week(1),
             },
             // Sunday 1pm Eastern: slate proposals cover only the Sunday
             // noon–6pm Eastern window.
@@ -57,8 +58,8 @@ pub(crate) async fn admin_state() -> AdminFixture {
         }],
     )
     .await;
-    nfl.import_rosters(&[crate::WeeklyRosterEntry {
-        season_week: crate::SeasonWeek::new(Season(2025), crate::Week(1)).unwrap(),
+    nfl.import_rosters(&[nfl_model::WeeklyRosterEntry {
+        season_week: SeasonWeek::new(Season(2025), Week(1)).unwrap(),
         team: "BUF".parse().unwrap(),
         gsis_id: Some("00-roster-only".into()),
         espn_id: None,
@@ -82,7 +83,7 @@ pub(crate) fn admin_server(nfl: Arc<NflData>) -> TestServer {
 pub(crate) fn admin_slate_id() -> crate::slates::SlateId {
     crate::slates::SlateId(
         i64::from(
-            crate::SeasonWeek {
+            SeasonWeek {
                 season: Season(2025),
                 week: Week(1),
             }
@@ -242,17 +243,17 @@ async fn dashboard_lists_source_counts_and_resolves_roster_only_players_directly
 async fn dashboard_and_week_routes_cover_only_the_configured_season() {
     let state = admin_state().await;
     for season_week in [
-        crate::SeasonWeek {
+        SeasonWeek {
             season: Season(2025),
-            week: crate::Week(1),
+            week: Week(1),
         },
-        crate::SeasonWeek {
+        SeasonWeek {
             season: Season(2025),
-            week: crate::Week(21),
+            week: Week(21),
         },
-        crate::SeasonWeek {
+        SeasonWeek {
             season: Season(2026),
-            week: crate::Week(1),
+            week: Week(1),
         },
     ] {
         let salaries = crate::salaries::parse_fanduel_csv(
@@ -301,7 +302,7 @@ async fn dashboard_form_suggests_the_next_contest_week() {
         .nfl
         .import(
             &[],
-            &[crate::Game {
+            &[Game {
                 kickoff: Some(datetime!(2098-10-12 17:00 UTC)),
                 ..game("upcoming", 6, "BUF", "NYJ")
             }],

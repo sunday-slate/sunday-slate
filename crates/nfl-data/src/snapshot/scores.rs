@@ -4,14 +4,13 @@
 use std::ops::Deref;
 use std::sync::Arc;
 
-use nfl_model::{NflPlayerId, PlayerOrDefenseId};
+use nfl_model::{Game, NflPlayerId, PlayerOrDefenseId, TeamAbbr};
 use time::OffsetDateTime;
 
 use super::BaseSnapshot;
 use crate::live::{Coverage, LiveSlateSnapshot, PickScore, ScoreSource, ScoreStatus, SlateScores};
 use crate::salaried_players::WeeklyStats;
 use crate::slates::SlateId;
-use crate::{Game, TeamAbbr};
 
 /// One consistent view of NFL data: `base` and the live state for its current
 /// slate always come from the same publication.

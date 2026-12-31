@@ -2,10 +2,10 @@ use std::collections::HashMap;
 
 use sqlx::SqlitePool;
 
-use crate::error::NflDataError;
-use crate::model::{Season, SeasonWeek, TeamAbbr, Week, WeeklyRosterEntry};
+use crate::error::NflverseDataError;
 use crate::store::Store;
 use crate::store::sync_state::{self, SyncedAsset};
+use nfl_model::{Season, SeasonWeek, TeamAbbr, Week, WeeklyRosterEntry};
 
 /// One `weekly_roster_entries` row exactly as stored: the identity is
 /// decomposed into its columns. The domain type carries a single
@@ -45,7 +45,7 @@ pub(crate) async fn replace(
     asset: &SyncedAsset<'_>,
     season: Season,
     entries: &[WeeklyRosterEntry],
-) -> Result<u64, NflDataError> {
+) -> Result<u64, NflverseDataError> {
     for e in entries {
         debug_assert_eq!(
             e.season_week.season, season,
@@ -85,7 +85,7 @@ pub(crate) async fn for_team_week(
     pool: &SqlitePool,
     season_week: SeasonWeek,
     team: &TeamAbbr,
-) -> Result<Vec<WeeklyRosterEntry>, NflDataError> {
+) -> Result<Vec<WeeklyRosterEntry>, NflverseDataError> {
     let rows = sqlx::query_as!(
         Row,
         r#"SELECT
@@ -110,7 +110,7 @@ pub(crate) async fn for_team_week(
     rows.into_iter()
         .map(WeeklyRosterEntry::try_from)
         .collect::<Result<Vec<_>, _>>()
-        .map_err(NflDataError::from)
+        .map_err(NflverseDataError::from)
 }
 
 /// The most recent roster entry for one player, or None. Used to name a player
@@ -118,7 +118,7 @@ pub(crate) async fn for_team_week(
 pub(crate) async fn by_gsis(
     pool: &SqlitePool,
     gsis_id: &str,
-) -> Result<Option<WeeklyRosterEntry>, NflDataError> {
+) -> Result<Option<WeeklyRosterEntry>, NflverseDataError> {
     let row = sqlx::query_as!(
         Row,
         r#"SELECT
@@ -141,7 +141,7 @@ pub(crate) async fn by_gsis(
 
     row.map(WeeklyRosterEntry::try_from)
         .transpose()
-        .map_err(NflDataError::from)
+        .map_err(NflverseDataError::from)
 }
 
 /// The team one player was rostered on in each week of a season.
@@ -149,7 +149,7 @@ pub(crate) async fn season_teams(
     pool: &SqlitePool,
     gsis_id: &str,
     season: Season,
-) -> Result<HashMap<Week, TeamAbbr>, NflDataError> {
+) -> Result<HashMap<Week, TeamAbbr>, NflverseDataError> {
     let rows = sqlx::query!(
         r#"SELECT week AS "week: Week", team AS "team: TeamAbbr"
            FROM weekly_roster_entries
@@ -426,7 +426,7 @@ mod tests {
 
         let err = by_gsis(store.reader(), "00-0000001").await;
         assert!(
-            matches!(err, Err(NflDataError::Db(sqlx::Error::Decode(_)))),
+            matches!(err, Err(NflverseDataError::Db(sqlx::Error::Decode(_)))),
             "{err:?}"
         );
     }

@@ -1,43 +1,13 @@
-use std::fmt;
-use std::str::FromStr;
 use std::sync::LazyLock;
 
 use uuid::Uuid;
 
 use super::password;
 use super::store;
+use crate::link_token::LinkToken;
 use crate::mail::Mailer;
 use crate::users::store as users;
 use crate::{AppError, Db};
-
-/// A password-reset token in URL form: `"{id}.{secret}"`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResetToken {
-    pub id: i64,
-    pub secret: String,
-}
-
-impl fmt::Display for ResetToken {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}.{}", self.id, self.secret)
-    }
-}
-
-impl FromStr for ResetToken {
-    type Err = ();
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let (id, secret) = s.split_once('.').ok_or(())?;
-        let id: i64 = id.parse().map_err(|_| ())?;
-        if secret.is_empty() {
-            return Err(());
-        }
-        Ok(ResetToken {
-            id,
-            secret: secret.to_string(),
-        })
-    }
-}
 
 pub struct VerifiedToken {
     pub token_id: i64,
@@ -66,7 +36,7 @@ pub async fn send_reset_email(
             store::insert_token(conn, user.id, &token_hash).await
         })
         .await?;
-    let token = ResetToken { id, secret };
+    let token = LinkToken { id, secret };
 
     let reset_link = format!("{base_url}/reset-password?token={token}");
     let email = crate::mail::render::password_reset_email(
@@ -83,7 +53,7 @@ pub async fn send_reset_email(
 static DUMMY_HASH: LazyLock<String> = LazyLock::new(|| password::hash("dummy"));
 
 pub async fn verify(db: &Db, raw: &str) -> Result<Option<VerifiedToken>, AppError> {
-    let parsed = raw.parse::<ResetToken>().ok();
+    let parsed = raw.parse::<LinkToken>().ok();
     let row = match &parsed {
         Some(token) => store::find_active_token(db.reader(), token.id).await?,
         None => None,
@@ -228,30 +198,5 @@ mod tests {
             .await
             .expect("token count");
         assert_eq!(token_count, 1, "token is committed before the failing send");
-    }
-
-    #[test]
-    fn display_then_parse_roundtrips() {
-        let token = ResetToken {
-            id: 42,
-            secret: "3f9a-c1".to_string(),
-        };
-        let parsed: ResetToken = token.to_string().parse().expect("roundtrip");
-        assert_eq!(parsed, token);
-    }
-
-    #[test]
-    fn parse_rejects_missing_dot() {
-        assert!("nodothere".parse::<ResetToken>().is_err());
-    }
-
-    #[test]
-    fn parse_rejects_non_numeric_id() {
-        assert!("abc.secret".parse::<ResetToken>().is_err());
-    }
-
-    #[test]
-    fn parse_rejects_empty_secret() {
-        assert!("42.".parse::<ResetToken>().is_err());
     }
 }

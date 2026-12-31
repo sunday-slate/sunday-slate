@@ -1,5 +1,5 @@
 use crate::chrome::{Chrome, Tab};
-use crate::contests::service as contests_service;
+use crate::contests::load::official_contest_weeks;
 use crate::draft_entry::store as draft_entry_store;
 use crate::entries::store as entries_store;
 use crate::fantasy_teams::contest_entries::{SeasonView, season_view};
@@ -12,8 +12,8 @@ use crate::leagues::CurrentLeague;
 use crate::media::{self, Media};
 use crate::scoring::service as scoring_service;
 use crate::validation::{normalize_name, valid_name_chars};
-use crate::web::{FormErrors, FormInput, Valid, redirect};
-use crate::{AppError, AppState, form_view};
+use crate::web::{FormErrors, FormInput, Valid, form_view, redirect};
+use crate::{AppError, AppState};
 use askama::Template;
 use axum::body::Bytes;
 use axum::extract::multipart::MultipartError;
@@ -313,7 +313,7 @@ pub async fn show(
     // Officially-decided contests only; `score_entries` narrows them to this
     // team's entries. A live contest stays out: the open-contests section
     // above owns the live row.
-    let results = contests_service::official_contest_weeks(&state, now).await?;
+    let results = official_contest_weeks(&state, now).await?;
     let scores = scoring_service::score_entries(&team.entries, &results.snapshot, &results.slates);
 
     let scored = scores

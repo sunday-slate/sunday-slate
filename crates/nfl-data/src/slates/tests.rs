@@ -1,11 +1,12 @@
 use time::OffsetDateTime;
 use time::macros::datetime;
 
+use crate::NflData;
 use crate::slates;
 use crate::slates::{Slate, SlateId};
 use crate::store;
 use crate::test::test_support::TestNfl;
-use crate::{Game, NflData, Season, SeasonWeek, Week};
+use nfl_model::{Game, Season, SeasonWeek, Week};
 
 const BEFORE: OffsetDateTime = datetime!(2025-11-24 04:59:59 UTC);
 const MONDAY: OffsetDateTime = datetime!(2025-11-24 05:00 UTC);

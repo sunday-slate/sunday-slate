@@ -2,9 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nfl_model::{DfsPosition, NflPlayerId};
+use nfl_model::{DfsPosition, Game, NflPlayerId, PlayerWeekStats, SeasonWeek, TeamAbbr, Week};
 
-use crate::{Game, NflData, NflDataError, PlayerWeekStats, SeasonWeek, TeamAbbr, Week};
+use crate::{NflData, NflDataError};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct PositionRanks {
@@ -101,7 +101,7 @@ fn above(a: f64, b: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Season;
+    use nfl_model::Season;
 
     fn row(id: &str, week: u8, opponent: TeamAbbr, yards: i32) -> PlayerWeekStats {
         PlayerWeekStats {

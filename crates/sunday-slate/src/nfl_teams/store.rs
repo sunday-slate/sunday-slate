@@ -1,18 +1,16 @@
 use std::collections::HashMap;
 
+use nfl_model::TeamAbbr;
 use sqlx::Sqlite;
 
 use crate::media::{Media, MediaId, store as media_store};
-use crate::nfl_teams::model::NflTeam;
 
-pub async fn missing_logos<'e, E>(ex: E) -> Result<Vec<NflTeam>, sqlx::Error>
+pub async fn missing_logos<'e, E>(ex: E) -> Result<Vec<TeamAbbr>, sqlx::Error>
 where
     E: sqlx::Executor<'e, Database = Sqlite>,
 {
-    sqlx::query_as!(
-        NflTeam,
-        r#"SELECT abbr AS "abbr!: String",
-                  logo_media_id AS "logo_media_id?: MediaId"
+    sqlx::query_scalar!(
+        r#"SELECT abbr AS "abbr!: TeamAbbr"
            FROM nfl_teams
            WHERE logo_media_id IS NULL
            ORDER BY abbr"#,
@@ -23,7 +21,7 @@ where
 
 pub async fn set_logo_media_id<'e, E>(
     ex: E,
-    abbr: &str,
+    team: TeamAbbr,
     media_id: MediaId,
 ) -> Result<(), sqlx::Error>
 where
@@ -31,7 +29,7 @@ where
 {
     sqlx::query!(
         "UPDATE nfl_teams SET logo_media_id = ?2 WHERE abbr = ?1",
-        abbr,
+        team,
         media_id,
     )
     .execute(ex)
@@ -88,12 +86,12 @@ mod tests {
         let media_id = media_store::insert(&pool, "kc-logo.png", "image/png", 8, 128, 128)
             .await
             .expect("media");
-        set_logo_media_id(&pool, "KC", media_id)
+        set_logo_media_id(&pool, TeamAbbr::KC, media_id)
             .await
             .expect("link logo");
         let missing = missing_logos(&pool).await.expect("missing");
         assert_eq!(missing.len(), 31);
-        assert!(!missing.iter().any(|team| team.abbr == "KC"));
+        assert!(!missing.contains(&TeamAbbr::KC));
 
         let logos = logos_for(&pool, &["KC", "BUF", "UNKNOWN"])
             .await

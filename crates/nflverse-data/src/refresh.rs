@@ -220,7 +220,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let nflverse = NflverseData::connect(NflverseDataConfig {
             database_url: format!("sqlite://{}/cache.db", dir.path().display()),
-            season: crate::Season(2025),
+            season: nfl_model::Season(2025),
             github_api_base,
         })
         .await
@@ -394,7 +394,7 @@ mod tests {
         let open = async |server: &MockServer| {
             NflverseData::connect(NflverseDataConfig {
                 database_url: format!("sqlite://{}/cache.db", dir.path().display()),
-                season: crate::Season(2025),
+                season: nfl_model::Season(2025),
                 github_api_base: server.uri(),
             })
             .await

@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT abbr AS \"abbr!: TeamAbbr\"\n           FROM nfl_teams\n           WHERE logo_media_id IS NULL\n           ORDER BY abbr",
+  "describe": {
+    "columns": [
+      {
+        "name": "abbr!: TeamAbbr",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "nfl_teams",
+            "name": "abbr"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "d410420b48318169aba11e04060cf58413684e0503cbbc6787440f2a8183ba9b"
+}

@@ -2,7 +2,7 @@
 //! test harness.
 
 use axum::http::StatusCode;
-use nfl_data::{Game, PlayerWeekStats, Season, SeasonWeek, TeamAbbr, Week};
+use nfl_model::{Game, PlayerWeekStats, Season, SeasonWeek, TeamAbbr, Week};
 use time::macros::datetime;
 
 use crate::tests::factories::{self, TeamOptions};
@@ -72,7 +72,7 @@ async fn players_tab_orders_official_scores_and_filters_by_position() {
         opponent: Some(TeamAbbr::BUF),
         ..factories::rb_stats(gsis, 1, yards)
     };
-    let defense = |team, opponent| nfl_data::TeamWeekStats {
+    let defense = |team, opponent| nfl_model::TeamWeekStats {
         season_week: WEEK,
         game_id: "2026_01_BUF_KC".into(),
         ..factories::scoreless_defense_stats(team, opponent, 1)
@@ -101,7 +101,7 @@ async fn players_tab_orders_official_scores_and_filters_by_position() {
         ],
         &[
             defense("BUF", "KC"),
-            nfl_data::TeamWeekStats {
+            nfl_model::TeamWeekStats {
                 sacks: 3,
                 ..defense("KC", "BUF")
             },

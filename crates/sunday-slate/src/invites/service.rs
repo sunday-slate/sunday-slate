@@ -1,9 +1,10 @@
 use uuid::Uuid;
 
 use crate::auth::password;
-use crate::invites::model::{InviteLink, InviteToken};
+use crate::invites::model::InviteLink;
 use crate::invites::store;
 use crate::leagues::League;
+use crate::link_token::LinkToken;
 use crate::mail::Mailer;
 use crate::{AppError, Db};
 
@@ -17,7 +18,7 @@ fn mint_secret() -> (String, String) {
 }
 
 /// The URL a visitor follows to accept an invite.
-fn accept_link(base_url: &str, token: &InviteToken) -> String {
+fn accept_link(base_url: &str, token: &LinkToken) -> String {
     format!("{base_url}/invite?token={token}")
 }
 async fn send_invite_email(
@@ -61,7 +62,7 @@ pub async fn send_invite(
             store::upsert(conn, league.id, email, &token_hash).await
         })
         .await?;
-    let token = InviteToken { id, secret };
+    let token = LinkToken { id, secret };
     let link = accept_link(base_url, &token);
 
     send_invite_email(mailer, email, league, &link).await?;
@@ -94,7 +95,7 @@ pub async fn invite_link(
         return Ok(None);
     };
 
-    let token = InviteToken {
+    let token = LinkToken {
         id: invite_id,
         secret,
     };

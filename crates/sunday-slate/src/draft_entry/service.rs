@@ -4,24 +4,24 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use nfl_data::DfsPosition;
 use nfl_data::salaried_players::SalariedPlayer;
 use nfl_data::slates::{Slate, SlateId};
 use nfl_data::snapshot::Snapshot;
-use nfl_model::DfsPositionSlotType;
+use nfl_model::{DfsPosition, DfsPositionSlotType, PlayerOrDefenseId};
 use strum::IntoEnumIterator;
 use time::OffsetDateTime;
 
 use crate::draft_entry::model::DraftEntry;
 use crate::draft_entry::store as draft_store;
-use crate::entries::service::{self as entries_service, PickInfo, SALARY_CAP};
+use crate::entries::lineup_view::{PickInfo, SALARY_CAP, silhouette_url};
+use crate::entries::preview::picks_projection;
 use crate::entries::store as entries_store;
-use crate::entries::{EntryId, EntrySlot, Lineup, PlayerOrDefenseId, RosterSlot};
+use crate::entries::{EntryId, EntrySlot, Lineup, RosterSlot};
 use crate::fantasy_teams::FantasyTeamId;
+use crate::format::format_thousands;
 use crate::injuries::InjuryChip;
 use crate::live::PregameProjection;
 use crate::media::Media;
-use crate::scoring::format_thousands;
 use crate::{AppError, AppState};
 
 /// Remaining budget and the per-open-slot average. Negative remaining = over
@@ -103,7 +103,7 @@ impl EditorPage {
 
     /// The picks made so far, totalled as the pregame lineup page totals them.
     pub fn projection(&self) -> Option<PregameProjection> {
-        entries_service::picks_projection(
+        picks_projection(
             self.slots
                 .iter()
                 .filter(|row| row.picked)
@@ -149,7 +149,7 @@ impl EditorSlotRow {
     pub fn avatar_url(&self) -> String {
         self.info
             .as_ref()
-            .map_or_else(entries_service::silhouette_url, PickInfo::avatar_url)
+            .map_or_else(silhouette_url, PickInfo::avatar_url)
     }
 }
 

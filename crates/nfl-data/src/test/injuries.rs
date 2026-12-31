@@ -2,7 +2,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use nfl_model::{DfsPositionSlotType, NflPlayerId};
+use nfl_model::{
+    DfsPosition, DfsPositionSlotType, Game, InjuryDesignation, NflPlayerId, Player, Season,
+    SeasonWeek, TeamAbbr, Week,
+};
 use tank01_data::Tank01Config;
 use utils::Secret;
 use wiremock::matchers::{method, path};
@@ -10,10 +13,7 @@ use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use crate::store::player_link::{self, PlayerLink};
 use crate::test::test_support::TestNfl;
-use crate::{
-    DfsPosition, Game, InjuryDesignation, NflData, Player, Season, SeasonWeek, Snapshot, TeamAbbr,
-    Week, salaries, slates,
-};
+use crate::{NflData, Snapshot, salaries, slates};
 
 const SEASON: Season = Season(2026);
 const WEEK: u8 = 5;

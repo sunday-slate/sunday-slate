@@ -11,7 +11,7 @@ use tokio::time::MissedTickBehavior;
 
 use super::{Publisher, feed_slates, same_feed};
 use crate::slates::{Slate, SlateId};
-use crate::{Game, LiveSlate};
+use nfl_model::{Game, LiveSlate};
 
 const RECONCILE_INTERVAL: Duration = Duration::from_secs(20);
 /// A restart this long after a slate's last kickoff leaves the slate alone.

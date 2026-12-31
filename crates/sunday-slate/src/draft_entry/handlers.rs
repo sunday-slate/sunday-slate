@@ -18,12 +18,12 @@ use time::OffsetDateTime;
 use crate::chrome::Chrome;
 use crate::draft_entry::service::{self, EditorPage, SlotChoice};
 use crate::entries::RosterSlot;
-use crate::entries::service::PickInfo;
+use crate::entries::lineup_view::PickInfo;
 use crate::fantasy_teams::{CurrentTeam, FantasyTeamId};
 use crate::web::redirect;
 use crate::{AppError, AppState};
-use nfl_data::Game;
 use nfl_data::slates::SlateId;
+use nfl_model::Game;
 
 /// Routes for the draft-entry editor.
 pub fn router() -> Router<AppState> {
@@ -230,10 +230,10 @@ pub async fn discard(
 mod tests {
     use super::*;
     use crate::draft_entry::service::EditorSlotRow;
-    use crate::entries::{NflPlayerId, RosterSlot};
+    use crate::entries::RosterSlot;
     use crate::tests::factories;
     use nfl_data::salaried_players::SalariedPlayer;
-    use nfl_data::{DfsPosition, InjuryDesignation, TeamAbbr};
+    use nfl_model::{DfsPosition, InjuryDesignation, NflPlayerId, TeamAbbr};
     use std::sync::Arc;
     use strum::IntoEnumIterator;
     use time::macros::datetime;

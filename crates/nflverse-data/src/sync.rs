@@ -1,12 +1,13 @@
 use std::io::Read;
 
 use crate::client::{GithubClient, Release, ReleaseAsset};
-use crate::config::NflDataConfig;
-use crate::error::NflDataError;
+use crate::config::NflverseDataConfig;
+use crate::error::NflverseDataError;
 use crate::ingest;
-use crate::model::{AssetUpdate, Dataset, DatasetReport, DatasetStatus, Season, SyncReport};
+use crate::model::{AssetUpdate, Dataset, DatasetReport, DatasetStatus, SyncReport};
 use crate::store::sync_state::{self, SyncedAsset};
 use crate::store::{self, Store};
+use nfl_model::Season;
 
 /// One sync run's result: the presentation report plus the assets whose store
 /// transactions committed. A `Failed` dataset still reports the assets it
@@ -18,8 +19,8 @@ pub(crate) struct SyncOutcome {
 
 pub(crate) async fn run(
     store: &Store,
-    config: &NflDataConfig,
-) -> Result<SyncOutcome, NflDataError> {
+    config: &NflverseDataConfig,
+) -> Result<SyncOutcome, NflverseDataError> {
     let client = GithubClient::new(config.github_api_base.clone())?;
     let pruned = store
         .write_tx(async |conn| store::prune_other_seasons(conn, config.season).await)
@@ -38,7 +39,7 @@ pub(crate) async fn run(
     // A run that reached nothing, such as during an outage, should not delay the
     // next attempt; a rate limit should.
     let reached_github = datasets.iter().any(|d| {
-        !matches!(d.status, DatasetStatus::Failed(ref e) if !matches!(e, NflDataError::RateLimited))
+        !matches!(d.status, DatasetStatus::Failed(ref e) if !matches!(e, NflverseDataError::RateLimited))
     });
     if reached_github {
         store
@@ -61,10 +62,10 @@ pub(crate) async fn run(
 async fn sync_dataset(
     store: &Store,
     client: &GithubClient,
-    config: &NflDataConfig,
+    config: &NflverseDataConfig,
     dataset: Dataset,
     updates: &mut Vec<AssetUpdate>,
-) -> Result<DatasetStatus, NflDataError> {
+) -> Result<DatasetStatus, NflverseDataError> {
     let tag = dataset.release_tag();
     let release = client.release(tag).await?;
     let SelectedAsset { asset, season } = select_asset(dataset, &release, config.season)?;
@@ -86,11 +87,11 @@ async fn sync_dataset(
 async fn sync_one_asset(
     store: &Store,
     client: &GithubClient,
-    config: &NflDataConfig,
+    config: &NflverseDataConfig,
     dataset: Dataset,
     asset: &ReleaseAsset,
     tag: &str,
-) -> Result<Option<u64>, NflDataError> {
+) -> Result<Option<u64>, NflverseDataError> {
     if sync_state::is_current(store.reader(), tag, &asset.name, &asset.updated_at).await? {
         return Ok(None);
     }
@@ -105,7 +106,7 @@ async fn sync_one_asset(
         Dataset::Schedules => {
             let games = ingest::schedules::parse(&asset.name, &bytes, config.season)?;
             if games.is_empty() {
-                return Err(NflDataError::NoSeasonGames {
+                return Err(NflverseDataError::NoSeasonGames {
                     asset: asset.name.clone(),
                     season: config.season,
                 });
@@ -143,7 +144,7 @@ fn select_asset(
     dataset: Dataset,
     release: &Release,
     season: Season,
-) -> Result<SelectedAsset<'_>, NflDataError> {
+) -> Result<SelectedAsset<'_>, NflverseDataError> {
     let (stem, season) = match dataset {
         Dataset::Schedules => ("games".to_owned(), None),
         Dataset::Players => ("players".to_owned(), None),
@@ -159,20 +160,20 @@ fn select_asset(
         .find(|a| a.name == gz)
         .or_else(|| release.assets.iter().find(|a| a.name == plain))
         .map(|asset| SelectedAsset { asset, season })
-        .ok_or_else(|| NflDataError::MissingAsset {
+        .ok_or_else(|| NflverseDataError::MissingAsset {
             release_tag: dataset.release_tag().to_string(),
             name: plain,
         })
 }
 
-fn maybe_gunzip(name: &str, bytes: Vec<u8>) -> Result<Vec<u8>, NflDataError> {
+fn maybe_gunzip(name: &str, bytes: Vec<u8>) -> Result<Vec<u8>, NflverseDataError> {
     if !name.ends_with(".gz") {
         return Ok(bytes);
     }
     let mut out = Vec::new();
     flate2::read::GzDecoder::new(bytes.as_slice())
         .read_to_end(&mut out)
-        .map_err(|source| NflDataError::Gunzip {
+        .map_err(|source| NflverseDataError::Gunzip {
             asset: name.to_string(),
             source,
         })?;
@@ -218,7 +219,7 @@ mod tests {
         };
         assert!(matches!(
             select_asset(Dataset::WeeklyRosters, &release, Season(2026)),
-            Err(NflDataError::MissingAsset { name, .. }) if name == "roster_weekly_2026.csv"
+            Err(NflverseDataError::MissingAsset { name, .. }) if name == "roster_weekly_2026.csv"
         ));
     }
 

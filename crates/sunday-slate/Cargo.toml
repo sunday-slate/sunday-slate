@@ -60,7 +60,6 @@ http-body.workspace = true
 debug-embed = ["rust-embed/debug-embed", "nfl-data/debug-embed"]
 
 [dev-dependencies]
-utils = { path = "../utils", features = ["test-support"] }
 axum-test = { workspace = true }
 nfl-fakes = { path = "../nfl-fakes" }
 fake = { workspace = true, features = ["derive", "http", "uuid", "time", "url"] }

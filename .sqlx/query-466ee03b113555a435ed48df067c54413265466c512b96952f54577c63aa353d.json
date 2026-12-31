@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!: i64\",\n                  league_id AS \"league_id!: i64\",\n                  user_id AS \"user_id!: i64\",\n                  name AS \"name!: String\",\n                  owner_name AS \"owner_name!: String\",\n                  logo_media_id AS \"logo_media_id: MediaId\",\n                  is_commissioner AS \"is_commissioner!: bool\",\n                  created_at AS \"created_at!: PrimitiveDateTime\",\n                  updated_at AS \"updated_at!: PrimitiveDateTime\"\n           FROM fantasy_teams\n           WHERE league_id = ?1 AND user_id = ?2",
+  "query": "SELECT id AS \"id!: i64\",\n                  league_id AS \"league_id!: i64\",\n                  name AS \"name!: String\",\n                  owner_name AS \"owner_name!: String\",\n                  logo_media_id AS \"logo_media_id: MediaId\",\n                  is_commissioner AS \"is_commissioner!: bool\"\n           FROM fantasy_teams\n           WHERE league_id = ?1 AND user_id = ?2",
   "describe": {
     "columns": [
       {
@@ -26,19 +26,8 @@
         }
       },
       {
-        "name": "user_id!: i64",
-        "ordinal": 2,
-        "type_info": "Integer",
-        "origin": {
-          "Table": {
-            "table": "fantasy_teams",
-            "name": "user_id"
-          }
-        }
-      },
-      {
         "name": "name!: String",
-        "ordinal": 3,
+        "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -49,7 +38,7 @@
       },
       {
         "name": "owner_name!: String",
-        "ordinal": 4,
+        "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -60,7 +49,7 @@
       },
       {
         "name": "logo_media_id: MediaId",
-        "ordinal": 5,
+        "ordinal": 4,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -71,34 +60,12 @@
       },
       {
         "name": "is_commissioner!: bool",
-        "ordinal": 6,
+        "ordinal": 5,
         "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "fantasy_teams",
             "name": "is_commissioner"
-          }
-        }
-      },
-      {
-        "name": "created_at!: PrimitiveDateTime",
-        "ordinal": 7,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "fantasy_teams",
-            "name": "created_at"
-          }
-        }
-      },
-      {
-        "name": "updated_at!: PrimitiveDateTime",
-        "ordinal": 8,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "fantasy_teams",
-            "name": "updated_at"
           }
         }
       }
@@ -111,12 +78,9 @@
       false,
       false,
       false,
-      false,
       true,
-      false,
-      false,
       false
     ]
   },
-  "hash": "c81e2bf78dcc304fe04231d0da9155564b3d4bdf691fc7f8f136a1b07e2f315a"
+  "hash": "466ee03b113555a435ed48df067c54413265466c512b96952f54577c63aa353d"
 }

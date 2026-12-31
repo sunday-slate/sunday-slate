@@ -3,12 +3,11 @@
 use std::collections::HashMap;
 
 use nfl_data::scoring::score_player;
-use nfl_data::{
-    Appearance, Game, PlayerInsights, PlayerWeekStats, Season, SeasonWeek, TeamAbbr, Week,
-};
+use nfl_data::{Appearance, PlayerInsights};
+use nfl_model::{Game, PlayerWeekStats, Season, SeasonWeek, TeamAbbr, Week};
 
-use crate::players::service::{short_date, versus};
-use crate::scoring::{format_points, format_thousands};
+use crate::format::{format_points, format_thousands, short_date};
+use crate::players::service::versus;
 
 pub struct LogSources<'a> {
     pub season: Season,

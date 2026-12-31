@@ -34,6 +34,7 @@ mod tests {
     use crate::nfl_player_headshots::store as player_store;
     use crate::tests::TestApp;
     use crate::tests::factories::{self, UserOptions};
+    use crate::tests::utils::wait_for_avatar_report;
     use crate::tests::{headshot_player, headshot_salary_games, publish_headshot_slate};
     use http::StatusCode;
     use nfl_model::NflPlayerId;
@@ -153,10 +154,7 @@ mod tests {
         // trigger or the completed panel's summary text.
         assert!(body.contains(r#"hx-trigger="every 3s""#) || body.contains("Last fetch completed"));
 
-        app.state.avatar_runner.wait_idle().await;
-        let page = app.get("/admin/avatars").await;
-        page.assert_status_ok();
-        let body = page.text();
+        let body = wait_for_avatar_report(&app).await;
         assert!(body.contains("Last fetch completed"));
         assert!(body.contains("Fetched 0 headshots and 0 logos. 0 failed, 0 have no source."));
     }

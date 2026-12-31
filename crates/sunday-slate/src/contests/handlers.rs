@@ -9,7 +9,8 @@ use axum::extract::{Path, Query, State};
 use axum::response::sse::{Event, KeepAlive};
 use axum::response::{Html, IntoResponse, Redirect, Response, Sse};
 use futures_util::stream::{self, Stream, StreamExt};
-use nfl_data::{DfsPosition, ScoreStatus, Snapshot};
+use nfl_data::{ScoreStatus, Snapshot};
+use nfl_model::DfsPosition;
 use serde::Deserialize;
 use strum::IntoEnumIterator;
 use time::OffsetDateTime;
@@ -18,10 +19,12 @@ use tokio::sync::watch;
 use crate::auth::CurrentUser;
 use crate::chrome::{Chrome, Tab};
 use crate::contests::frame_pace::{FramePace, PLAYER_LIST_SPACING};
+use crate::contests::load::details_for_league;
 use crate::contests::players::{self, ContestPlayers, PlayerRow};
-use crate::contests::service::{
-    self as contests_service, ContestDetails, ContestRow, EntryRow, GameRow, Upcoming, WaitingRow,
-    WinnerRow,
+use crate::contests::ranking::rank_entries;
+use crate::contests::view::{
+    ContestDetails, ContestRow, ContestScoreMeta, EntryRow, GameRow, Upcoming, WaitingRow,
+    WinnerRow, contest_list, listed_contests,
 };
 use crate::draft_entry::store as draft_entry_store;
 use crate::entries::{RosterSlot, store as entries_store};
@@ -50,10 +53,10 @@ pub async fn index(
         .current_week_slates()
         .next()
         .map(|slate| slate.season_week);
-    let slate_contests = contests_service::listed_contests(snapshot.slates(), current_week, now);
+    let slate_contests = listed_contests(snapshot.slates(), current_week, now);
     let teams = standings_service::scored_teams(&state, league.id, now).await?;
 
-    let mut rows = contests_service::contest_list(&slate_contests, &teams, now);
+    let mut rows = contest_list(&slate_contests, &teams, now);
 
     for row in &mut rows {
         let contest = row.id;
@@ -63,23 +66,17 @@ pub async fn index(
                 row.state = SlateStatus::Finished;
                 let entries =
                     entries_store::by_contest(state.db.reader(), contest, league.id).await?;
-                row.winners = contests_service::rank_entries(
-                    &entries,
-                    &snapshot,
-                    contest,
-                    scores.status,
-                    now,
-                )
-                .into_iter()
-                .filter(|entry| entry.winner)
-                .filter_map(|entry| {
-                    entry.points.map(|points| WinnerRow {
-                        name: entry.name,
-                        owner_name: entry.owner_name,
-                        points,
+                row.winners = rank_entries(&entries, &snapshot, contest, scores.status, now)
+                    .into_iter()
+                    .filter(|entry| entry.winner)
+                    .filter_map(|entry| {
+                        entry.points.map(|points| WinnerRow {
+                            name: entry.name,
+                            owner_name: entry.owner_name,
+                            points,
+                        })
                     })
-                })
-                .collect();
+                    .collect();
                 row.pending_official = false;
             }
             ScoreStatus::Live => {
@@ -134,7 +131,7 @@ struct ContestPage {
     draft_action: Option<DraftAction>,
     /// Pre-kickoff header: when entries lock and how many teams are in.
     upcoming: Option<Upcoming>,
-    score: contests_service::ContestScoreMeta,
+    score: ContestScoreMeta,
     fragment: bool,
 }
 
@@ -197,7 +194,7 @@ pub async fn show(
     let id: i64 = id.parse().map_err(|_| AppError::NotFound)?;
     let slate_id = SlateId(id);
     let viewer = team.map(|t| FantasyTeamId(t.id));
-    let details = contests_service::details_for_league(
+    let details = details_for_league(
         &state,
         league.id,
         viewer,
@@ -243,7 +240,7 @@ struct PlayersPage {
     contest_id: i64,
     filters: Vec<PositionFilter>,
     rows: Vec<PlayerRow>,
-    score: contests_service::ContestScoreMeta,
+    score: ContestScoreMeta,
     fragment: bool,
 }
 
@@ -522,7 +519,7 @@ impl ContestStream {
         let now = OffsetDateTime::now_utc();
         let (html, score) = match self.view {
             ContestView::Leaderboard => {
-                let details = contests_service::details_for_league(
+                let details = details_for_league(
                     &self.state,
                     self.league_id,
                     Some(team),
@@ -581,7 +578,6 @@ mod tests {
 
     fn game(matchup: &str, kickoff: Option<&str>) -> GameRow {
         GameRow {
-            id: matchup.to_string(),
             matchup: matchup.to_string(),
             kickoff: kickoff.map(str::to_string),
         }
@@ -620,7 +616,7 @@ mod tests {
     #[test]
     fn renders_live_indicator() {
         let html = ContestPage {
-            score: contests_service::ContestScoreMeta {
+            score: ContestScoreMeta {
                 coverage: Coverage::Complete,
                 events_url: Some("/contests/1/events?league_id=1".into()),
                 active: true,
@@ -655,7 +651,7 @@ mod tests {
     #[test]
     fn renders_indicator_fragment_labels() {
         let partial = ContestPage {
-            score: contests_service::ContestScoreMeta {
+            score: ContestScoreMeta {
                 coverage: Coverage::Partial,
                 events_url: Some("/contests/1/events?league_id=1".into()),
                 active: true,
@@ -680,7 +676,7 @@ mod tests {
         );
 
         let pending = ContestPage {
-            score: contests_service::ContestScoreMeta {
+            score: ContestScoreMeta {
                 coverage: Coverage::Complete,
                 events_url: Some("/contests/1/events?league_id=1".into()),
                 active: false,
@@ -705,7 +701,7 @@ mod tests {
         );
 
         let delayed = ContestPage {
-            score: contests_service::ContestScoreMeta {
+            score: ContestScoreMeta {
                 coverage: Coverage::Partial,
                 events_url: Some("/contests/1/events?league_id=1".into()),
                 active: true,
@@ -734,7 +730,7 @@ mod tests {
         );
 
         let official = ContestPage {
-            score: contests_service::ContestScoreMeta {
+            score: ContestScoreMeta {
                 coverage: Coverage::Complete,
                 events_url: None,
                 active: false,
@@ -768,7 +764,7 @@ mod tests {
         let mut live_row = row("Gridiron Giants", Some(1), Some(23.0), false);
         live_row.projected = Some(29.0);
         let html = ContestPage {
-            score: contests_service::ContestScoreMeta {
+            score: ContestScoreMeta {
                 coverage: Coverage::Complete,
                 events_url: Some("/contests/1/events?league_id=1".into()),
                 active: true,
@@ -794,7 +790,7 @@ mod tests {
         assert!(!html.contains("342m"), "minutes text is gone: {html}");
 
         let official = ContestPage {
-            score: contests_service::ContestScoreMeta {
+            score: ContestScoreMeta {
                 coverage: Coverage::Complete,
                 events_url: None,
                 active: false,
@@ -819,7 +815,7 @@ mod tests {
             let mut live_row = row("Gridiron Giants", Some(1), Some(23.0), false);
             live_row.projected = Some(29.0);
             ContestPage {
-                score: contests_service::ContestScoreMeta {
+                score: ContestScoreMeta {
                     coverage: Coverage::Complete,
                     events_url: Some("/contests/1/events?league_id=1".into()),
                     active: true,
@@ -850,7 +846,7 @@ mod tests {
             live_row.projected = Some(projected);
             live_row.original_projected = Some(original);
             ContestPage {
-                score: contests_service::ContestScoreMeta {
+                score: ContestScoreMeta {
                     coverage: Coverage::Complete,
                     events_url: Some("/contests/1/events?league_id=1".into()),
                     active: true,

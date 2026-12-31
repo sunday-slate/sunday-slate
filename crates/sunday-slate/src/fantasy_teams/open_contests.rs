@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 
 use time::OffsetDateTime;
 
-use crate::contests::service::{format_kickoff, time_until};
 use crate::entries::EntryId;
+use crate::format::{format_kickoff, time_until};
 use nfl_data::slates::{Slate, SlateId, SlateStatus};
 
 /// What an open-contest row offers the owner.
@@ -43,7 +43,7 @@ pub fn open_contests(
     let mut rows: Vec<(OffsetDateTime, OpenContestRow)> = contests
         .iter()
         .filter_map(|c| {
-            let first = nfl_data::to_eastern(c.kickoff?);
+            let first = nfl_model::to_eastern(c.kickoff?);
             let entry = entries.get(&c.id).copied();
             let (status, action) = match c.status(now) {
                 SlateStatus::Finished => return None,
@@ -82,7 +82,7 @@ pub fn open_contests(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nfl_data::{Season, SeasonWeek, Week};
+    use nfl_model::{Season, SeasonWeek, Week};
     use std::slice;
     use time::macros::datetime;
 

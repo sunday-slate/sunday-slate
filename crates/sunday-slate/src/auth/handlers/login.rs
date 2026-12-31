@@ -1,6 +1,6 @@
 use crate::auth::{Credentials, MaybeUser};
-use crate::web::{form_response, redirect};
-use crate::{AppError, Db, form_view};
+use crate::web::{form_response, form_view, redirect};
+use crate::{AppError, Db};
 use askama::Template;
 use axum::Form;
 use axum::extract::Query;

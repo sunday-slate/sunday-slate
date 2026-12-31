@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use nfl_model::{NflPlayerId, Week};
+use nfl_model::{Game, NflPlayerId, Season, Week};
 use tank01_data::{ImpliedTotals, PlayerStatus, Tank01Client};
 use time::Date;
 
@@ -11,7 +11,7 @@ use crate::espn::{EspnClient, PlayerNews, PlayerOverview, RotowireNote};
 use crate::live::tank01_game_id;
 use crate::on_demand::OnDemand;
 use crate::store::player_link;
-use crate::{Game, NflData, NflDataError, Season, scoring};
+use crate::{NflData, NflDataError, scoring};
 
 #[derive(Default)]
 pub(crate) struct InsightState {
@@ -225,8 +225,9 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
+    use crate::Tank01Config;
     use crate::test::test_support::TestNfl;
-    use crate::{Player, Season, SeasonWeek, Tank01Config, TeamAbbr};
+    use nfl_model::{Player, Season, SeasonWeek, TeamAbbr};
 
     #[test]
     fn stories_must_name_the_player_as_a_whole_word() {

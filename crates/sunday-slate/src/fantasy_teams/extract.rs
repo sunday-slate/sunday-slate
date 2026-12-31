@@ -10,19 +10,6 @@ use axum::http::request::Parts;
 use axum::response::{IntoResponse, Redirect, Response};
 use tower_sessions::Session;
 
-pub struct NoTeam;
-
-impl FromRequestParts<AppState> for NoTeam {
-    type Rejection = Response;
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
-        let MaybeTeam(team) = MaybeTeam::from_request_parts(parts, state).await?;
-        match team {
-            Some(_) => Err(AppError::Unauthorized.into_response()),
-            None => Ok(NoTeam),
-        }
-    }
-}
-
 /// The signed-in user's team in the resolved league, read from the request
 /// extension cached by the `leagues::resolve` middleware. `None` when signed
 /// out, teamless in the league, or when the middleware did not run.

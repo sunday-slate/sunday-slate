@@ -12,7 +12,9 @@ use time::OffsetDateTime;
 use crate::auth::CurrentUser;
 use crate::chrome::Chrome;
 use crate::entries::EntryId;
-use crate::entries::service::{self, EntryPage, EntryPreview, EntryView};
+use crate::entries::lineup_view::{EntryPage, update_score_directions};
+use crate::entries::load::{self, EntryView};
+use crate::entries::preview::EntryPreview;
 use crate::entries::store;
 use crate::{AppError, AppState};
 
@@ -49,7 +51,7 @@ pub async fn show(
     CurrentUser(user): CurrentUser,
     Path(id): Path<i64>,
 ) -> Result<Html<String>, AppError> {
-    let view = service::page(&state, &user, EntryId(id), OffsetDateTime::now_utc()).await?;
+    let view = load::page(&state, &user, EntryId(id), OffsetDateTime::now_utc()).await?;
     let contest_id = view.contest_id().0;
     match view {
         EntryView::Scored(page) => {
@@ -99,7 +101,7 @@ pub async fn events(
     let seen = state.nfl.snapshot();
     let slate_id = entry.slate_id;
 
-    let view = service::page(&state, &user, entry_id, OffsetDateTime::now_utc()).await?;
+    let view = load::page(&state, &user, entry_id, OffsetDateTime::now_utc()).await?;
     let EntryView::Scored(mut page) = view else {
         return Err(AppError::NotFound);
     };
@@ -107,7 +109,7 @@ pub async fn events(
         return Err(AppError::NotFound);
     }
     let mut previous_scores = HashMap::new();
-    service::update_score_directions(&mut page, &mut previous_scores);
+    update_score_directions(&mut page, &mut previous_scores);
     let initial = Some(render_fragment(page, entry_id.0)?);
 
     let stream = stream::unfold(
@@ -178,7 +180,7 @@ pub async fn events(
                                 continue;
                             }
                             seen = latest;
-                            let view = match service::page(&state, &user, entry_id, OffsetDateTime::now_utc()).await {
+                            let view = match load::page(&state, &user, entry_id, OffsetDateTime::now_utc()).await {
                                 Ok(view) => view,
                                 Err(error) => {
                                     tracing::warn!(
@@ -217,7 +219,7 @@ pub async fn events(
                             continue;
                         }
                         seen = latest;
-                        let view = match service::page(&state, &user, entry_id, OffsetDateTime::now_utc()).await {
+                        let view = match load::page(&state, &user, entry_id, OffsetDateTime::now_utc()).await {
                             Ok(view) => view,
                             Err(error) => {
                                 tracing::warn!(
@@ -241,7 +243,7 @@ pub async fn events(
                             );
                             return None;
                         }
-                        service::update_score_directions(&mut page, &mut previous_scores);
+                        update_score_directions(&mut page, &mut previous_scores);
                         let data = match render_fragment(page, entry_id.0) {
                             Ok(data) => data,
                             Err(error) => {

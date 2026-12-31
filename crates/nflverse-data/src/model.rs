@@ -2,12 +2,9 @@ use std::fmt;
 
 use time::OffsetDateTime;
 
-use crate::error::NflDataError;
+use crate::error::NflverseDataError;
 
-pub use nfl_model::{
-    Game, Player, PlayerWeekStats, Season, SeasonType, SeasonWeek, TeamAbbr, TeamWeekStats, Week,
-    WeeklyRosterEntry,
-};
+use nfl_model::Season;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dataset {
@@ -70,7 +67,7 @@ pub struct DatasetReport {
 pub enum DatasetStatus {
     Updated { assets: u32, rows: u64 },
     Unchanged,
-    Failed(NflDataError),
+    Failed(NflverseDataError),
 }
 
 /// One committed asset from a sync: the dataset and, for per-season datasets,
@@ -132,7 +129,7 @@ mod tests {
                 },
                 DatasetReport {
                     dataset: Dataset::Players,
-                    status: DatasetStatus::Failed(NflDataError::MissingAsset {
+                    status: DatasetStatus::Failed(NflverseDataError::MissingAsset {
                         release_tag: "players".into(),
                         name: "players.csv".into(),
                     }),

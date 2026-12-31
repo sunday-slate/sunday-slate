@@ -1,4 +1,4 @@
-use crate::tests::factories::{InviteOptions, LeagueOptions, UserOptions};
+use crate::tests::factories::{InviteOptions, LeagueOptions, ResetTokenOptions, UserOptions};
 use crate::tests::utils::*;
 use crate::tests::{TestApp, factories};
 use fake::Fake;
@@ -375,6 +375,30 @@ async fn logout_from_mismatch_screen_returns_to_invite() {
         body.contains("/invite/accept?token="),
         "accept link restored once anonymous: {body}"
     );
+}
+
+/// The two kinds of link share a token format, and their row ids overlap.
+#[tokio::test]
+async fn reset_and_invite_links_do_not_open_each_other() {
+    let app = TestApp::new().await;
+    let invite = factories::invite(&app.pool, InviteOptions::default()).await;
+    let reset = factories::reset_token(&app.pool, ResetTokenOptions::default()).await;
+    assert_eq!(invite.id, reset.id);
+
+    let opened = app
+        .get(&format!("/invite/accept?token={}", reset.token()))
+        .await;
+    assert_eq!(
+        opened.header("location"),
+        format!("/invite?token={}", reset.token())
+    );
+    let page = app.get(&format!("/invite?token={}", reset.token())).await;
+    assert!(!page.text().contains("/invite/accept?token="));
+
+    let opened = app
+        .get(&format!("/reset-password?token={}", invite.token()))
+        .await;
+    assert_eq!(opened.header("location"), "/forgot-password");
 }
 
 /// The drawer's Invites entry is gated on the commissioner flag that

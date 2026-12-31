@@ -28,7 +28,7 @@ impl FromRequestParts<AppState> for CurrentUser {
     }
 }
 
-pub struct AdminUser(pub User);
+pub struct AdminUser;
 
 impl FromRequestParts<AppState> for AdminUser {
     type Rejection = Response;
@@ -37,20 +37,20 @@ impl FromRequestParts<AppState> for AdminUser {
         if !user.is_admin {
             return Err(AppError::Forbidden.into_response());
         }
-        Ok(AdminUser(user))
+        Ok(AdminUser)
     }
 }
 
-pub struct Commissioner(pub User);
+pub struct Commissioner;
 
 impl FromRequestParts<AppState> for Commissioner {
     type Rejection = Response;
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
-        let CurrentUser(user) = CurrentUser::from_request_parts(parts, state).await?;
+        CurrentUser::from_request_parts(parts, state).await?;
         let CurrentTeam(team) = CurrentTeam::from_request_parts(parts, state).await?;
         if !team.is_commissioner {
             return Err(AppError::Forbidden.into_response());
         }
-        Ok(Commissioner(user))
+        Ok(Commissioner)
     }
 }

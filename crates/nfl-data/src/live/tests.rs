@@ -3,7 +3,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nfl_fakes::{FakeTank01, LiveWeek, PlayerLine};
-use nfl_model::{InjuryReport, NflPlayerId};
+use nfl_model::{
+    EspnPlayerId, Game, InjuryDesignation, InjuryEntry, InjuryReport, LiveGame, LiveGamePhase,
+    LiveGameSnapshot, LivePlayerStats, LiveTeamStats, NflPlayerId, Player, PlayerWeekStats, Season,
+    SeasonWeek, TeamAbbr, TeamWeekStats, Week,
+};
 use tank01_data::{
     LiveProviderError, PollEvent, PollRequest, ProviderOutcome, ProviderResponse, Tank01Config,
 };
@@ -14,14 +18,10 @@ use utils::Secret;
 use super::identity::LiveIdentityIndex;
 use super::reducer::{LiveSlateSnapshot, SnapshotReducer};
 use super::{Coverage, PickScore, ScoreSource, ScoreStatus, live_game};
+use crate::NflData;
 use crate::slates::SlateId;
 use crate::test::factories;
 use crate::test::test_support::{TestNfl, poll_until};
-use crate::{
-    EspnPlayerId, Game, InjuryDesignation, InjuryEntry, LiveGame, LiveGamePhase, LiveGameSnapshot,
-    LivePlayerStats, LiveTeamStats, NflData, Player, PlayerWeekStats, Season, SeasonWeek, TeamAbbr,
-    TeamWeekStats, Week,
-};
 
 const SEASON: Season = Season(2026);
 const HOUR: Duration = Duration::from_secs(60 * 60);

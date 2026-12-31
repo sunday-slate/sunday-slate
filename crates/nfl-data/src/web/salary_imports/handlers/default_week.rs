@@ -1,5 +1,4 @@
-use crate::{Game, Season, SeasonWeek, Week, to_eastern};
-use nfl_model::nfl_week_monday;
+use nfl_model::{Game, Season, SeasonWeek, Week, nfl_week_monday, to_eastern};
 
 /// Select the next contest week, treating Monday night as belonging to the week just played.
 pub(crate) fn default_season_week(

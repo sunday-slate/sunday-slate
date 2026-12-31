@@ -1,8 +1,7 @@
-use nfl_model::DfsPosition;
+use nfl_model::{DfsPosition, PlayerWeekStats, Season, SeasonType, SeasonWeek, TeamAbbr, Week};
 use sqlx::SqlitePool;
 
-use crate::error::NflDataError;
-use crate::model::{PlayerWeekStats, Season, SeasonType, SeasonWeek, TeamAbbr, Week};
+use crate::error::NflverseDataError;
 use crate::store::Store;
 use crate::store::sync_state::{self, SyncedAsset};
 
@@ -86,7 +85,7 @@ pub(crate) async fn replace(
     asset: &SyncedAsset<'_>,
     season: Season,
     stats: &[PlayerWeekStats],
-) -> Result<u64, NflDataError> {
+) -> Result<u64, NflverseDataError> {
     for s in stats {
         debug_assert_eq!(
             s.season_week.season, season,
@@ -151,7 +150,7 @@ pub(crate) async fn replace(
 pub(crate) async fn for_week(
     pool: &SqlitePool,
     season_week: SeasonWeek,
-) -> Result<Vec<PlayerWeekStats>, NflDataError> {
+) -> Result<Vec<PlayerWeekStats>, NflverseDataError> {
     let rows = sqlx::query_as!(
         Row,
         r#"SELECT
@@ -189,7 +188,7 @@ pub(crate) async fn for_week(
     rows.into_iter()
         .map(PlayerWeekStats::try_from)
         .collect::<Result<Vec<_>, _>>()
-        .map_err(NflDataError::from)
+        .map_err(NflverseDataError::from)
 }
 
 /// One player's stat lines for a season, regular season and postseason, in
@@ -198,7 +197,7 @@ pub(crate) async fn for_player_season(
     pool: &SqlitePool,
     gsis_id: &str,
     season: Season,
-) -> Result<Vec<PlayerWeekStats>, NflDataError> {
+) -> Result<Vec<PlayerWeekStats>, NflverseDataError> {
     let rows = sqlx::query_as!(
         Row,
         r#"SELECT
@@ -236,7 +235,7 @@ pub(crate) async fn for_player_season(
     rows.into_iter()
         .map(PlayerWeekStats::try_from)
         .collect::<Result<Vec<_>, _>>()
-        .map_err(NflDataError::from)
+        .map_err(NflverseDataError::from)
 }
 
 /// Every line from players at `position` in `before`'s season, up to that week.
@@ -246,7 +245,7 @@ pub(crate) async fn for_position_before(
     pool: &SqlitePool,
     position: DfsPosition,
     before: SeasonWeek,
-) -> Result<Vec<PlayerWeekStats>, NflDataError> {
+) -> Result<Vec<PlayerWeekStats>, NflverseDataError> {
     // nflverse lists fullbacks apart; FanDuel plays them as running backs.
     let also = (position == DfsPosition::Rb).then_some("FB");
     let rows = sqlx::query_as!(
@@ -296,7 +295,7 @@ pub(crate) async fn for_position_before(
     rows.into_iter()
         .map(PlayerWeekStats::try_from)
         .collect::<Result<Vec<_>, _>>()
-        .map_err(NflDataError::from)
+        .map_err(NflverseDataError::from)
 }
 
 #[cfg(test)]
@@ -519,7 +518,7 @@ mod tests {
         )
         .await;
         assert!(
-            matches!(err, Err(NflDataError::Db(sqlx::Error::Decode(_)))),
+            matches!(err, Err(NflverseDataError::Db(sqlx::Error::Decode(_)))),
             "{err:?}"
         );
     }
@@ -546,7 +545,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let players = ["RB", "FB", "WR", "CB"].map(|position| crate::model::Player {
+        let players = ["RB", "FB", "WR", "CB"].map(|position| nfl_model::Player {
             gsis_id: position.into(),
             espn_id: None,
             full_name: position.into(),

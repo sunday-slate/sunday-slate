@@ -1,7 +1,7 @@
-use crate::error::NflDataError;
-use crate::model::{Game, Season, SeasonType, SeasonWeek};
+use crate::error::NflverseDataError;
 use crate::store::Store;
 use crate::store::sync_state::{self, SyncedAsset};
+use nfl_model::{Game, Season, SeasonType, SeasonWeek};
 use sqlx::{Row, SqlitePool};
 
 /// Replace the schedule. A game with `kickoff_override` keeps its kickoff but
@@ -10,7 +10,7 @@ pub(crate) async fn replace(
     store: &Store,
     asset: &SyncedAsset<'_>,
     games: &[Game],
-) -> Result<u64, NflDataError> {
+) -> Result<u64, NflverseDataError> {
     store
         .write_tx(async |conn| {
             sqlx::query("DELETE FROM games WHERE NOT kickoff_override")
@@ -68,7 +68,7 @@ pub(crate) async fn replace(
 pub(crate) async fn for_season(
     pool: &SqlitePool,
     season: Season,
-) -> Result<Vec<Game>, NflDataError> {
+) -> Result<Vec<Game>, NflverseDataError> {
     Ok(sqlx::query(
         r#"SELECT
                game_id,
@@ -104,7 +104,7 @@ pub(crate) async fn for_season(
 
 #[cfg(test)]
 mod tests {
-    use crate::model::{TeamAbbr, Week};
+    use nfl_model::{TeamAbbr, Week};
     use time::macros::datetime;
 
     use super::*;

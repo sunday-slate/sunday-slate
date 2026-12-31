@@ -1,8 +1,8 @@
 use serde::Deserialize;
 
-use crate::error::NflDataError;
+use crate::error::NflverseDataError;
 use crate::ingest::{optional_espn_id, parse_csv};
-use crate::model::{Season, SeasonWeek, TeamAbbr, Week, WeeklyRosterEntry};
+use nfl_model::{Season, SeasonWeek, TeamAbbr, Week, WeeklyRosterEntry};
 
 /// nflverse roster_weekly_{season}.csv columns (subset we map). Same shape as
 /// the season roster feed plus a per-row `week`.
@@ -18,7 +18,10 @@ struct RawWeeklyRosterRow {
     espn_id: String,
 }
 
-pub(crate) fn parse(asset: &str, bytes: &[u8]) -> Result<Vec<WeeklyRosterEntry>, NflDataError> {
+pub(crate) fn parse(
+    asset: &str,
+    bytes: &[u8],
+) -> Result<Vec<WeeklyRosterEntry>, NflverseDataError> {
     parse_csv(asset, bytes, |raw: RawWeeklyRosterRow| {
         let season_week = SeasonWeek::new(Season(raw.season), Week(raw.week))
             .ok_or_else(|| format!("invalid absolute week {}", raw.week))?;
@@ -89,7 +92,7 @@ mod tests {
             let csv = format!("season,week,team,full_name,espn_id\n2025,{week},GB,Player,1\n");
             let err = parse("roster_weekly_2025.csv", csv.as_bytes()).unwrap_err();
             assert!(
-                matches!(err, NflDataError::Parse { .. }),
+                matches!(err, NflverseDataError::Parse { .. }),
                 "expected a row parse error, got {err:?}"
             );
             let rendered = err.to_string();

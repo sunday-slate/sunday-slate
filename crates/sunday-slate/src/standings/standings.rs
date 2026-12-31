@@ -7,7 +7,8 @@ use std::collections::HashMap;
 use itertools::Itertools;
 
 use crate::fantasy_teams::{FantasyTeamId, monogram};
-use crate::scoring::{format_points, ties, winning_score};
+use crate::format::format_points;
+use crate::scoring::{ties, winning_score};
 use nfl_data::slates::SlateId;
 
 /// A fantasy team with its entered contests and its season's computed

@@ -4,7 +4,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use nfl_model::{NflPlayerId, to_eastern};
+use nfl_model::{
+    Game, InjuryDesignation, LiveGame, LiveGamePhase, NflPlayerId, Player, Season, SeasonWeek,
+    TeamAbbr, Week, to_eastern,
+};
 use serde_json::Value;
 use tank01_data::{PollEvent, PollRequest, Tank01Client, Tank01Config};
 use time::OffsetDateTime;
@@ -19,9 +22,6 @@ use super::reducer::{LiveSlateSnapshot, SnapshotReducer};
 use super::{PickScore, live_game};
 use crate::slates::SlateId;
 use crate::test::factories;
-use crate::{
-    Game, InjuryDesignation, LiveGame, LiveGamePhase, Player, Season, SeasonWeek, TeamAbbr, Week,
-};
 
 const FRAMES: &str =
     include_str!("../../../tank01-data/tests/fixtures/tank01_sf_lac_live_bodies.ndjson");

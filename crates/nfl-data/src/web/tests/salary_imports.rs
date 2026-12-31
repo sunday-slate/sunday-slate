@@ -59,10 +59,10 @@ async fn drop_once_saved(request: impl Future, mut saved: impl AsyncFnMut() -> b
     .await;
 }
 
-fn regular_week_2025(week: u8) -> crate::SeasonWeek {
-    crate::SeasonWeek {
-        season: crate::Season(2025),
-        week: crate::Week(week),
+fn regular_week_2025(week: u8) -> nfl_model::SeasonWeek {
+    nfl_model::SeasonWeek {
+        season: nfl_model::Season(2025),
+        week: nfl_model::Week(week),
     }
 }
 

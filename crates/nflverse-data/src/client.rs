@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Deserialize;
 
-use crate::error::NflDataError;
+use crate::error::NflverseDataError;
 
 const USER_AGENT: &str = concat!("sunday-slate-nfl-data/", env!("CARGO_PKG_VERSION"));
 
@@ -29,7 +29,7 @@ pub(crate) struct GithubClient {
 }
 
 impl GithubClient {
-    pub(crate) fn new(api_base: String) -> Result<Self, NflDataError> {
+    pub(crate) fn new(api_base: String) -> Result<Self, NflverseDataError> {
         let http = reqwest::Client::builder().user_agent(USER_AGENT).build()?;
         Ok(Self {
             http,
@@ -38,13 +38,13 @@ impl GithubClient {
         })
     }
 
-    pub(crate) async fn release(&self, tag: &str) -> Result<Release, NflDataError> {
+    pub(crate) async fn release(&self, tag: &str) -> Result<Release, NflverseDataError> {
         let url = format!(
             "{}/repos/nflverse/nflverse-data/releases/tags/{tag}",
             self.api_base
         );
         if self.rate_limited.load(Ordering::Relaxed) {
-            return Err(NflDataError::RateLimited);
+            return Err(NflverseDataError::RateLimited);
         }
         let resp = self.http.get(&url).send().await?;
         let status = resp.status().as_u16();
@@ -53,20 +53,20 @@ impl GithubClient {
             let body = resp.text().await.unwrap_or_default();
             if status == 429 || flagged || body.contains("rate limit") {
                 self.rate_limited.store(true, Ordering::Relaxed);
-                return Err(NflDataError::RateLimited);
+                return Err(NflverseDataError::RateLimited);
             }
-            return Err(NflDataError::GitHubApi { status, url });
+            return Err(NflverseDataError::GitHubApi { status, url });
         }
         if !resp.status().is_success() {
-            return Err(NflDataError::GitHubApi { status, url });
+            return Err(NflverseDataError::GitHubApi { status, url });
         }
         Ok(resp.json().await?)
     }
 
-    pub(crate) async fn download(&self, url: &str) -> Result<Vec<u8>, NflDataError> {
+    pub(crate) async fn download(&self, url: &str) -> Result<Vec<u8>, NflverseDataError> {
         let resp = self.http.get(url).send().await?;
         if !resp.status().is_success() {
-            return Err(NflDataError::GitHubApi {
+            return Err(NflverseDataError::GitHubApi {
                 status: resp.status().as_u16(),
                 url: url.to_string(),
             });
@@ -138,7 +138,7 @@ mod tests {
             let client = GithubClient::new(server.uri()).unwrap();
             for tag in ["players", "schedules"] {
                 let err = client.release(tag).await.unwrap_err();
-                assert!(matches!(err, NflDataError::RateLimited));
+                assert!(matches!(err, NflverseDataError::RateLimited));
             }
         }
     }
@@ -154,7 +154,10 @@ mod tests {
 
         let client = GithubClient::new(server.uri()).unwrap();
         let err = client.release("rosters").await.unwrap_err();
-        assert!(matches!(err, NflDataError::GitHubApi { status: 403, .. }));
+        assert!(matches!(
+            err,
+            NflverseDataError::GitHubApi { status: 403, .. }
+        ));
     }
 
     #[tokio::test]

@@ -1,9 +1,9 @@
 use sqlx::SqlitePool;
 
-use crate::error::NflDataError;
-use crate::model::{Season, SeasonType, SeasonWeek, TeamAbbr, TeamWeekStats, Week};
+use crate::error::NflverseDataError;
 use crate::store::Store;
 use crate::store::sync_state::{self, SyncedAsset};
+use nfl_model::{Season, SeasonType, SeasonWeek, TeamAbbr, TeamWeekStats, Week};
 
 /// One `team_week_stats` row exactly as stored: decomposed identity plus the
 /// stored classification. The domain type carries a single [`SeasonWeek`], so
@@ -68,7 +68,7 @@ pub(crate) async fn replace(
     asset: &SyncedAsset<'_>,
     season: Season,
     stats: &[TeamWeekStats],
-) -> Result<u64, NflDataError> {
+) -> Result<u64, NflverseDataError> {
     for s in stats {
         debug_assert_eq!(
             s.season_week.season, season,
@@ -122,7 +122,7 @@ pub(crate) async fn replace(
 pub(crate) async fn for_week(
     pool: &SqlitePool,
     season_week: SeasonWeek,
-) -> Result<Vec<TeamWeekStats>, NflDataError> {
+) -> Result<Vec<TeamWeekStats>, NflverseDataError> {
     let rows = sqlx::query_as!(
         Row,
         r#"SELECT
@@ -152,7 +152,7 @@ pub(crate) async fn for_week(
     rows.into_iter()
         .map(TeamWeekStats::try_from)
         .collect::<Result<Vec<_>, _>>()
-        .map_err(NflDataError::from)
+        .map_err(NflverseDataError::from)
 }
 
 #[cfg(test)]
@@ -297,7 +297,7 @@ mod tests {
         )
         .await;
         assert!(
-            matches!(err, Err(NflDataError::Db(sqlx::Error::Decode(_)))),
+            matches!(err, Err(NflverseDataError::Db(sqlx::Error::Decode(_)))),
             "{err:?}"
         );
     }

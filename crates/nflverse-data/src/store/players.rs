@@ -1,15 +1,15 @@
 use sqlx::SqlitePool;
 
-use crate::error::NflDataError;
-use crate::model::{Player, TeamAbbr};
+use crate::error::NflverseDataError;
 use crate::store::Store;
 use crate::store::sync_state::{self, SyncedAsset};
+use nfl_model::{Player, TeamAbbr};
 
 pub(crate) async fn replace(
     store: &Store,
     asset: &SyncedAsset<'_>,
     players: &[Player],
-) -> Result<u64, NflDataError> {
+) -> Result<u64, NflverseDataError> {
     store
         .write_tx(async |conn| {
             sqlx::query!("DELETE FROM players")
@@ -39,7 +39,7 @@ pub(crate) async fn replace(
         .await
 }
 
-pub(crate) async fn all(pool: &SqlitePool) -> Result<Vec<Player>, NflDataError> {
+pub(crate) async fn all(pool: &SqlitePool) -> Result<Vec<Player>, NflverseDataError> {
     Ok(sqlx::query_as!(
         Player,
         r#"SELECT
@@ -61,7 +61,7 @@ pub(crate) async fn all(pool: &SqlitePool) -> Result<Vec<Player>, NflDataError> 
 pub(crate) async fn by_gsis(
     pool: &SqlitePool,
     gsis_id: &str,
-) -> Result<Option<Player>, NflDataError> {
+) -> Result<Option<Player>, NflverseDataError> {
     Ok(sqlx::query_as!(
         Player,
         r#"SELECT

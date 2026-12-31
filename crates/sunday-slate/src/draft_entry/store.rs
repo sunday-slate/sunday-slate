@@ -1,7 +1,8 @@
 use crate::draft_entry::model::{DraftEntry, DraftEntryId};
-use crate::entries::{EntrySlot, Lineup, NflPlayerId};
+use crate::entries::{EntrySlot, Lineup};
 use crate::fantasy_teams::FantasyTeamId;
 use nfl_data::slates::SlateId;
+use nfl_model::NflPlayerId;
 use sqlx::{Sqlite, SqliteConnection};
 
 /// Load a row by its keys, or `None`.
@@ -25,7 +26,7 @@ where
                   wr3_gsis_id     AS "wr3_gsis_id?: NflPlayerId",
                   te_gsis_id      AS "te_gsis_id?: NflPlayerId",
                   flex_gsis_id    AS "flex_gsis_id?: NflPlayerId",
-                  def_team_abbr   AS "def_team_abbr?: nfl_data::TeamAbbr"
+                  def_team_abbr   AS "def_team_abbr?: nfl_model::TeamAbbr"
            FROM draft_entries
            WHERE slate_id = ?1 AND fantasy_team_id = ?2"#,
         slate_id,
@@ -176,11 +177,10 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entries::NflPlayerId;
     use crate::fantasy_teams::FantasyTeamId;
     use crate::tests::factories::{self, TeamOptions};
-    use nfl_data::TeamAbbr;
     use nfl_data::slates::SlateId;
+    use nfl_model::{NflPlayerId, TeamAbbr};
     use sqlx::SqlitePool;
 
     fn seed_lineup() -> Lineup {

@@ -65,8 +65,7 @@ impl NflData {
 mod tests {
     use crate::test::factories::game_at;
     use crate::test::test_support::TestNfl;
-    use crate::{Game, Season, Week};
-    use crate::{Player, TeamAbbr, WeeklyRosterEntry};
+    use nfl_model::{Game, Player, Season, TeamAbbr, Week, WeeklyRosterEntry};
     use time::macros::datetime;
 
     fn player(gsis: &str, name: &str) -> Player {
@@ -84,7 +83,7 @@ mod tests {
 
     fn roster_entry(gsis: &str, name: &str) -> WeeklyRosterEntry {
         WeeklyRosterEntry {
-            season_week: crate::SeasonWeek::new(Season(2025), Week(1)).unwrap(),
+            season_week: nfl_model::SeasonWeek::new(Season(2025), Week(1)).unwrap(),
             espn_id: None,
             team: TeamAbbr::BUF,
             gsis_id: Some(gsis.into()),

@@ -19,10 +19,11 @@ use time::OffsetDateTime;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
+use crate::NflData;
 use crate::scoring::Score;
 use crate::slates::SlateId;
 use crate::snapshot::{BaseSnapshot, Snapshot};
-use crate::{Game, LiveGamePhase, LiveSlate, NflData, PlayerWeekStats, TeamAbbr};
+use nfl_model::{Game, LiveGamePhase, LiveSlate, PlayerWeekStats, TeamAbbr};
 
 pub use reducer::LiveSlateSnapshot;
 use reducer::SnapshotReducer;

@@ -2,9 +2,9 @@
 
 use nflverse_data::NflverseData;
 
-use crate::{
-    Game, NflData, NflDataError, Player, PlayerWeekStats, Season, SeasonWeek, TeamAbbr,
-    TeamWeekStats, WeeklyRosterEntry,
+use crate::{NflData, NflDataError};
+use nfl_model::{
+    Game, Player, PlayerWeekStats, Season, SeasonWeek, TeamAbbr, TeamWeekStats, WeeklyRosterEntry,
 };
 
 /// All cached games for a season, ordered by week.
@@ -58,7 +58,7 @@ impl NflData {
         &self,
         id: &nfl_model::NflPlayerId,
         season: Season,
-    ) -> Result<std::collections::HashMap<crate::Week, TeamAbbr>, NflDataError> {
+    ) -> Result<std::collections::HashMap<nfl_model::Week, TeamAbbr>, NflDataError> {
         self.nflverse
             .player_season_teams(id.as_ref(), season)
             .await

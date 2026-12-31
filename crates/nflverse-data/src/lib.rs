@@ -1,9 +1,7 @@
 mod client;
 mod config;
-use nfl_model::eastern;
 mod error;
 mod ingest;
-pub use nfl_model::live;
 mod model;
 mod refresh;
 mod store;
@@ -17,19 +15,15 @@ use tokio::sync::mpsc;
 
 use store::Store;
 
-use config::NflDataConfig;
-pub use config::{CACHE_FILE, NflDataConfig as NflverseDataConfig};
-pub use eastern::{eastern_offset, to_eastern};
-pub use error::NflDataError as NflverseDataError;
-pub use live::{
-    EspnPlayerId, InjuryDesignation, InjuryEntry, InjuryReport, LiveGame, LiveGamePhase,
-    LiveGameSnapshot, LivePlayerStats, LiveScoreboard, LiveScoreboardGame, LiveSlate,
-    LiveTeamStats,
-};
+pub use config::{CACHE_FILE, NflverseDataConfig};
+pub use error::NflverseDataError;
 pub use model::{
-    AssetUpdate, Dataset, DatasetFreshness, DatasetReport, DatasetStatus, Game, Player,
-    PlayerWeekStats, Season, SeasonType, SeasonWeek, SyncEvent, SyncReport, TeamAbbr,
-    TeamWeekStats, Week, WeeklyRosterEntry,
+    AssetUpdate, Dataset, DatasetFreshness, DatasetReport, DatasetStatus, SyncEvent, SyncReport,
+};
+
+use nfl_model::{
+    DfsPosition, Game, Player, PlayerWeekStats, Season, SeasonWeek, TeamAbbr, TeamWeekStats, Week,
+    WeeklyRosterEntry,
 };
 
 #[derive(Clone)]
@@ -39,7 +33,7 @@ pub struct NflverseData {
 
 struct Inner {
     store: Store,
-    config: NflDataConfig,
+    config: NflverseDataConfig,
     refresh: refresh::Refresh,
     /// Sent one [`SyncEvent`] per completed sync — unchanged and fully failed
     /// runs included. Setup failures emit nothing; closed receivers are
@@ -187,7 +181,7 @@ impl NflverseData {
     /// strictly before that week.
     pub async fn position_stats_before(
         &self,
-        position: nfl_model::DfsPosition,
+        position: DfsPosition,
         before: SeasonWeek,
     ) -> Result<Vec<PlayerWeekStats>, NflverseDataError> {
         store::player_stats::for_position_before(self.inner.store.reader(), position, before).await

@@ -1,8 +1,9 @@
 mod form;
 mod redirect;
 
+pub(crate) use form::form_view;
 pub use form::{FormErrors, FormInput, FormView, Valid, form_response};
-pub use redirect::{local_path, redirect, redirect_parts};
+pub use redirect::{local_path, redirect};
 
 use axum::http::HeaderMap;
 

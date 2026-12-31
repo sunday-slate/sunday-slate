@@ -7,7 +7,7 @@ use time::{OffsetDateTime, UtcOffset};
 
 use crate::slates::{Slate, SlateId, SlateProposal, spans_multiple_days};
 use crate::store::Store;
-use crate::{Game, Season, SeasonWeek};
+use nfl_model::{Game, Season, SeasonWeek};
 
 /// Every stored slate for a season, ordered by slate id.
 pub(crate) async fn for_season(
@@ -290,7 +290,7 @@ mod tests {
     use crate::slates::{SlateId, SlateProposal};
     use crate::store::Store;
     use crate::test::test_support::temp_store;
-    use crate::{Season, SeasonWeek, Week};
+    use nfl_model::{Season, SeasonWeek, Week};
 
     const KICKOFF: OffsetDateTime = datetime!(2025-10-05 17:00 UTC);
 

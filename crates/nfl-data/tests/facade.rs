@@ -1,10 +1,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use nfl_data::{
-    Game, NflData, NflDataConfig, Player, Season, SeasonWeek, TeamAbbr, Week, WeeklyRosterEntry,
-};
+use nfl_data::{NflData, NflDataConfig};
 use nfl_fakes::FakeNflverse;
+use nfl_model::{Game, Player, Season, SeasonWeek, TeamAbbr, Week, WeeklyRosterEntry};
 
 fn player() -> Player {
     Player {

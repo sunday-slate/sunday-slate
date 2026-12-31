@@ -1,5 +1,5 @@
 #[derive(Debug, thiserror::Error)]
-pub enum NflDataError {
+pub enum NflverseDataError {
     #[error("http request failed: {0}")]
     Http(#[from] reqwest::Error),
 
@@ -18,7 +18,7 @@ pub enum NflDataError {
     #[error("{asset} has no games for the {season} season")]
     NoSeasonGames {
         asset: String,
-        season: crate::model::Season,
+        season: nfl_model::Season,
     },
 
     #[error("failed to parse {asset} at row {row}: {source}")]

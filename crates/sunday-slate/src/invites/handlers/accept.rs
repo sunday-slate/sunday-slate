@@ -73,7 +73,6 @@ mod tests {
     fn verified_invite(email: &str) -> VerifiedInvite {
         VerifiedInvite {
             invite_id: 1,
-            league_id: 1,
             email: email.to_string(),
             league_name: "Test League".into(),
         }

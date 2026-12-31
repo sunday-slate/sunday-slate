@@ -6,8 +6,8 @@ pub(crate) mod weekly_rosters;
 
 use serde::de::DeserializeOwned;
 
-use crate::error::NflDataError;
-use crate::model::SeasonType;
+use crate::error::NflverseDataError;
+use nfl_model::SeasonType;
 
 /// Strict CSV parse: any undeserializable or unconvertible row fails the whole
 /// asset (a silently dropped row would be a player quietly missing from
@@ -16,7 +16,7 @@ pub(crate) fn parse_csv<Raw, T, F>(
     asset: &str,
     bytes: &[u8],
     convert: F,
-) -> Result<Vec<T>, NflDataError>
+) -> Result<Vec<T>, NflverseDataError>
 where
     Raw: DeserializeOwned,
     F: Fn(Raw) -> Result<Option<T>, String>,
@@ -26,12 +26,12 @@ where
     for (i, record) in reader.deserialize::<Raw>().enumerate() {
         // 1-based file line: +1 for the header, +1 for zero-indexing.
         let row = (i + 2) as u64;
-        let raw = record.map_err(|e| NflDataError::Parse {
+        let raw = record.map_err(|e| NflverseDataError::Parse {
             asset: asset.to_string(),
             row,
             source: Box::new(e),
         })?;
-        if let Some(value) = convert(raw).map_err(|msg| NflDataError::Parse {
+        if let Some(value) = convert(raw).map_err(|msg| NflverseDataError::Parse {
             asset: asset.to_string(),
             row,
             source: msg.into(),

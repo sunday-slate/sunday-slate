@@ -1,7 +1,7 @@
-use nfl_model::NflPlayerId;
+use nfl_model::{NflPlayerId, SeasonWeek};
 
 use crate::store::player_link::{self, PlayerLink};
-use crate::{NflData, NflDataError, SeasonWeek};
+use crate::{NflData, NflDataError};
 
 pub(crate) enum LinkOutcome {
     Linked,

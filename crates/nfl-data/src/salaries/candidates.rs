@@ -1,6 +1,6 @@
 use crate::NflDataError;
-use crate::{Player, SeasonWeek, TeamAbbr, WeeklyRosterEntry};
 use fanduel_data::SalariedPlayer;
+use nfl_model::{Player, SeasonWeek, TeamAbbr, WeeklyRosterEntry};
 
 pub struct Candidate {
     pub gsis_id: String,

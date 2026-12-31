@@ -6,26 +6,26 @@ use crate::tests::TestApp;
 use crate::tests::factories::{self, TeamOptions};
 use crate::tests::publish_slate;
 
-fn week() -> nfl_data::SeasonWeek {
-    nfl_data::SeasonWeek {
-        season: nfl_data::Season(2026),
-        week: nfl_data::Week(1),
+fn week() -> nfl_model::SeasonWeek {
+    nfl_model::SeasonWeek {
+        season: nfl_model::Season(2026),
+        week: nfl_model::Week(1),
     }
 }
 
-fn game() -> nfl_data::Game {
-    nfl_data::Game {
+fn game() -> nfl_model::Game {
+    nfl_model::Game {
         game_id: "2026_01_BUF_KC".into(),
         season_week: week(),
         kickoff: Some(datetime!(2099-09-13 17:00 UTC)),
-        home_team: nfl_data::TeamAbbr::KC,
-        away_team: nfl_data::TeamAbbr::BUF,
+        home_team: nfl_model::TeamAbbr::KC,
+        away_team: nfl_model::TeamAbbr::BUF,
         home_score: None,
         away_score: None,
     }
 }
 
-fn players() -> Vec<nfl_data::Player> {
+fn players() -> Vec<nfl_model::Player> {
     vec![
         factories::player_at("00-Q", "Quinn Back", "QB"),
         factories::player_at("00-R1", "Alpha Runner", "RB"),
@@ -39,7 +39,7 @@ fn players() -> Vec<nfl_data::Player> {
 }
 
 /// Publish the fixture slate, create a team, and sign its owner in.
-async fn setup(games: &[nfl_data::Game]) -> (TestApp, i64, nfl_data::slates::SlateId) {
+async fn setup(games: &[nfl_model::Game]) -> (TestApp, i64, nfl_data::slates::SlateId) {
     let app = TestApp::new().await;
     let team = factories::team(&app.pool, TeamOptions::default()).await;
     let slate = publish_slate(&app, week(), games, &players()).await;
@@ -145,13 +145,13 @@ async fn resume_and_save_a_draft_by_slate_id() {
 
 #[tokio::test]
 async fn picker_offers_slate_games_even_without_candidates_for_the_slot() {
-    let early = nfl_data::Game {
+    let early = nfl_model::Game {
         game_id: "2026_01_LV_DEN".into(),
-        home_team: nfl_data::TeamAbbr::DEN,
-        away_team: nfl_data::TeamAbbr::LV,
+        home_team: nfl_model::TeamAbbr::DEN,
+        away_team: nfl_model::TeamAbbr::LV,
         ..game()
     };
-    let late = nfl_data::Game {
+    let late = nfl_model::Game {
         kickoff: Some(datetime!(2099-09-13 20:25 UTC)),
         ..game()
     };
@@ -206,7 +206,7 @@ async fn locked_slate_mutations_are_forbidden_and_keep_stored_picks() {
     .await
     .assert_status(axum::http::StatusCode::SEE_OTHER);
 
-    let started = nfl_data::Game {
+    let started = nfl_model::Game {
         kickoff: Some(datetime!(2026-09-13 17:00 UTC)),
         ..game()
     };

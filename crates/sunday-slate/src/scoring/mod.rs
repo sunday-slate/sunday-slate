@@ -1,5 +1,7 @@
 pub mod service;
 
+use crate::format::hundredths;
+
 /// The score that wins a contest: the highest, and only when it beats zero.
 /// A slate nobody has played yet scores every lineup at 0.0, and that has no
 /// winner.
@@ -17,58 +19,10 @@ pub fn ties(a: f64, b: f64) -> bool {
     hundredths(a) == hundredths(b)
 }
 
-/// A score in whole hundredths — the precision at which the league reads a
-/// score, and so the precision at which two scores are the same score.
-pub(crate) fn hundredths(points: f64) -> i64 {
-    (points * 100.0).round() as i64
-}
-
-/// A projection at the one decimal pick rows show, `"18.4"`.
-pub fn format_projection(points: f64) -> String {
-    format!("{points:.1}")
-}
-
-/// A projection rounded exactly as `format_projection` shows it, so sums and
-/// comparisons agree with the rows.
-pub fn displayed_projection(points: f64) -> f64 {
-    format_projection(points).parse().unwrap_or(points)
-}
-
-/// A score as the reader sees it: `1247.5` -> `"1,247.50"`.
-///
-/// Rounds to whole hundredths first, rather than `trunc`/`fract`, so `9.999`
-/// carries into the whole part instead of giving `"9.100"`, and a negative
-/// score keeps its sign.
-pub fn format_points(points: f64) -> String {
-    let hundredths = hundredths(points);
-    let sign = if hundredths < 0 { "-" } else { "" };
-    let hundredths = hundredths.unsigned_abs();
-    let whole = group_digits(&(hundredths / 100).to_string());
-    let frac = hundredths % 100;
-    format!("{sign}{whole}.{frac:02}")
-}
-
-/// A whole-dollar figure as the reader sees it: `5700` -> `"5,700"`.
-pub fn format_thousands(v: i64) -> String {
-    let sign = if v < 0 { "-" } else { "" };
-    format!("{sign}{}", group_digits(&v.unsigned_abs().to_string()))
-}
-
-/// `"1234567"` -> `"1,234,567"`.
-fn group_digits(digits: &str) -> String {
-    let mut out = String::new();
-    for (i, ch) in digits.char_indices() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::format::format_points;
 
     #[test]
     fn winning_score_is_the_maximum_above_zero() {
@@ -77,21 +31,6 @@ mod tests {
         assert_eq!(winning_score(Vec::<f64>::new()), None);
         assert_eq!(winning_score(vec![0.0, 0.0]), None);
         assert_eq!(winning_score(vec![-8.0, -2.0]), None);
-    }
-
-    #[test]
-    fn format_points_groups_signs_and_rounds() {
-        assert_eq!(format_points(1247.5), "1,247.50");
-        assert_eq!(format_points(-3.2), "-3.20");
-        assert_eq!(format_points(9.999), "10.00");
-        assert_eq!(format_points(1234567.0), "1,234,567.00");
-    }
-
-    #[test]
-    fn format_thousands_groups_and_signs() {
-        assert_eq!(format_thousands(700), "700");
-        assert_eq!(format_thousands(5700), "5,700");
-        assert_eq!(format_thousands(-1234567), "-1,234,567");
     }
 
     #[test]

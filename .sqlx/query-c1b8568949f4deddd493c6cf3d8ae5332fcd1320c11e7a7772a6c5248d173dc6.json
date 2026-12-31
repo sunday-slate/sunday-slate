@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!: i64\",\n                  email AS \"email!: String\",\n                  expires_at AS \"expires_at!: PrimitiveDateTime\",\n                  accepted_at AS \"accepted_at: PrimitiveDateTime\"\n           FROM invites\n           WHERE league_id = ?1\n           ORDER BY (accepted_at IS NOT NULL), created_at DESC",
+  "query": "SELECT id AS \"id!: i64\",\n                  email AS \"email!: String\",\n                  accepted_at AS \"accepted_at: PrimitiveDateTime\"\n           FROM invites\n           WHERE league_id = ?1\n           ORDER BY (accepted_at IS NOT NULL), created_at DESC",
   "describe": {
     "columns": [
       {
@@ -26,19 +26,8 @@
         }
       },
       {
-        "name": "expires_at!: PrimitiveDateTime",
-        "ordinal": 2,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "invites",
-            "name": "expires_at"
-          }
-        }
-      },
-      {
         "name": "accepted_at: PrimitiveDateTime",
-        "ordinal": 3,
+        "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -54,9 +43,8 @@
     "nullable": [
       false,
       false,
-      false,
       true
     ]
   },
-  "hash": "8f3e4638586c4fd0b8316dd1363727ab45e09f7717aeb6de820f407ed3b0a293"
+  "hash": "c1b8568949f4deddd493c6cf3d8ae5332fcd1320c11e7a7772a6c5248d173dc6"
 }

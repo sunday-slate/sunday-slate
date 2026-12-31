@@ -3,7 +3,8 @@ use std::collections::BTreeSet;
 use fanduel_data::SalariedPlayer;
 
 use super::{link_salary_week, save_fanduel_salaries};
-use crate::{NflData, NflDataError, SeasonWeek};
+use crate::{NflData, NflDataError};
+use nfl_model::SeasonWeek;
 
 #[derive(Debug)]
 pub(crate) enum ImportOutcome {
