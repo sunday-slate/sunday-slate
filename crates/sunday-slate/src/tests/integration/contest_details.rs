@@ -1,27 +1,18 @@
 //! Contest details: route coverage for `GET /contests/{id}` through the HTTP
 //! test harness.
 
-use std::sync::Arc;
-
 use axum::http::StatusCode;
-use nfl_data::{Game, NflData, PlayerWeekStats, Season, SeasonWeek, TeamAbbr, Week};
-use sqlx::SqlitePool;
-use time::OffsetDateTime;
+use nfl_data::{Game, PlayerWeekStats, Season, SeasonWeek, TeamAbbr, Week};
 use time::macros::datetime;
 
 use crate::tests::factories::{self, TeamOptions};
-use crate::tests::utils::{attr_before, card_points, list_item_containing};
+use crate::tests::utils::{attr_before, card_points, list_item_containing, text_of, texts};
 use crate::tests::{TestApp, publish_slate, upload_slate};
 
 const WEEK: SeasonWeek = SeasonWeek {
     season: Season(2026),
     week: Week(1),
 };
-
-async fn app_at(pool: &SqlitePool, now: OffsetDateTime) -> TestApp {
-    let nfl = Arc::new(NflData::in_memory().await.unwrap());
-    TestApp::from_pool_with_nfl_at(pool.clone(), nfl, now).await
-}
 
 fn slate_game() -> Game {
     Game {
@@ -30,9 +21,10 @@ fn slate_game() -> Game {
     }
 }
 
-#[sqlx::test]
-async fn contest_details_404s_unknown_and_non_numeric_ids(pool: SqlitePool) {
-    let app = TestApp::from_pool(pool.clone()).await;
+#[tokio::test]
+async fn contest_details_404s_unknown_and_non_numeric_ids() {
+    let app = TestApp::new().await;
+    let pool = app.pool.clone();
     let a = factories::team(&pool, TeamOptions::default()).await;
     app.login_as(&a.owner).await;
     app.get("/contests/999")
@@ -43,9 +35,10 @@ async fn contest_details_404s_unknown_and_non_numeric_ids(pool: SqlitePool) {
         .assert_status(StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test]
-async fn contest_details_requires_login(pool: SqlitePool) {
-    let app = TestApp::from_pool(pool.clone()).await;
+#[tokio::test]
+async fn contest_details_requires_login() {
+    let app = TestApp::new().await;
+    let pool = app.pool.clone();
     // A user must already exist, or the app's fresh-install gate redirects
     // everything to /setup instead of exercising `login_required`.
     factories::team(&pool, TeamOptions::default()).await;
@@ -60,9 +53,10 @@ async fn contest_details_requires_login(pool: SqlitePool) {
     );
 }
 
-#[sqlx::test]
-async fn players_tab_orders_official_scores_and_filters_by_position(pool: SqlitePool) {
-    let app = app_at(&pool, datetime!(2026-09-16 12:00 UTC)).await;
+#[tokio::test]
+async fn players_tab_orders_official_scores_and_filters_by_position() {
+    let app = TestApp::at(datetime!(2026-09-16 12:00 UTC)).await;
+    let pool = app.pool.clone();
     let team = factories::team(&pool, TeamOptions::default()).await;
     let games = [slate_game()];
     let players = [
@@ -84,39 +78,36 @@ async fn players_tab_orders_official_scores_and_filters_by_position(pool: Sqlite
         ..factories::scoreless_defense_stats(team, opponent, 1)
     };
     publish_slate(&app, WEEK, &games, &players).await;
-    app.nfl
-        .seed_week_stats_for_test(
-            WEEK.season,
-            &[
-                rushing("00-B", 40),
-                rushing("00-A", 90),
-                rushing("00-E", 90),
-                PlayerWeekStats {
-                    fumbles_lost: 1,
-                    ..rushing("00-F", 0)
-                },
-                PlayerWeekStats {
-                    season_week: WEEK,
-                    opponent: Some(TeamAbbr::BUF),
-                    passing_yards: 250,
-                    ..factories::player_stats("00-C", 1)
-                },
-                PlayerWeekStats {
-                    team: TeamAbbr::BUF,
-                    opponent: Some(TeamAbbr::KC),
-                    ..rushing("00-BUF", 0)
-                },
-            ],
-            &[
-                defense("BUF", "KC"),
-                nfl_data::TeamWeekStats {
-                    sacks: 3,
-                    ..defense("KC", "BUF")
-                },
-            ],
-        )
-        .await
-        .unwrap();
+    app.import_stats(
+        &[
+            rushing("00-B", 40),
+            rushing("00-A", 90),
+            rushing("00-E", 90),
+            PlayerWeekStats {
+                fumbles_lost: 1,
+                ..rushing("00-F", 0)
+            },
+            PlayerWeekStats {
+                season_week: WEEK,
+                opponent: Some(TeamAbbr::BUF),
+                passing_yards: 250,
+                ..factories::player_stats("00-C", 1)
+            },
+            PlayerWeekStats {
+                team: TeamAbbr::BUF,
+                opponent: Some(TeamAbbr::KC),
+                ..rushing("00-BUF", 0)
+            },
+        ],
+        &[
+            defense("BUF", "KC"),
+            nfl_data::TeamWeekStats {
+                sacks: 3,
+                ..defense("KC", "BUF")
+            },
+        ],
+    )
+    .await;
     let slate = upload_slate(&app, WEEK, &games, &players).await;
     let rival = factories::team(&pool, TeamOptions::default()).await;
     factories::full_entry(&pool, slate, team.team.id, "00-A").await;
@@ -130,7 +121,6 @@ async fn players_tab_orders_official_scores_and_filters_by_position(pool: Sqlite
     let all = app.get(&tab).await;
     all.assert_status_ok();
     let all = all.text();
-    let drafted = |share: &str| format!(r#"<div class="pick-fact">{share}</div>"#);
     let at = |name: &str| all.find(name).unwrap_or_else(|| panic!("{name} in {all}"));
     assert!(at("Charlie Passer") < at("Alpha Runner"));
     assert!(at("Alpha Runner") < at("Bravo Runner"));
@@ -148,11 +138,12 @@ async fn players_tab_orders_official_scores_and_filters_by_position(pool: Sqlite
     let alpha = list_item_containing(&backs, "Alpha Runner");
     assert_eq!(card_points(alpha), "9.00");
     assert!(
-        alpha.contains("<span>90 RuY</span><b>9.00</b>") && alpha.contains(&drafted("100.0%")),
+        text_of(alpha, "li").contains("Drafted 100.0%")
+            && texts(alpha, ".score-line") == ["90 RuY9.00"],
         "the card opens to the score breakdown and draft share: {alpha}"
     );
     assert!(
-        list_item_containing(&backs, "Echo Runner").contains(&drafted("0.0%")),
+        text_of(list_item_containing(&backs, "Echo Runner"), "li").contains("Drafted 0.0%"),
         "another league's picks don't count as drafted"
     );
     let detail = format!(
@@ -181,9 +172,10 @@ async fn players_tab_orders_official_scores_and_filters_by_position(pool: Sqlite
         .assert_status_not_found();
 }
 
-#[sqlx::test]
-async fn players_tab_opens_at_kickoff(pool: SqlitePool) {
-    let app = app_at(&pool, datetime!(2026-09-13 16:00 UTC)).await;
+#[tokio::test]
+async fn players_tab_opens_at_kickoff() {
+    let app = TestApp::at(datetime!(2026-09-13 16:00 UTC)).await;
+    let pool = app.pool.clone();
     let team = factories::team(&pool, TeamOptions::default()).await;
     let slate = publish_slate(&app, WEEK, &[slate_game()], &[]).await;
     app.login_as(&team.owner).await;

@@ -1,7 +1,6 @@
 //! Authenticated contest SSE: one SlateId's score region updates, another's
 //! subscription stays untouched.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
@@ -131,11 +130,11 @@ fn box_score(game: &nfl_data::Game, observed_at: time::OffsetDateTime) -> LiveGa
     }
 }
 
-#[sqlx::test]
-async fn score_region_updates_for_one_slate_and_not_another(pool: sqlx::SqlitePool) {
-    let nfl = Arc::new(nfl_data::NflData::in_memory().await.unwrap());
+#[tokio::test]
+async fn score_region_updates_for_one_slate_and_not_another() {
     let now = datetime!(2026-09-13 18:00 UTC);
-    let app = TestApp::from_pool_with_nfl_at(pool.clone(), nfl, now).await;
+    let app = TestApp::live_at(now).await;
+    let pool = app.pool.clone();
     let team = factories::team(&pool, TeamOptions::default()).await;
 
     // The live slate is the current one: the latest week, without official stats.
@@ -318,11 +317,11 @@ async fn score_region_updates_for_one_slate_and_not_another(pool: sqlx::SqlitePo
     next_fragment(&mut first_body, &mut next_text, "28.00").await;
 }
 
-#[sqlx::test]
-async fn player_stream_filters_by_position_and_spaces_its_frames(pool: sqlx::SqlitePool) {
-    let nfl = Arc::new(NflData::in_memory().await.unwrap());
+#[tokio::test]
+async fn player_stream_filters_by_position_and_spaces_its_frames() {
     let now = datetime!(2026-09-13 18:00 UTC);
-    let app = TestApp::from_pool_with_nfl_at(pool.clone(), nfl, now).await;
+    let app = TestApp::live_at(now).await;
+    let pool = app.pool.clone();
     let team = factories::team(&pool, TeamOptions::default()).await;
     let game = game("2026_01_BUF_KC", week(1), datetime!(2026-09-13 17:00 UTC));
     let slate = publish_slate(

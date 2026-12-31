@@ -169,6 +169,7 @@ impl FromRequestParts<AppState> for TeamCreator {
 mod tests {
     use super::*;
     use crate::leagues::store as leagues;
+    use crate::tests::utils::open_db;
     use crate::users::store as users;
     use sqlx::SqlitePool;
 
@@ -200,7 +201,7 @@ mod tests {
     async fn admin_without_team_and_ambient_league_creates_without_invite(pool: SqlitePool) {
         let league = seed_league(&pool).await;
         let admin = make_user(&pool, "admin@test.local", true).await;
-        let db = Db::test(pool.clone());
+        let db = open_db(&pool).await;
         let target = team_creation_target(&db, Some(league.clone()), None, None, &admin)
             .await
             .expect("target")
@@ -214,7 +215,7 @@ mod tests {
         let league = seed_league(&pool).await;
         let admin = make_user(&pool, "admin@test.local", true).await;
         give_team(&pool, league.id, &admin).await;
-        let db = Db::test(pool.clone());
+        let db = open_db(&pool).await;
         let target = team_creation_target(&db, Some(league), None, None, &admin)
             .await
             .expect("target");
@@ -229,7 +230,7 @@ mod tests {
         let league = seed_league(&pool).await;
         let invitee = make_user(&pool, "invitee@test.local", false).await;
         let invite_id = give_invite(&pool, league.id, "invitee@test.local").await;
-        let db = Db::test(pool.clone());
+        let db = open_db(&pool).await;
         // The invite carries the league, so the ambient league doesn't matter.
         let target = team_creation_target(&db, None, None, None, &invitee)
             .await
@@ -243,7 +244,7 @@ mod tests {
     async fn non_admin_without_invite_is_none(pool: SqlitePool) {
         let league = seed_league(&pool).await;
         let stranger = make_user(&pool, "stranger@test.local", false).await;
-        let db = Db::test(pool.clone());
+        let db = open_db(&pool).await;
         let target = team_creation_target(&db, Some(league), None, None, &stranger)
             .await
             .expect("target");
@@ -256,7 +257,7 @@ mod tests {
         let member = make_user(&pool, "member@test.local", false).await;
         give_team(&pool, league.id, &member).await;
         give_invite(&pool, league.id, "member@test.local").await;
-        let db = Db::test(pool.clone());
+        let db = open_db(&pool).await;
         let target = team_creation_target(&db, Some(league), None, None, &member)
             .await
             .expect("target");
@@ -269,7 +270,7 @@ mod tests {
         let league_b = leagues::create(&pool, "League B").await.expect("league");
         let invitee = make_user(&pool, "invitee@test.local", false).await;
         let invite_id = give_invite(&pool, league_b.id, "invitee@test.local").await;
-        let db = Db::test(pool.clone());
+        let db = open_db(&pool).await;
         let target = team_creation_target(&db, Some(league_a), None, None, &invitee)
             .await
             .expect("target")
@@ -292,7 +293,7 @@ mod tests {
         .await
         .expect("age invite");
         give_invite(&pool, league_b.id, "invitee@test.local").await;
-        let db = Db::test(pool.clone());
+        let db = open_db(&pool).await;
         let target = team_creation_target(&db, None, Some(older), None, &invitee)
             .await
             .expect("target")
@@ -316,7 +317,7 @@ mod tests {
         .expect("age invite");
         let newer = give_invite(&pool, league_b.id, "invitee@test.local").await;
         invites::mark_accepted(&pool, older).await.expect("accept");
-        let db = Db::test(pool.clone());
+        let db = open_db(&pool).await;
         let target = team_creation_target(&db, None, Some(older), None, &invitee)
             .await
             .expect("target")

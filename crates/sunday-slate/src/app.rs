@@ -10,7 +10,7 @@ use crate::state::Shutdown;
 use crate::{AppState, Config, Db};
 pub struct App {
     pub router: Router,
-    state: AppState,
+    pub(crate) state: AppState,
 }
 
 impl App {

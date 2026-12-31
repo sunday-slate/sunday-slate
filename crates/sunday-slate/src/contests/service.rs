@@ -951,7 +951,6 @@ mod tests {
     use crate::tests::TestApp;
     use crate::tests::factories::{self, TeamOptions};
     use nfl_data::{Game, Season, TeamAbbr, Week};
-    use sqlx::SqlitePool;
     use time::OffsetDateTime;
     use time::macros::datetime;
 
@@ -1209,9 +1208,10 @@ mod tests {
         assert_eq!(rows[2].kickoff, None);
     }
 
-    #[sqlx::test]
-    async fn details_none_for_unknown_contest(pool: SqlitePool) {
-        let app = TestApp::from_pool(pool.clone()).await;
+    #[tokio::test]
+    async fn details_none_for_unknown_contest() {
+        let app = TestApp::new().await;
+        let pool = app.pool.clone();
         let fixture = factories::team(&pool, TeamOptions::default()).await;
         let details = details_for_league(&app.state(), fixture.league.id, None, SlateId(999))
             .await
@@ -1219,9 +1219,10 @@ mod tests {
         assert!(details.is_none());
     }
 
-    #[sqlx::test]
-    async fn details_excludes_other_leagues(pool: SqlitePool) {
-        let app = TestApp::from_pool(pool.clone()).await;
+    #[tokio::test]
+    async fn details_excludes_other_leagues() {
+        let app = TestApp::new().await;
+        let pool = app.pool.clone();
         let mine = factories::team(&pool, TeamOptions::default()).await;
         let other = factories::team(&pool, TeamOptions::default()).await;
         let week = SeasonWeek {

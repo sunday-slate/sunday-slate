@@ -120,7 +120,7 @@ mod tests {
     async fn send_reset_email_delivers_link_to_user() {
         let app = TestApp::new().await;
         let gen_user = factories::user(&app.pool, UserOptions::default()).await;
-        let db = Db::test(app.pool.clone());
+        let db = app.state.db.clone();
 
         send_reset_email(
             &db,
@@ -162,7 +162,7 @@ mod tests {
     async fn send_reset_email_matches_email_case_insensitively() {
         let app = TestApp::new().await;
         let gen_user = factories::user(&app.pool, UserOptions::default()).await;
-        let db = Db::test(app.pool.clone());
+        let db = app.state.db.clone();
 
         send_reset_email(
             &db,
@@ -187,7 +187,7 @@ mod tests {
     #[tokio::test]
     async fn send_reset_email_unknown_address_sends_nothing() {
         let app = TestApp::new().await;
-        let db = Db::test(app.pool.clone());
+        let db = app.state.db.clone();
 
         let email: String = SafeEmail().fake();
 
@@ -209,7 +209,7 @@ mod tests {
         let mailer = failing_mailer();
         let app = TestApp::new_with_mailer(mailer).await;
         let gen_user = factories::user(&app.pool, UserOptions::default()).await;
-        let db = Db::test(app.pool.clone());
+        let db = app.state.db.clone();
 
         let result = send_reset_email(
             &db,

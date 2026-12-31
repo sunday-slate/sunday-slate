@@ -2,12 +2,10 @@
 //! resolution, stale-session fallback.
 
 use crate::tests::factories::{self, LeagueOptions, TeamOptions, UserOptions};
-use crate::tests::nfl::mocked_nfl;
 use crate::tests::publish_slate;
 use crate::tests::test_app::TestApp;
 use http::StatusCode;
 use nfl_data::Game;
-use sqlx::SqlitePool;
 use time::OffsetDateTime;
 use time::macros::datetime;
 
@@ -264,10 +262,10 @@ const KICKOFF: OffsetDateTime = datetime!(2025-09-07 17:00 UTC);
 
 /// The entry page is an entity route too: opening an entry in the league the
 /// user is not currently in switches the active league.
-#[sqlx::test]
-async fn entry_page_sticky_switches_the_active_league(pool: SqlitePool) {
-    let (nfl, _mock) = mocked_nfl(nfl_data::Season(2025)).await;
-    let app = TestApp::from_pool_with_nfl_at(pool.clone(), nfl, KICKOFF).await;
+#[tokio::test]
+async fn entry_page_sticky_switches_the_active_league() {
+    let app = TestApp::at(KICKOFF).await;
+    let pool = app.pool.clone();
 
     // Created first, so it holds the lower id and is where the fallback starts.
     let fallback_league = factories::league(&pool, LeagueOptions::default()).await;

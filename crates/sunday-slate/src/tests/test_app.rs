@@ -1,118 +1,107 @@
-use crate::avatars::AvatarFetchRunner;
-use crate::{router, sessions, tests::utils};
 use axum::Router;
 use axum_test::multipart::{MultipartForm, Part};
 use nfl_data::{
-    AdminConfig, Game, NflData, NflDataConfig, Player, Season, SeasonWeek, TeamAbbr, Week,
-    slates::SlateId,
+    AdminConfig, Game, NflData, NflDataConfig, Player, PlayerWeekStats, Season, SeasonWeek,
+    Tank01Config, TeamAbbr, TeamWeekStats, Week, slates::SlateId,
 };
+use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 use tempfile::TempDir;
-use time::{Duration, OffsetDateTime, macros::datetime};
+use time::{OffsetDateTime, macros::datetime};
 
 use axum::http::StatusCode;
 use axum_test::{TestResponse, TestServer};
+use nfl_fakes::FakeNflverse;
 use nfl_model::NflPlayerId;
 use sqlx::SqlitePool;
+use utils::Secret;
 
 use crate::mail::Mailer;
 use crate::tests::factories::{self, GeneratedUser, UserOptions};
-use crate::{AppState, Config, Db, User};
+use crate::{App, AppState, Config, User};
 
 pub struct TestApp {
     pub server: TestServer,
     pub pool: SqlitePool,
     pub mailer: Mailer,
     pub nfl: Arc<NflData>,
+    /// Where `nfl` syncs from.
+    pub nflverse: FakeNflverse,
     pub state: AppState,
     // Keeps the per-test storage directory alive; removed on drop.
     pub _storage_dir: TempDir,
 }
 
 impl TestApp {
-    /// Build a `TestApp` from a pool created by `#[sqlx::test]`.
-    /// Uses `Mailer::capture` for the mailer.
-    pub async fn from_pool(pool: SqlitePool) -> Self {
-        Self::from_pool_with_mailer(pool, Mailer::capture("Sunday Slate <no-reply@example.com>"))
-            .await
+    /// The app as `main` builds it, in a storage folder of its own.
+    pub async fn new() -> Self {
+        Self::new_with(|_| ()).await
     }
 
-    /// Like `from_pool` but accepts a custom `Mailer` (e.g. `failing_mailer()`).
-    pub async fn from_pool_with_mailer(pool: SqlitePool, mailer: Mailer) -> Self {
-        Self::build(pool, mailer, None, None).await
-    }
-
-    /// Like `from_pool_at`, with an explicit NFL-data handle (e.g. one whose
-    /// season differs from the in-memory default).
-    pub async fn from_pool_with_nfl_at(
-        pool: SqlitePool,
-        nfl: Arc<NflData>,
-        now: OffsetDateTime,
-    ) -> Self {
-        Self::build(
-            pool,
-            Mailer::capture("Sunday Slate <no-reply@example.com>"),
-            Some(now),
-            Some(nfl),
-        )
+    /// Like `new`, with the clock fixed at `now`, in the season `now` is in.
+    pub async fn at(now: OffsetDateTime) -> Self {
+        Self::new_with(|config| {
+            config.nfl.season = Season::on(now.date());
+            config.nfl.now_override = Some(now);
+        })
         .await
     }
 
-    async fn build(
-        pool: SqlitePool,
-        mailer: Mailer,
-        now_override: Option<OffsetDateTime>,
-        nfl_override: Option<Arc<NflData>>,
-    ) -> Self {
+    /// Like `at`, with live scoring on. Tank01 cannot be reached, so only a
+    /// test's own reports arrive.
+    pub async fn live_at(now: OffsetDateTime) -> Self {
+        Self::new_with(|config| {
+            config.nfl.season = Season::on(now.date());
+            config.nfl.now_override = Some(now);
+            config.nfl.tank01 =
+                Some(Tank01Config::new(Secret::new("key")).with_base_url("http://127.0.0.1:1"));
+        })
+        .await
+    }
+
+    /// Like `new`, with settings changed before the app starts.
+    pub async fn new_with(configure: impl FnOnce(&mut Config)) -> Self {
         let storage_dir = tempfile::tempdir().expect("temp storage dir");
+        let mut config = config(storage_dir.path(), Season::default());
+        configure(&mut config);
+        let nflverse = FakeNflverse::start(config.nfl.season).await;
+        config.nfl.github_api_base = nflverse.uri();
+        let app = App::build(config).await.expect("the app builds");
+        Self::start(app, storage_dir, nflverse).await
+    }
 
-        let nfl = match nfl_override {
-            Some(nfl) => nfl,
-            None => Arc::new(NflData::in_memory().await.expect("in-memory nfl-data")),
-        };
-
-        let config = Config {
-            bind_addr: "127.0.0.1:0".to_string(),
-            base_url: "http://localhost:3000".to_string(),
-            mail_from: "Sunday Slate <no-reply@example.com>".to_string(),
-            storage_dir: storage_dir.path().to_path_buf(),
-            smtp: None,
-            nfl: NflDataConfig {
-                now_override,
-                ..NflDataConfig::in_dir(storage_dir.path(), nfl.season())
-            },
-        };
-        std::fs::create_dir_all(config.media_dir()).expect("temp media dir");
-
-        let (session_layer, sessions) = sessions::layer_in_memory()
+    /// Like `new`, but sends mail through `mailer` (e.g. `failing_mailer()`).
+    pub async fn new_with_mailer(mailer: Mailer) -> Self {
+        let storage_dir = tempfile::tempdir().expect("temp storage dir");
+        let mut config = config(storage_dir.path(), Season::default());
+        let nflverse = FakeNflverse::start(config.nfl.season).await;
+        config.nfl.github_api_base = nflverse.uri();
+        let app = App::build_with_mailer(config, mailer)
             .await
-            .expect("build session layer");
+            .expect("the app builds");
+        Self::start(app, storage_dir, nflverse).await
+    }
 
-        let db = Db::test(pool.clone());
+    /// The same site, restarted at `now`. Nobody is signed in.
+    pub async fn restart_at(self, now: OffsetDateTime) -> Self {
+        let mut config = (*self.state.config).clone();
+        config.nfl.now_override = Some(now);
+        let app = App::build(config).await.expect("the app builds");
+        Self::start(app, self._storage_dir, self.nflverse).await
+    }
 
-        let avatar_runner = Arc::new(AvatarFetchRunner::new());
-
-        let state = AppState {
-            db,
-            sessions,
-            config: Arc::new(config),
-            mailer: mailer.clone(),
-            nfl: nfl.clone(),
-            avatar_runner,
-            shutdown: Default::default(),
-        };
-
-        // Cookie jar on: each response's Set-Cookie is saved and replayed on the
-        // next request from this server, so login/flash/logout carry automatically.
-        let server = TestServer::builder()
-            .save_cookies()
-            .build(router::build(state.clone(), session_layer));
-
+    async fn start(app: App, storage_dir: TempDir, nflverse: FakeNflverse) -> Self {
+        let App { router, state } = app;
+        let pool = SqlitePool::connect(&state.config.database_url())
+            .await
+            .expect("a second connection to the app database");
         TestApp {
-            server,
+            server: test_server(router),
             pool,
-            mailer,
-            nfl,
+            mailer: state.mailer.clone(),
+            nfl: state.nfl.clone(),
+            nflverse,
             state,
             _storage_dir: storage_dir,
         }
@@ -122,35 +111,61 @@ impl TestApp {
         self.state.clone()
     }
 
-    /// Build a `TestApp` with its own fresh, migrated in-memory SQLite
-    /// database instead of one supplied by `#[sqlx::test]`. Use this for
-    /// tests that don't need to seed data before the app exists — seed via
-    /// `&app.pool` afterward if you do. Uses `Mailer::capture`.
-    pub async fn new() -> Self {
-        Self::from_pool(utils::in_memory_pool().await).await
+    /// Publish players and games on nflverse and sync them. Pages show them
+    /// after the next salary upload.
+    pub async fn import(&self, players: &[Player], games: &[Game]) {
+        self.nflverse.publish(players, games);
+        self.sync().await;
     }
 
-    /// Build a host test app around a mock-configured NFL-data instance.
-    pub async fn new_with_nfl(nfl: Arc<NflData>) -> Self {
-        Self::build(
-            utils::in_memory_pool().await,
-            Mailer::capture("Sunday Slate <no-reply@example.com>"),
-            None,
-            Some(nfl),
-        )
+    /// Like `import`, for the season's stats, which replace the earlier ones.
+    pub async fn import_stats(&self, players: &[PlayerWeekStats], teams: &[TeamWeekStats]) {
+        self.nflverse.publish_stats(players, teams);
+        self.sync().await;
+    }
+
+    async fn sync(&self) {
+        let admin = self.nfl_admin();
+        admin.post("/nflverse").await.assert_status_ok();
+        let page = tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                let page = admin.get("/nflverse").await.text();
+                if !page.contains("Sync in progress") {
+                    return page;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
         .await
+        .expect("the sync ends");
+        assert!(page.contains("Last sync completed"), "{page}");
     }
 
-    /// Like `new` but accepts a custom `Mailer` (e.g. `failing_mailer()`).
-    pub async fn new_with_mailer(mailer: Mailer) -> Self {
-        Self::from_pool_with_mailer(utils::in_memory_pool().await, mailer).await
+    /// The NFL data admin pages without the app's sign-in around them.
+    fn nfl_admin(&self) -> TestServer {
+        TestServer::new(nfl_data::admin_router::<()>(
+            Arc::clone(&self.nfl),
+            AdminConfig { now_override: None },
+        ))
     }
 
-    /// Log in as `user` via the test-only `/__test/login/{user_id}` route —
-    /// no password needed, works with any `User` in the database. The cookie
-    /// jar saves the session cookie, so subsequent requests from this app are
-    /// authenticated. Returns the raw `Set-Cookie` header value for the few
-    /// tests that assert cookie attributes.
+    /// Upload one week's salaries on the admin page.
+    async fn upload_salaries(&self, week: SeasonWeek, csv: String) {
+        let form = MultipartForm::new()
+            .add_text("week", week.week.0.to_string())
+            .add_part("csv", Part::bytes(csv.into_bytes()).file_name("salary.csv"));
+        let response = self
+            .nfl_admin()
+            .post("/salary-imports")
+            .multipart(form)
+            .await;
+        response.assert_status(StatusCode::SEE_OTHER);
+        assert_eq!(
+            response.header("location").to_str().unwrap(),
+            format!("/nfl-data-admin/salary-imports/{}", week.encode())
+        );
+    }
+
     /// Create a site admin and sign in as them.
     pub async fn login_admin(&self) -> GeneratedUser {
         let admin = factories::user(
@@ -165,15 +180,19 @@ impl TestApp {
         admin
     }
 
-    pub async fn login_as(&self, user: &User) -> String {
-        let resp = self
-            .server
-            .post(&format!("/__test/login/{}", user.id))
-            .await;
-
-        resp.header("set-cookie").to_str().unwrap().to_string()
+    /// Sign in a factory user who has the default password.
+    pub async fn login_as(&self, user: &User) {
+        self.server
+            .post("/login")
+            .form(&[
+                ("email", user.email.as_str()),
+                ("password", factories::PASSWORD),
+            ])
+            .await
+            .assert_status(StatusCode::SEE_OTHER);
     }
 
+    /// Returns the raw `Set-Cookie` header, for tests that check its attributes.
     pub async fn login(&self, gen_user: &GeneratedUser) -> String {
         let resp = self
             .server
@@ -231,6 +250,23 @@ impl TestApp {
     }
 }
 
+/// Scheduled sync, Tank01 and ESPN are off, so nothing reaches the internet.
+fn config(storage_dir: &Path, season: Season) -> Config {
+    Config {
+        bind_addr: "127.0.0.1:0".to_string(),
+        base_url: "http://localhost:3000".to_string(),
+        mail_from: "Sunday Slate <no-reply@example.com>".to_string(),
+        storage_dir: storage_dir.to_path_buf(),
+        smtp: None,
+        nfl: NflDataConfig::in_dir(storage_dir, season),
+    }
+}
+
+/// Keeps each response's cookies for the next request, so a sign-in lasts.
+fn test_server(router: Router) -> TestServer {
+    TestServer::builder().save_cookies().build(router)
+}
+
 /// KC RB fixture with first/last/full names for FanDuel matching.
 pub fn headshot_player(
     nfl_player_id: NflPlayerId,
@@ -269,7 +305,7 @@ pub fn headshot_salary_games() -> Vec<Game> {
 }
 
 /// Publish one week's salaries via the real admin upload.
-/// `players` must be seeded; adds a KC defense row for validity.
+/// `players` must be imported; adds a KC defense row for validity.
 pub async fn publish_headshot_slate(app: &TestApp, week: u8, players: &[Player]) {
     let mut csv = String::from(
         r#""Id","Position","First Name","Nickname","Last Name","FPPG","Played","Salary","Game","Team","Opponent","Injury Indicator","Injury Details"
@@ -289,27 +325,11 @@ pub async fn publish_headshot_slate(app: &TestApp, week: u8, players: &[Player])
 "#
     ));
 
-    let server = TestServer::new(Router::new().nest(
-        "/nfl-data-admin",
-        nfl_data::admin_router::<()>(
-            Arc::clone(&app.nfl),
-            AdminConfig {
-                now_override: Some(datetime!(2026-09-01 00:00 UTC)),
-            },
-        ),
-    ));
-    let form = MultipartForm::new()
-        .add_text("week", week.to_string())
-        .add_part("csv", Part::bytes(csv.into_bytes()).file_name("salary.csv"));
-    let response = server
-        .post("/nfl-data-admin/salary-imports")
-        .multipart(form)
-        .await;
-    response.assert_status(StatusCode::SEE_OTHER);
-    assert_eq!(
-        response.header("location").to_str().unwrap(),
-        format!("/nfl-data-admin/salary-imports/2026{week:03}")
-    );
+    let week = SeasonWeek {
+        season: Season(2026),
+        week: Week(week),
+    };
+    app.upload_salaries(week, csv).await;
 
     let slate = app
         .nfl
@@ -318,11 +338,7 @@ pub async fn publish_headshot_slate(app: &TestApp, week: u8, players: &[Player])
         .expect("the upload publishes a slate")
         .clone();
     assert_eq!(
-        slate.season_week,
-        SeasonWeek {
-            season: Season(2026),
-            week: Week(week),
-        },
+        slate.season_week, week,
         "the published maximum slate is the uploaded week"
     );
 }
@@ -330,7 +346,7 @@ pub async fn publish_headshot_slate(app: &TestApp, week: u8, players: &[Player])
 /// Publish one week's salaries for `players` and `games`, through the real
 /// admin upload, and return the week's main slate id.
 ///
-/// The caller supplies the players and the week's games; this helper seeds
+/// The caller supplies the players and the week's games; this helper imports
 /// them, derives each row's DFS position, team, opponent, and matchup, and
 /// uses unique deterministic FanDuel player IDs. Defense rows (salary 3000) are
 /// generated for both teams of every supplied game.
@@ -340,10 +356,7 @@ pub async fn publish_slate(
     games: &[Game],
     players: &[Player],
 ) -> SlateId {
-    app.nfl
-        .seed_for_test(players, games)
-        .await
-        .expect("seed the slate's players and games");
+    app.import(players, games).await;
     upload_slate(app, week, games, players).await
 }
 
@@ -419,33 +432,7 @@ pub async fn upload_slate(
         }
     }
 
-    let clock = games
-        .iter()
-        .filter_map(|game| game.kickoff)
-        .min()
-        .map(|kickoff| kickoff - Duration::hours(1))
-        .unwrap_or_else(|| datetime!(2026-01-01 00:00 UTC));
-    let server = TestServer::new(Router::new().nest(
-        "/nfl-data-admin",
-        nfl_data::admin_router::<()>(
-            Arc::clone(&app.nfl),
-            AdminConfig {
-                now_override: Some(clock),
-            },
-        ),
-    ));
-    let form = MultipartForm::new()
-        .add_text("week", week.week.0.to_string())
-        .add_part("csv", Part::bytes(csv.into_bytes()).file_name("salary.csv"));
-    let response = server
-        .post("/nfl-data-admin/salary-imports")
-        .multipart(form)
-        .await;
-    response.assert_status(StatusCode::SEE_OTHER);
-    assert_eq!(
-        response.header("location").to_str().unwrap(),
-        format!("/nfl-data-admin/salary-imports/{}", week.encode())
-    );
+    app.upload_salaries(week, csv).await;
 
     let expected = SlateId(i64::from(week.encode()) * 10 + 1);
     assert!(

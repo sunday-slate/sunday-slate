@@ -278,6 +278,7 @@ pub async fn verify(db: &Db, raw: &str) -> Result<Option<VerifiedInvite>, AppErr
 mod tests {
     use super::*;
     use crate::auth::password;
+    use crate::tests::utils::open_db;
     use sqlx::SqlitePool;
 
     async fn seed_league(pool: &SqlitePool, name: &str) -> i64 {
@@ -352,7 +353,7 @@ mod tests {
         let id = upsert(&pool, league, "a@b.com", &hash)
             .await
             .expect("upsert");
-        let db = Db::test(pool.clone());
+        let db = open_db(&pool).await;
 
         let good = verify(&db, &format!("{id}.{secret}"))
             .await
@@ -572,7 +573,7 @@ mod tests {
                 .expect("find_active_any")
                 .is_none()
         );
-        let db = Db::test(pool.clone());
+        let db = open_db(&pool).await;
         assert!(
             verify(&db, &format!("{id}.{secret}"))
                 .await
