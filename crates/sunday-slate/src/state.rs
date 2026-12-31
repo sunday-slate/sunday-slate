@@ -41,14 +41,3 @@ impl Shutdown {
         self.0.subscribe()
     }
 }
-
-impl AppState {
-    pub fn now(&self) -> time::OffsetDateTime {
-        self.config.now()
-    }
-
-    /// `now()` in US Eastern, so day boundaries match slate dates.
-    pub fn now_eastern(&self) -> time::OffsetDateTime {
-        nfl_data::to_eastern(self.now())
-    }
-}

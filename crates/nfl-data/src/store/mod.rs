@@ -15,10 +15,9 @@ pub(crate) use player_link::PlayerLink;
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
-/// A read-only reader pool and a single-connection writer pool for file
-/// databases: writes only happen inside `write_tx` on the writer, and the
-/// reader rejects writes at the database level. Fresh in-memory stores (test
-/// only) alias one shared pool instead.
+/// A read-only reader pool and a single-connection writer pool: writes only
+/// happen inside `write_tx` on the writer, and the reader rejects writes at the
+/// database level.
 #[derive(Clone)]
 pub(crate) struct Store {
     read: SqlitePool,
@@ -27,31 +26,6 @@ pub(crate) struct Store {
 
 impl Store {
     pub(crate) async fn open(database_url: &str) -> Result<Self, NflDataError> {
-        if database_url == "sqlite::memory:" || database_url == "sqlite://:memory:" {
-            return Self::in_memory().await;
-        }
-        Self::connect_options(database_url).await
-    }
-
-    /// Fresh, empty, test-only store: one shared in-memory pool serving both
-    /// reads and writes. Separate `:memory:` connections would be distinct
-    /// databases, so both accessors alias the same pool and the reader/writer
-    /// split does not apply here.
-    pub(crate) async fn in_memory() -> Result<Self, NflDataError> {
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect_with(Self::options("sqlite::memory:")?)
-            .await?;
-
-        MIGRATOR.run(&pool).await?;
-
-        Ok(Self {
-            read: pool.clone(),
-            write: pool,
-        })
-    }
-
-    async fn connect_options(database_url: &str) -> Result<Self, NflDataError> {
         let write = SqlitePoolOptions::new()
             .max_connections(1)
             .acquire_timeout(Duration::from_secs(30))
@@ -107,42 +81,11 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    async fn store() -> Store {
-        Store::in_memory().await.expect("in-memory store")
-    }
-
-    #[tokio::test]
-    async fn in_memory_recognizes_both_url_forms() {
-        let dotted = Store::open("sqlite://:memory:").await.expect("dotted form");
-        player_link::save_links(
-            &dotted,
-            &[PlayerLink {
-                fd_player_id: 1,
-                gsis_player_id: "00-1".into(),
-                espn_player_id: None,
-            }],
-        )
-        .await
-        .expect("save");
-        let bare = Store::open("sqlite::memory:").await.expect("bare form");
-        player_link::save_links(
-            &bare,
-            &[PlayerLink {
-                fd_player_id: 2,
-                gsis_player_id: "00-2".into(),
-                espn_player_id: None,
-            }],
-        )
-        .await
-        .expect("save");
-        assert_eq!(player_link::links(dotted.reader()).await.unwrap().len(), 1);
-        assert_eq!(player_link::links(bare.reader()).await.unwrap().len(), 1);
-    }
+    use crate::test::test_support::temp_store;
 
     #[tokio::test]
     async fn write_tx_rolls_back_on_error() {
-        let store = store().await;
+        let (store, _dir) = temp_store().await;
         let result: Result<(), NflDataError> = store
             .write_tx(async |conn| {
                 sqlx::query(

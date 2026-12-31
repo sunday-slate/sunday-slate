@@ -24,6 +24,7 @@ use axum_htmx::HxRequest;
 use garde::Validate;
 use serde::Deserialize;
 use std::collections::HashSet;
+use time::OffsetDateTime;
 #[cfg(test)]
 use time::macros::datetime;
 use tower_sessions::Session;
@@ -307,12 +308,12 @@ pub async fn show(
             .await?
             .ok_or(AppError::NotFound)?;
     let edit_team_id = viewer_team.map(|t| t.id).filter(|id| *id == team_id);
-    let now = state.now_eastern();
+    let now = OffsetDateTime::now_utc();
 
     // Officially-decided contests only; `score_entries` narrows them to this
     // team's entries. A live contest stays out: the open-contests section
     // above owns the live row.
-    let results = contests_service::official_contest_weeks(&state).await?;
+    let results = contests_service::official_contest_weeks(&state, now).await?;
     let scores = scoring_service::score_entries(&team.entries, &results.snapshot, &results.slates);
 
     let scored = scores

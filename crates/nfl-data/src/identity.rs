@@ -63,8 +63,11 @@ impl NflData {
 
 #[cfg(test)]
 mod tests {
-    use crate::{NflData, Season, Week};
+    use crate::test::factories::game_at;
+    use crate::test::test_support::TestNfl;
+    use crate::{Game, Season, Week};
     use crate::{Player, TeamAbbr, WeeklyRosterEntry};
+    use time::macros::datetime;
 
     fn player(gsis: &str, name: &str) -> Player {
         Player {
@@ -91,15 +94,17 @@ mod tests {
         }
     }
 
+    fn game() -> Game {
+        game_at("2025_01_BUF_KC", 1, datetime!(2025-09-07 17:00 UTC))
+    }
+
     #[tokio::test]
     async fn names_from_players_first_then_the_weekly_roster() {
-        let nfl = NflData::in_memory().await.unwrap();
-        nfl.seed_for_test(&[player("00-P", "Player Table")], &[])
-            .await
-            .unwrap();
-        nfl.seed_weekly_roster_for_test(&[roster_entry("00-R", "Roster Only")])
-            .await
-            .unwrap();
+        let nfl = TestNfl::new(Season(2025)).await;
+        nfl.import(&[player("00-P", "Player Table")], &[game()])
+            .await;
+        nfl.import_rosters(&[roster_entry("00-R", "Roster Only")])
+            .await;
 
         let got = nfl
             .identify(&[
@@ -126,7 +131,7 @@ mod tests {
 
     #[tokio::test]
     async fn identify_carries_headshot_url_from_players_table() {
-        let nfl = NflData::in_memory().await.unwrap();
+        let nfl = TestNfl::new(Season(2025)).await;
         let player = Player {
             gsis_id: "00-HEAD".into(),
             espn_id: None,
@@ -137,7 +142,7 @@ mod tests {
             latest_team: Some(TeamAbbr::KC),
             headshot_url: Some("https://img.example/photo.png".into()),
         };
-        nfl.seed_for_test(&[player], &[]).await.unwrap();
+        nfl.import(&[player], &[game()]).await;
 
         let out = nfl
             .identify(&[nfl_model::NflPlayerId("00-HEAD".into())])

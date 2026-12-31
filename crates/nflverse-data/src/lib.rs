@@ -86,20 +86,6 @@ impl NflverseData {
         })
     }
 
-    /// A fresh, empty, in-memory cache — for tests and tooling that need an
-    /// `NflverseData` handle without a database file. Migrations are applied; no data
-    /// is synced.
-    pub async fn in_memory() -> Result<Self, NflverseDataError> {
-        Ok(Self {
-            inner: Arc::new(Inner {
-                store: Store::in_memory().await?,
-                config: NflDataConfig::default(),
-                refresh: refresh::Refresh::default(),
-                sync_events: None,
-            }),
-        })
-    }
-
     /// The team a player was rostered on in each week of a season, which
     /// follows mid-season trades. Weeks off every roster are absent.
     pub async fn player_season_teams(
@@ -132,37 +118,6 @@ impl NflverseData {
             }
         }
         Ok(out)
-    }
-
-    /// Seed weekly roster entries directly, for tests and tooling. Not part of
-    /// the stable API — bypasses the sync pipeline and `sync_state` bookkeeping.
-    #[doc(hidden)]
-    pub async fn seed_weekly_roster_for_test(
-        &self,
-        entries: &[WeeklyRosterEntry],
-    ) -> Result<(), NflverseDataError> {
-        self.inner
-            .store
-            .write_tx(async |conn| store::weekly_rosters::seed(conn, entries).await)
-            .await
-    }
-
-    /// Seed players and games directly, for tests and tooling. Not part of the
-    /// stable API — bypasses the sync pipeline and `sync_state` bookkeeping.
-    #[doc(hidden)]
-    pub async fn seed_for_test(
-        &self,
-        players: &[Player],
-        games: &[Game],
-    ) -> Result<(), NflverseDataError> {
-        self.inner
-            .store
-            .write_tx(async |conn| {
-                store::players::seed(conn, players).await?;
-                store::games::seed(conn, games).await?;
-                Ok(())
-            })
-            .await
     }
 
     /// All cached games for a season, ordered by week.
@@ -275,50 +230,42 @@ impl NflverseData {
             self.inner.sync_events.as_ref(),
         )
     }
-
-    /// Seed player and team week stats directly, for tests and tooling. Reuses the
-    /// sync-path `replace` inserts (per-season delete-then-insert). Not part of the
-    /// stable API.
-    #[doc(hidden)]
-    pub async fn seed_week_stats_for_test(
-        &self,
-        season: Season,
-        players: &[PlayerWeekStats],
-        teams: &[TeamWeekStats],
-    ) -> Result<(), NflverseDataError> {
-        let asset = store::sync_state::SyncedAsset {
-            release_tag: "test",
-            asset_name: "test",
-            updated_at: "1970-01-01T00:00:00Z",
-        };
-        store::player_stats::replace(&self.inner.store, &asset, season, players).await?;
-        store::team_stats::replace(&self.inner.store, &asset, season, teams).await?;
-        Ok(())
-    }
 }
 
 #[cfg(test)]
 mod freshness_tests {
-    use crate::{Dataset, NflverseData};
+    use crate::{Dataset, NflverseData, NflverseDataConfig};
 
     #[tokio::test]
     async fn returns_fixed_order_and_ignores_unknown_tags() {
-        let nfl = NflverseData::in_memory().await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let nfl = NflverseData::connect(NflverseDataConfig {
+            database_url: format!("sqlite://{}/cache.db", dir.path().display()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
         for (tag, asset) in [
             ("test", "ignored"),
             ("schedules", "games.csv"),
             ("schedules", "extra.csv"),
         ] {
-            sqlx::query(
-                "INSERT INTO sync_state (release_tag, asset_name, upstream_updated_at) \
-                 VALUES (?, ?, ?)",
-            )
-            .bind(tag)
-            .bind(asset)
-            .bind("2026-01-01T00:00:00Z")
-            .execute(nfl.inner.store.reader())
-            .await
-            .unwrap();
+            nfl.inner
+                .store
+                .write_tx(async |conn| {
+                    sqlx::query(
+                        "INSERT INTO sync_state (release_tag, asset_name, upstream_updated_at) \
+                         VALUES (?, ?, ?)",
+                    )
+                    .bind(tag)
+                    .bind(asset)
+                    .bind("2026-01-01T00:00:00Z")
+                    .execute(conn)
+                    .await?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
         }
 
         let rows = nfl.freshness().await.unwrap();

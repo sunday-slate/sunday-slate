@@ -289,6 +289,7 @@ mod tests {
     use super::{for_season, for_week, game_ids, is_fixed, reconcile};
     use crate::slates::{SlateId, SlateProposal};
     use crate::store::Store;
+    use crate::test::test_support::temp_store;
     use crate::{Season, SeasonWeek, Week};
 
     const KICKOFF: OffsetDateTime = datetime!(2025-10-05 17:00 UTC);
@@ -317,7 +318,7 @@ mod tests {
 
     #[tokio::test]
     async fn slates_with_equal_or_unknown_kickoffs_are_ordered_by_id() {
-        let store = Store::in_memory().await.expect("in-memory store");
+        let (store, _dir) = temp_store().await;
         let proposals = [
             proposal(20250052, "A", Some(KICKOFF), &[]),
             proposal(20250051, "B", None, &[]),
@@ -337,7 +338,7 @@ mod tests {
 
     #[tokio::test]
     async fn failed_snapshot_rolls_back_metadata_and_memberships() {
-        let store = Store::in_memory().await.expect("in-memory store");
+        let (store, _dir) = temp_store().await;
         let week = week(5);
         let tentative = [proposal(20250051, "Week 5", Some(KICKOFF), &["a"])];
         let before = reconcile(&store, week, &tentative, &[], false)

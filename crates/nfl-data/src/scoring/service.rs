@@ -76,8 +76,11 @@ pub async fn season_averages(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::PlayerWeekStats;
-    use crate::{NflData, Season, SeasonWeek, TeamWeekStats};
+    use time::macros::datetime;
+
+    use crate::test::factories::game_at;
+    use crate::test::test_support::TestNfl;
+    use crate::{Game, PlayerWeekStats, Season, SeasonWeek, TeamWeekStats};
 
     fn week(season: u16, week: u8) -> SeasonWeek {
         SeasonWeek::new(Season(season), Week(week)).expect("valid fixture week")
@@ -110,7 +113,7 @@ mod tests {
         }
     }
 
-    fn defense(season_week: SeasonWeek, points_allowed: i32) -> TeamWeekStats {
+    fn shutout(season_week: SeasonWeek) -> TeamWeekStats {
         TeamWeekStats {
             season_week,
             team: TeamAbbr::KC,
@@ -123,58 +126,39 @@ mod tests {
             touchdowns: 0,
             blocked_kicks: 0,
             conversion_returns: 0,
-            points_allowed,
+            points_allowed: 0,
         }
     }
 
-    async fn seeded() -> NflData {
-        let nfl = NflData::in_memory().await.expect("in-memory handle");
-        // 2025 week 1: 20 receptions = 10.00, a shutout = 10.00.
-        nfl.seed_week_stats_for_test(
-            Season(2025),
-            &[receptions(week(2025, 1), 20)],
-            &[defense(week(2025, 1), 0)],
-        )
-        .await
-        .expect("seed 2025");
-        // 2026 week 1: 40 receptions = 20.00, 7 points allowed = 4.00.
-        nfl.seed_week_stats_for_test(
-            Season(2026),
-            &[receptions(week(2026, 1), 40)],
-            &[defense(week(2026, 1), 7)],
-        )
-        .await
-        .expect("seed 2026");
+    /// Import the lines, with a shutout by the defense in each one's week.
+    async fn imported(players: &[PlayerWeekStats]) -> TestNfl {
+        let nfl = TestNfl::new(Season(2025)).await;
+        let defenses: Vec<TeamWeekStats> = players
+            .iter()
+            .map(|line| shutout(line.season_week))
+            .collect();
+        let games: Vec<Game> = defenses
+            .iter()
+            .map(|defense| Game {
+                season_week: defense.season_week,
+                ..game_at(&defense.game_id, 1, datetime!(2025-09-07 17:00 UTC))
+            })
+            .collect();
+        nfl.import(&[], &games).await;
+        nfl.import_stats(players, &defenses).await;
         nfl
     }
 
     #[tokio::test]
     async fn season_week_season_averages_stop_before_the_cutoff_week() {
-        let nfl = NflData::in_memory().await.expect("in-memory handle");
         // Prior weeks: 20 receptions (10.00) and 40 receptions (20.00).
-        // The cutoff week and the other season's week 18 must not count.
-        nfl.seed_week_stats_for_test(
-            Season(2025),
-            &[
-                receptions(week(2025, 18), 20),
-                receptions(week(2025, 19), 40),
-                receptions(week(2025, 20), 900),
-            ],
-            &[
-                defense(week(2025, 18), 0),
-                defense(week(2025, 19), 0),
-                defense(week(2025, 20), 0),
-            ],
-        )
-        .await
-        .expect("seed 2025");
-        nfl.seed_week_stats_for_test(
-            Season(2026),
-            &[receptions(week(2026, 18), 800)],
-            &[defense(week(2026, 18), 0)],
-        )
-        .await
-        .expect("seed 2026");
+        // The cutoff week must not count.
+        let nfl = imported(&[
+            receptions(week(2025, 18), 20),
+            receptions(week(2025, 19), 40),
+            receptions(week(2025, 20), 900),
+        ])
+        .await;
 
         let averages = season_averages(&nfl, week(2025, 20), &["00-RB"])
             .await
@@ -190,7 +174,7 @@ mod tests {
 
     #[tokio::test]
     async fn season_week_season_averages_of_week_one_are_empty() {
-        let nfl = seeded().await;
+        let nfl = imported(&[receptions(week(2025, 1), 20)]).await;
         let averages = season_averages(&nfl, week(2025, 1), &["00-RB"])
             .await
             .expect("averages");

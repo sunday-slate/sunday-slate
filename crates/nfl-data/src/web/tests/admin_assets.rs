@@ -1,23 +1,27 @@
+use std::sync::Arc;
+
 use axum::{
     Router,
     http::{Method, StatusCode},
     routing::get,
 };
 use axum_test::TestServer;
-use nfl_data::{AdminConfig, NflData, admin_router};
+use nfl_data::{NflData, NflDataConfig, Season, admin_router};
+use tempfile::TempDir;
 
-fn admin_config() -> AdminConfig {
-    AdminConfig { now_override: None }
+async fn nfl(dir: &TempDir) -> Arc<NflData> {
+    let config = NflDataConfig::in_dir(dir.path(), Season(2025));
+    Arc::new(NflData::connect(config).await.unwrap())
 }
 
-async fn app() -> Router {
-    let nfl = std::sync::Arc::new(NflData::in_memory().await.unwrap());
-    Router::new().nest("/nfl-data-admin", admin_router::<()>(nfl, admin_config()))
+async fn app(dir: &TempDir) -> Router {
+    Router::new().nest("/nfl-data-admin", admin_router::<()>(nfl(dir).await))
 }
 
 #[tokio::test]
 async fn landing_page_owns_its_shell_and_urls() {
-    let server = TestServer::new(app().await);
+    let dir = tempfile::tempdir().unwrap();
+    let server = TestServer::new(app(&dir).await);
     let response = server.get("/nfl-data-admin").await;
     assert_eq!(response.status_code(), StatusCode::OK);
     let body = response.text();
@@ -37,10 +41,10 @@ async fn router_composes_with_unrelated_host_state() {
     #[derive(Clone)]
     struct HostState;
 
-    let nfl = std::sync::Arc::new(NflData::in_memory().await.unwrap());
+    let dir = tempfile::tempdir().unwrap();
     let router = Router::<HostState>::new()
         .route("/host", get(|| async { "host" }))
-        .merge(admin_router::<HostState>(nfl, admin_config()))
+        .merge(admin_router::<HostState>(nfl(&dir).await))
         .with_state(HostState);
     let response = TestServer::new(router).get("/").await;
     assert_eq!(response.status_code(), StatusCode::OK);
@@ -48,7 +52,8 @@ async fn router_composes_with_unrelated_host_state() {
 
 #[tokio::test]
 async fn assets_support_get_head_and_conditional_revalidation() {
-    let server = TestServer::new(app().await);
+    let dir = tempfile::tempdir().unwrap();
+    let server = TestServer::new(app(&dir).await);
     for (path, content_type) in [
         ("css/admin.css", "text/css"),
         ("vendor/js/htmx.min.js", "javascript"),
@@ -152,7 +157,8 @@ async fn assets_support_get_head_and_conditional_revalidation() {
 
 #[tokio::test]
 async fn unknown_and_traversal_asset_paths_are_not_served() {
-    let server = TestServer::new(app().await);
+    let dir = tempfile::tempdir().unwrap();
+    let server = TestServer::new(app(&dir).await);
     for path in [
         "/nfl-data-admin/static/missing.js",
         "/nfl-data-admin/static/../Cargo.toml",
@@ -168,7 +174,8 @@ async fn unknown_and_traversal_asset_paths_are_not_served() {
 
 #[tokio::test]
 async fn stylesheet_and_fonts_use_only_the_admin_namespace() {
-    let server = TestServer::new(app().await);
+    let dir = tempfile::tempdir().unwrap();
+    let server = TestServer::new(app(&dir).await);
     let css = server.get("/nfl-data-admin/static/css/admin.css").await;
     assert_eq!(css.status_code(), StatusCode::OK);
     let body = css.text();

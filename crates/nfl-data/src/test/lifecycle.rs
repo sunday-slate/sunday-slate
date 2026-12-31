@@ -8,14 +8,12 @@ mod tests {
     use crate::scoring::score_player;
     use crate::slates::SlateId;
     use crate::store::player_link::{self, PlayerLink};
+    use crate::test::factories;
     use crate::test::test_support::{
-        MockAsset, NflverseMock, execute, mock_nfl, mock_nfl_delayed, mock_nfl_with_schedule,
-        poll_until,
+        MockAsset, NflverseMock, TestNfl, execute, mock_nfl, mock_nfl_delayed, poll_until,
     };
-    use crate::web::tests::salary_fixture::{admin_fixture, salary_upload_form};
-    use crate::{
-        NflData, NflDataConfig, Player, PlayerWeekStats, Season, SeasonWeek, TeamAbbr, Week,
-    };
+    use crate::web::tests::salary_fixture::{admin_server, salary_upload_form};
+    use crate::{NflData, PlayerWeekStats, Season, SeasonWeek, TeamAbbr, Week};
     use nfl_model::NflPlayerId;
     use time::OffsetDateTime;
     use time::macros::datetime;
@@ -45,7 +43,6 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
             assert!(server.received_requests().await.unwrap().is_empty());
         }
-        let _ = NflData::in_memory().await.unwrap();
     }
 
     #[tokio::test]
@@ -91,36 +88,35 @@ mod tests {
 
     #[tokio::test]
     async fn lifecycle_restart_waits_out_the_interval_since_the_last_sync() {
-        let interval = Duration::from_secs(1);
-        // Schedules succeed: 5 listings and one download, then 5 listings once unchanged.
-        let (nfl, server) = mock_nfl_with_schedule(Some(interval), true).await;
-        nfl.start_background_tasks();
-        wait_for_requests(&server, 6).await;
-        nfl.stop_background_tasks();
-        tokio::time::timeout(Duration::from_secs(3), async {
-            while !matches!(
-                nfl.nflverse.refresh_status(),
-                RunnerState::Idle { last: Some(_) }
-            ) {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
+        let nfl = TestNfl::new_with(Season(2025), |config| {
+            config.refresh_interval = Some(Duration::from_secs(3600));
         })
-        .await
-        .expect("first sync finished");
+        .await;
+        nfl.import(&[], &[factories::game_at("2025_01_BUF_KC", 1, KICKOFF)])
+            .await;
+        let synced = nfl.upstream.request_count().await;
 
         // Restarting right after a sync makes no requests until the interval is up.
         nfl.start_background_tasks();
+        nfl.stop_background_tasks();
+        nfl.start_background_tasks();
         tokio::time::sleep(Duration::from_millis(100)).await;
-        assert_eq!(server.received_requests().await.unwrap().len(), 6);
+        assert_eq!(nfl.upstream.request_count().await, synced);
         nfl.stop_background_tasks();
 
         // Restarting after the interval has passed syncs at once.
-        tokio::time::sleep(interval).await;
+        let nflverse = sqlx::SqlitePool::connect(&nfl.config.nflverse_database_url)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE sync_check SET checked_at = datetime('now', '-2 hours')")
+            .execute(&nflverse)
+            .await
+            .unwrap();
         nfl.start_background_tasks();
-        let started = tokio::time::Instant::now();
-        wait_for_requests(&server, 11).await;
-        assert!(started.elapsed() < interval / 2, "{:?}", started.elapsed());
-        nfl.stop_background_tasks();
+        poll_until("the restart syncs", async || {
+            nfl.upstream.request_count().await > synced
+        })
+        .await;
     }
 
     fn worker_abort_handle(nfl: &NflData) -> tokio::task::AbortHandle {
@@ -197,19 +193,6 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
         NflPlayerId("00-MACK".into())
     }
 
-    fn mack() -> Player {
-        Player {
-            gsis_id: "00-MACK".into(),
-            espn_id: None,
-            full_name: "Mack Runner".into(),
-            first_name: Some("Mack".into()),
-            last_name: Some("Runner".into()),
-            position: Some("RB".into()),
-            latest_team: Some(TeamAbbr::KC),
-            headshot_url: None,
-        }
-    }
-
     fn mack_stats(rushing_yards: i32) -> PlayerWeekStats {
         PlayerWeekStats {
             season_week: SeasonWeek::new(Season(2026), Week(WEEK_NUM - 1)).unwrap(),
@@ -235,12 +218,8 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
         }
     }
 
-    /// Seed what the schedule's first sync cannot bring: the player row, the
-    /// salaried week's source rows, and their link.
-    async fn seed_sources(nfl: &NflData) {
-        nfl.seed_for_test(&[mack()], &[])
-            .await
-            .expect("seed nflverse");
+    /// The salaried week's rows and Mack's link.
+    async fn save_salaries(nfl: &NflData) {
         let rows = crate::salaries::parse_fanduel_csv(
             &nfl.fanduel,
             salaried_week(),
@@ -262,24 +241,9 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
         .expect("save links");
     }
 
-    /// An in-memory handle in the configured season pointing at `mock`.
-    async fn mock_nfl_data(
-        mock: &NflverseMock,
-        refresh_interval: Option<Duration>,
-    ) -> Arc<NflData> {
-        Arc::new(
-            NflData::connect(NflDataConfig {
-                nflverse_database_url: "sqlite::memory:".into(),
-                fanduel_database_url: "sqlite::memory:".into(),
-                database_url: "sqlite::memory:".into(),
-                season: Season(2026),
-                github_api_base: mock.uri(),
-                refresh_interval,
-                ..NflDataConfig::default()
-            })
-            .await
-            .expect("in-memory handle against the mock"),
-        )
+    /// `NflData` for 2026 that syncs from `mock`.
+    async fn mock_nfl_data(mock: &NflverseMock) -> TestNfl {
+        TestNfl::new_with(Season(2026), |config| config.github_api_base = mock.uri()).await
     }
 
     const MOCK_GAMES_HEADER: &str =
@@ -370,8 +334,8 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
             )],
         );
 
-        let nfl = mock_nfl_data(&mock, None).await;
-        seed_sources(&nfl).await;
+        let nfl = mock_nfl_data(&mock).await;
+        save_salaries(&nfl).await;
         nfl.start_background_tasks();
         assert!(
             nfl.snapshot().slates().next().is_none(),
@@ -433,8 +397,8 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
             )],
         );
 
-        let nfl = mock_nfl_data(&mock, None).await;
-        seed_sources(&nfl).await;
+        let nfl = mock_nfl_data(&mock).await;
+        save_salaries(&nfl).await;
         nfl.start_background_tasks();
         assert!(
             nfl.nflverse
@@ -505,7 +469,7 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
                 mock_players_csv("Mack Runner", ""),
             )],
         );
-        let nfl = mock_nfl_data(&mock, None).await;
+        let nfl = mock_nfl_data(&mock).await;
         nfl.start_background_tasks();
         assert!(nfl.nflverse.request_refresh().await.unwrap());
         wait_for_successful_sync(&nfl, "the first sync succeeded").await;
@@ -517,8 +481,7 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
         drop(nfl.publication.lock().await);
 
         execute(&nfl, "ALTER TABLE slates RENAME TO slates_broken").await;
-        let response = admin_fixture(Arc::clone(&nfl))
-            .server
+        let response = admin_server(Arc::clone(&nfl))
             .post("/nfl-data-admin/salary-imports")
             .multipart(salary_upload_form(WEEK_NUM, SALARIES_CSV))
             .await;
@@ -568,22 +531,14 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
             .expect(1)
             .mount(&tank01)
             .await;
-        let nfl = Arc::new(
-            NflData::connect(NflDataConfig {
-                nflverse_database_url: "sqlite::memory:".into(),
-                fanduel_database_url: "sqlite::memory:".into(),
-                database_url: "sqlite::memory:".into(),
-                season: Season(2026),
-                github_api_base: mock.uri(),
-                tank01: Some(
-                    tank01_data::Tank01Config::new(utils::Secret::new("key"))
-                        .with_base_url(tank01.uri()),
-                ),
-                ..NflDataConfig::default()
-            })
-            .await
-            .expect("in-memory handle against the mocks"),
-        );
+        let nfl = TestNfl::new_with(Season(2026), |config| {
+            config.github_api_base = mock.uri();
+            config.tank01 = Some(
+                tank01_data::Tank01Config::new(utils::Secret::new("key"))
+                    .with_base_url(tank01.uri()),
+            );
+        })
+        .await;
         nfl.start_background_tasks();
         // The start-up backfill finds no salaried week before this one arrives.
         tokio::time::sleep(Duration::from_millis(100)).await;

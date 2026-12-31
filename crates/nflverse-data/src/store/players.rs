@@ -1,37 +1,9 @@
-use sqlx::{SqliteConnection, SqlitePool};
+use sqlx::SqlitePool;
 
 use crate::error::NflDataError;
 use crate::model::{Player, TeamAbbr};
 use crate::store::Store;
 use crate::store::sync_state::{self, SyncedAsset};
-
-/// Insert players directly, bypassing the sync pipeline and `sync_state`
-/// bookkeeping. Runs inside a caller-supplied transaction. For tests and
-/// tooling only — see `NflData::seed_for_test`.
-pub(crate) async fn seed(
-    conn: &mut SqliteConnection,
-    players: &[Player],
-) -> Result<(), NflDataError> {
-    for p in players {
-        sqlx::query!(
-            r#"INSERT INTO players
-               (gsis_id, espn_id, full_name, first_name, last_name, position,
-                latest_team, headshot_url)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)"#,
-            p.gsis_id,
-            p.espn_id,
-            p.full_name,
-            p.first_name,
-            p.last_name,
-            p.position,
-            p.latest_team,
-            p.headshot_url
-        )
-        .execute(&mut *conn)
-        .await?;
-    }
-    Ok(())
-}
 
 pub(crate) async fn replace(
     store: &Store,

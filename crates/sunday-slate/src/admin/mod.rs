@@ -63,12 +63,7 @@ pub(crate) fn nfl_data_router(state: AppState) -> Router<AppState> {
     Router::new()
         .nest(
             "/nfl-data-admin",
-            nfl_data::admin_router::<AppState>(
-                std::sync::Arc::clone(&state.nfl),
-                nfl_data::AdminConfig {
-                    now_override: state.config.nfl.now_override,
-                },
-            ),
+            nfl_data::admin_router::<AppState>(std::sync::Arc::clone(&state.nfl)),
         )
         .route_layer(axum::middleware::from_fn_with_state(state, require_admin))
 }

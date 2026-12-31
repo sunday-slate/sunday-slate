@@ -1,7 +1,9 @@
 use std::iter::repeat_n;
 use std::sync::{Arc, Mutex};
 
-use nfl_model::{Game, Player, PlayerWeekStats, Season, SeasonWeek, TeamWeekStats, to_eastern};
+use nfl_model::{
+    Game, Player, PlayerWeekStats, Season, SeasonWeek, TeamWeekStats, WeeklyRosterEntry, to_eastern,
+};
 use serde::Serialize;
 use serde_json::json;
 use wiremock::matchers::{method, path_regex};
@@ -24,6 +26,7 @@ struct Data {
     games: Vec<Game>,
     player_stats: Vec<PlayerWeekStats>,
     team_stats: Vec<TeamWeekStats>,
+    rosters: Vec<WeeklyRosterEntry>,
 }
 
 impl FakeNflverse {
@@ -100,6 +103,13 @@ impl FakeNflverse {
         data.team_stats = teams.to_vec();
         data.revision += 1;
     }
+
+    /// Replaces the season's weekly rosters.
+    pub fn publish_rosters(&self, entries: &[WeeklyRosterEntry]) {
+        let mut data = self.data.lock().unwrap();
+        data.rosters = entries.to_vec();
+        data.revision += 1;
+    }
 }
 
 /// The file a release holds for `season`.
@@ -121,8 +131,7 @@ impl Data {
             "players" => csv(self.players.iter().map(PlayerRow::from)),
             "stats_player" => csv(self.player_stats.iter().map(PlayerStatsRow::from)),
             "pbp" => csv(self.team_stats.iter().flat_map(|line| self.plays(line))),
-            // No test needs weekly rosters yet.
-            _ => Vec::new(),
+            _ => csv(self.rosters.iter().map(RosterRow::from)),
         }
     }
 
@@ -225,7 +234,7 @@ struct GameRow<'a> {
     game_type: &'static str,
     week: u8,
     gameday: String,
-    gametime: String,
+    gametime: Option<String>,
     away_team: &'a str,
     away_score: Option<i32>,
     home_team: &'a str,
@@ -234,14 +243,19 @@ struct GameRow<'a> {
 
 impl<'a> From<&'a Game> for GameRow<'a> {
     fn from(game: &'a Game) -> Self {
-        let kickoff = to_eastern(game.kickoff.expect("a published game has a kickoff time"));
+        let kickoff = game.kickoff.map(to_eastern);
         Self {
             game_id: &game.game_id,
             season: game.season_week.season.0,
             game_type: season_type(game.season_week),
             week: game.season_week.week.0,
-            gameday: kickoff.date().to_string(),
-            gametime: format!("{:02}:{:02}", kickoff.hour(), kickoff.minute()),
+            // nflverse gives every game a date, even one without a time.
+            gameday: kickoff.map_or_else(
+                || format!("{}-09-01", game.season_week.season),
+                |kickoff| kickoff.date().to_string(),
+            ),
+            gametime: kickoff
+                .map(|kickoff| format!("{:02}:{:02}", kickoff.hour(), kickoff.minute())),
             away_team: game.away_team.as_str(),
             away_score: game.away_score,
             home_team: game.home_team.as_str(),
@@ -273,6 +287,33 @@ impl<'a> From<&'a Player> for PlayerRow<'a> {
             position: player.position.as_deref(),
             latest_team: player.latest_team.as_ref().map(|team| team.as_str()),
             headshot: player.headshot_url.as_deref(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct RosterRow<'a> {
+    season: u16,
+    week: u8,
+    team: &'a str,
+    position: Option<&'a str>,
+    full_name: &'a str,
+    last_name: Option<&'a str>,
+    gsis_id: Option<&'a str>,
+    espn_id: Option<&'a str>,
+}
+
+impl<'a> From<&'a WeeklyRosterEntry> for RosterRow<'a> {
+    fn from(entry: &'a WeeklyRosterEntry) -> Self {
+        Self {
+            season: entry.season_week.season.0,
+            week: entry.season_week.week.0,
+            team: entry.team.as_str(),
+            position: entry.position.as_deref(),
+            full_name: &entry.full_name,
+            last_name: entry.last_name.as_deref(),
+            gsis_id: entry.gsis_id.as_deref(),
+            espn_id: entry.espn_id.as_deref(),
         }
     }
 }

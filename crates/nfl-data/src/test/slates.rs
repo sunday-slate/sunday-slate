@@ -1,14 +1,10 @@
-use std::str::FromStr;
-use std::time::Duration;
-
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
-use tempfile::TempDir;
 use time::OffsetDateTime;
 use time::macros::datetime;
 
 use crate::slates;
 use crate::slates::{Slate, SlateId};
-use crate::{Game, NflData, NflDataConfig, Season, SeasonWeek, Week};
+use crate::test::test_support::TestNfl;
+use crate::{Game, NflData, Season, SeasonWeek, Week};
 
 const WEEK_13: SeasonWeek = SeasonWeek {
     season: Season(2025),
@@ -68,65 +64,12 @@ fn game_ids(games: &[Game]) -> Vec<String> {
     games.iter().map(|game| game.game_id.clone()).collect()
 }
 
-struct TempDatabases {
-    config: NflDataConfig,
-    nflverse_url: String,
-    _dir: TempDir,
-}
-
-impl TempDatabases {
-    async fn connect() -> Self {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let url = |name: &str| format!("sqlite:{}", dir.path().join(name).display());
-        let config = NflDataConfig {
-            nflverse_database_url: url("nflverse.db"),
-            fanduel_database_url: url("fanduel.db"),
-            database_url: url("store.db"),
-            refresh_interval: None,
-            season: Season(2025),
-            ..NflDataConfig::default()
-        };
-        Self {
-            config,
-            nflverse_url: url("nflverse.db"),
-            _dir: dir,
-        }
-    }
-
-    async fn open(&self) -> NflData {
-        NflData::connect(self.config.clone())
-            .await
-            .expect("nfl data")
-    }
-
-    async fn change_kickoff(&self, game_id: &str, kickoff: OffsetDateTime) {
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect_with(
-                SqliteConnectOptions::from_str(&self.nflverse_url)
-                    .expect("valid nflverse url")
-                    .journal_mode(SqliteJournalMode::Wal)
-                    .busy_timeout(Duration::from_secs(10)),
-            )
-            .await
-            .expect("independent nflverse connection");
-        sqlx::query("UPDATE games SET kickoff = ? WHERE game_id = ?")
-            .bind(kickoff)
-            .bind(game_id)
-            .execute(&pool)
-            .await
-            .expect("update cached kickoff");
-        pool.close().await;
-    }
-}
-
 #[tokio::test]
 async fn public_slate_is_metadata_only() {
-    let temp = TempDatabases::connect().await;
-    let nfl = temp.open().await;
+    let nfl = TestNfl::new(Season(2025)).await;
     let mut games = week_13_games();
     games.extend(week_16_games());
-    nfl.seed_for_test(&[], &games).await.unwrap();
+    nfl.import(&[], &games).await;
     slates::refresh(&nfl).await.unwrap();
 
     let listed = slates::by_week(&nfl, WEEK_13).await.unwrap();
@@ -172,9 +115,8 @@ async fn public_slate_is_metadata_only() {
 
 #[tokio::test]
 async fn public_access_returns_metadata_and_games_separately() {
-    let temp = TempDatabases::connect().await;
-    let nfl = temp.open().await;
-    nfl.seed_for_test(&[], &week_13_games()).await.unwrap();
+    let nfl = TestNfl::new(Season(2025)).await;
+    nfl.import(&[], &week_13_games()).await;
     slates::refresh(&nfl).await.unwrap();
 
     let listed = slates::by_week(&nfl, WEEK_13).await.unwrap();
@@ -205,22 +147,24 @@ async fn public_access_returns_metadata_and_games_separately() {
 
 #[tokio::test]
 async fn fixed_ids_and_metadata_survive_reopen() {
-    let temp = TempDatabases::connect().await;
-    let nfl = temp.open().await;
-    nfl.seed_for_test(&[], &week_13_games()).await.unwrap();
-    slates::refresh(&nfl).await.unwrap();
+    let first = TestNfl::new(Season(2025)).await;
+    first.import(&[], &week_13_games()).await;
+    slates::refresh(&first).await.unwrap();
 
-    let listed = slates::by_week(&nfl, WEEK_13).await.unwrap();
+    let listed = slates::by_week(&first, WEEK_13).await.unwrap();
     let main_id = named(&listed, "Week 13").id;
     let thanksgiving_id = named(&listed, "Thanksgiving").id;
     assert_eq!(main_id, SlateId(20250131), "the derived main id");
     assert_eq!(thanksgiving_id, SlateId(20250130), "the derived holiday id");
-    let main_games = game_ids(&slates::games(&nfl, &main_id).await.unwrap());
-    let thanksgiving_games = game_ids(&slates::games(&nfl, &thanksgiving_id).await.unwrap());
-    drop(nfl);
+    let main_games = game_ids(&slates::games(&first, &main_id).await.unwrap());
+    let thanksgiving_games = game_ids(&slates::games(&first, &thanksgiving_id).await.unwrap());
 
-    let nfl = temp.open().await;
-    slates::refresh(&nfl).await.unwrap();
+    let reopen = async || {
+        NflData::connect(first.config.clone())
+            .await
+            .expect("reopen")
+    };
+    let nfl = reopen().await;
     let reopened = slates::by_week(&nfl, WEEK_13).await.unwrap();
     assert_eq!(named(&reopened, "Week 13").id, main_id);
     assert_eq!(named(&reopened, "Thanksgiving").id, thanksgiving_id);
@@ -236,12 +180,10 @@ async fn fixed_ids_and_metadata_survive_reopen() {
         game_ids(&slates::games(&nfl, &thanksgiving_id).await.unwrap()),
         thanksgiving_games
     );
-    drop(nfl);
 
-    temp.change_kickoff("sun_1", datetime!(2025-11-29 21:30 UTC))
-        .await;
-    let nfl = temp.open().await;
-    slates::refresh(&nfl).await.unwrap();
+    let moved = game("sun_1", 13, Some(datetime!(2025-11-29 21:30 UTC)));
+    first.import(&[], &[moved]).await;
+    let nfl = reopen().await;
 
     assert_eq!(
         game_ids(&slates::games(&nfl, &main_id).await.unwrap()),
@@ -264,9 +206,8 @@ async fn fixed_ids_and_metadata_survive_reopen() {
 
 #[tokio::test]
 async fn slate_access_has_no_salary_prerequisite() {
-    let temp = TempDatabases::connect().await;
-    let nfl = temp.open().await;
-    nfl.seed_for_test(&[], &week_13_games()).await.unwrap();
+    let nfl = TestNfl::new(Season(2025)).await;
+    nfl.import(&[], &week_13_games()).await;
     slates::refresh(&nfl).await.unwrap();
 
     assert!(

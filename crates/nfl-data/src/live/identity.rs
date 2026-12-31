@@ -219,8 +219,13 @@ pub(crate) fn normalize_name(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use time::macros::datetime;
+
     use super::*;
+    use crate::test::factories::game_at;
+    use crate::test::test_support::TestNfl;
     use crate::{Season, Week};
+
     fn player(gsis: &str, espn: Option<&str>, name: &str, team: &str, position: &str) -> Player {
         Player {
             gsis_id: gsis.into(),
@@ -377,7 +382,7 @@ mod tests {
     /// another week: the same player resolves to the team he was on then.
     #[tokio::test]
     async fn season_week_build_scopes_identity_to_its_own_week() {
-        let nfl = NflData::in_memory().await.expect("in-memory handle");
+        let nfl = TestNfl::new(Season(2025)).await;
         let thielen = |team: &str, week: u8| WeeklyRosterEntry {
             season_week: SeasonWeek::new(Season(2025), Week(week)).expect("valid fixture week"),
             team: team.parse().unwrap(),
@@ -387,9 +392,17 @@ mod tests {
             last_name: Some("Thielen".into()),
             position: Some("WR".into()),
         };
-        nfl.seed_weekly_roster_for_test(&[thielen("MIN", 13), thielen("PIT", 14)])
-            .await
-            .expect("seed weekly roster");
+        nfl.import(
+            &[],
+            &[game_at(
+                "2025_13_BUF_KC",
+                13,
+                datetime!(2025-11-30 18:00 UTC),
+            )],
+        )
+        .await;
+        nfl.import_rosters(&[thielen("MIN", 13), thielen("PIT", 14)])
+            .await;
 
         let gsis = NflPlayerId("00-0030035".into());
         let teams = [TeamAbbr::MIN, TeamAbbr::PIT];

@@ -1,3 +1,5 @@
+use nfl_fakes::FakeNflverse;
+use nfl_model::{Game, Player, Season, SeasonWeek, TeamAbbr, Week};
 use nflverse_data::{NflverseData, NflverseDataConfig};
 
 #[tokio::test]
@@ -31,24 +33,24 @@ async fn connect_creates_database_and_schema() {
 }
 
 #[tokio::test]
-async fn in_memory_is_empty_and_queryable() {
-    let nfl = nflverse_data::NflverseData::in_memory()
-        .await
-        .expect("in_memory");
-    assert!(
-        nfl.games(nflverse_data::Season(2025))
-            .await
-            .expect("games")
-            .is_empty()
-    );
+async fn a_new_database_is_empty_and_queryable() {
+    let dir = tempfile::tempdir().unwrap();
+    let nfl = NflverseData::connect(NflverseDataConfig {
+        database_url: format!("sqlite://{}/nflverse-cache.db", dir.path().display()),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    assert!(nfl.games(Season(2025)).await.expect("games").is_empty());
     assert!(nfl.players().await.expect("players").is_empty());
 }
 
 #[tokio::test]
-async fn in_memory_store_preserves_seeded_records() {
-    let nfl = NflverseData::in_memory().await.unwrap();
-    nfl.seed_for_test(
-        &[nflverse_data::Player {
+async fn imported_records_survive_a_reopen() {
+    let season = Season(2025);
+    let upstream = FakeNflverse::start(season).await;
+    upstream.publish(
+        &[Player {
             gsis_id: "00-P".into(),
             espn_id: Some("42".into()),
             full_name: "Player".into(),
@@ -58,11 +60,29 @@ async fn in_memory_store_preserves_seeded_records() {
             latest_team: None,
             headshot_url: None,
         }],
-        &[],
-    )
-    .await
-    .unwrap();
-    let players = nfl.players().await.unwrap();
+        &[Game {
+            game_id: "2025_01_BUF_KC".into(),
+            season_week: SeasonWeek::new(season, Week(1)).unwrap(),
+            kickoff: None,
+            home_team: TeamAbbr::KC,
+            away_team: TeamAbbr::BUF,
+            home_score: None,
+            away_score: None,
+        }],
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let config = NflverseDataConfig {
+        database_url: format!("sqlite://{}/nflverse-cache.db", dir.path().display()),
+        season,
+        github_api_base: upstream.uri(),
+    };
+    let nfl = NflverseData::connect(config.clone()).await.unwrap();
+    let report = nfl.sync().await.unwrap();
+    assert!(report.all_ok(), "{report:?}");
+    drop(nfl);
+
+    let reopened = NflverseData::connect(config).await.unwrap();
+    let players = reopened.players().await.unwrap();
     assert_eq!(players.len(), 1);
     assert_eq!(players[0].espn_id.as_deref(), Some("42"));
 }

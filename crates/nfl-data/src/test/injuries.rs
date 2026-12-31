@@ -9,9 +9,10 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use crate::store::player_link::{self, PlayerLink};
+use crate::test::test_support::TestNfl;
 use crate::{
-    DfsPosition, Game, InjuryDesignation, NflData, NflDataConfig, Player, Season, SeasonWeek,
-    Snapshot, TeamAbbr, Week, salaries, slates,
+    DfsPosition, Game, InjuryDesignation, NflData, Player, Season, SeasonWeek, Snapshot, TeamAbbr,
+    Week, salaries, slates,
 };
 
 const SEASON: Season = Season(2026);
@@ -63,37 +64,28 @@ impl Tank01Mock {
         self.requests.load(Ordering::SeqCst)
     }
 
-    fn config(&self) -> NflDataConfig {
-        NflDataConfig {
-            nflverse_database_url: "sqlite::memory:".into(),
-            fanduel_database_url: "sqlite::memory:".into(),
-            database_url: "sqlite::memory:".into(),
-            season: SEASON,
-            tank01: Some(
-                Tank01Config::new(Secret::new("tank01-key"))
-                    .with_base_url(self.server.uri())
-                    .with_rapidapi_host("mock.rapidapi.example"),
-            ),
-            ..NflDataConfig::default()
-        }
+    fn config(&self) -> Tank01Config {
+        Tank01Config::new(Secret::new("tank01-key"))
+            .with_base_url(self.server.uri())
+            .with_rapidapi_host("mock.rapidapi.example")
     }
 }
 
 fn injury_body(designation: &str) -> String {
     format!(
-        r#"{{"statusCode":200,"body":{{"injList":[{{"team":"KC","designation":"{designation}","pos":"RB","playerID":"ESPN-MACK","longName":"Mack Runner"}}],"injDate":"20260922"}}}}"#
+        r#"{{"statusCode":200,"body":{{"injList":[{{"team":"KC","designation":"{designation}","pos":"RB","playerID":"4242","longName":"Mack Runner"}}],"injDate":"20260922"}}}}"#
     )
 }
 
-async fn seed(nfl: &NflData) {
+async fn load(nfl: &TestNfl) {
     let season_week = SeasonWeek {
         season: SEASON,
         week: Week(WEEK),
     };
-    nfl.seed_for_test(
+    nfl.import(
         &[Player {
             gsis_id: MACK.into(),
-            espn_id: Some("ESPN-MACK".into()),
+            espn_id: Some("4242".into()),
             full_name: "Mack Runner".into(),
             first_name: None,
             last_name: None,
@@ -111,8 +103,7 @@ async fn seed(nfl: &NflData) {
             away_score: None,
         }],
     )
-    .await
-    .expect("seed nflverse");
+    .await;
     let csv = "\
 Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,Injury Indicator,Injury Details,Tier,,,Roster Position
 9001-1,RB,Mack,Mack Runner,Runner,,0,9000,KC@BUF,KC,BUF,,,,,,RB/FLEX
@@ -127,7 +118,7 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
         &[PlayerLink {
             fd_player_id: 1,
             gsis_player_id: MACK.into(),
-            espn_player_id: Some("ESPN-MACK".into()),
+            espn_player_id: Some("4242".into()),
         }],
     )
     .await
@@ -195,9 +186,9 @@ async fn poll_again(nfl: &Arc<NflData>, mock: &Tank01Mock, expected_requests: us
 #[tokio::test]
 async fn configured_source_publishes_and_preserves_injury_input() {
     let mock = Tank01Mock::start().await;
-    let nfl = Arc::new(NflData::connect(mock.config()).await.expect("connect"));
+    let nfl = TestNfl::new_with(SEASON, |config| config.tank01 = Some(mock.config())).await;
     assert_eq!(mock.requests(), 0, "connect makes no injury request");
-    seed(&nfl).await;
+    load(&nfl).await;
     nfl.rebuild_snapshot().await.expect("initial rebuild");
     assert_eq!(injury(&nfl.snapshot()), None);
 
@@ -251,19 +242,9 @@ async fn configured_source_publishes_and_preserves_injury_input() {
 
 #[tokio::test]
 async fn handles_without_a_tank01_config_never_poll() {
-    let nfl = Arc::new(
-        NflData::connect(NflDataConfig {
-            nflverse_database_url: "sqlite::memory:".into(),
-            fanduel_database_url: "sqlite::memory:".into(),
-            database_url: "sqlite::memory:".into(),
-            season: SEASON,
-            ..NflDataConfig::default()
-        })
-        .await
-        .expect("connect"),
-    );
+    let nfl = TestNfl::new(SEASON).await;
     assert!(nfl.injuries.feed.poller.is_none(), "the source is disabled");
-    seed(&nfl).await;
+    load(&nfl).await;
     nfl.rebuild_snapshot().await.expect("rebuild");
     nfl.start_background_tasks();
     tokio::task::yield_now().await;

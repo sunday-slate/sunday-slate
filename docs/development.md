@@ -27,9 +27,6 @@ it, set `SUNDAY_SLATE_BASE_URL`.
 Data is stored in `./storage`. The server syncs the nflverse cache automatically.
 The cache holds one season.
 
-To fix the server's clock, set `SUNDAY_SLATE_NOW` to a time such as
-`2026-12-20T19:00:00Z`.
-
 ## Tank01 captures
 
 `just tank01-capture` records upcoming games for test fixtures into

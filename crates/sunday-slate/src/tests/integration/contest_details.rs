@@ -55,7 +55,7 @@ async fn contest_details_requires_login() {
 
 #[tokio::test]
 async fn players_tab_orders_official_scores_and_filters_by_position() {
-    let app = TestApp::at(datetime!(2026-09-16 12:00 UTC)).await;
+    let app = TestApp::new().await;
     let pool = app.pool.clone();
     let team = factories::team(&pool, TeamOptions::default()).await;
     let games = [slate_game()];
@@ -174,10 +174,14 @@ async fn players_tab_orders_official_scores_and_filters_by_position() {
 
 #[tokio::test]
 async fn players_tab_opens_at_kickoff() {
-    let app = TestApp::at(datetime!(2026-09-13 16:00 UTC)).await;
+    let app = TestApp::new().await;
     let pool = app.pool.clone();
     let team = factories::team(&pool, TeamOptions::default()).await;
-    let slate = publish_slate(&app, WEEK, &[slate_game()], &[]).await;
+    let upcoming = Game {
+        kickoff: Some(datetime!(2099-09-13 17:00 UTC)),
+        ..slate_game()
+    };
+    let slate = publish_slate(&app, WEEK, &[upcoming], &[]).await;
     app.login_as(&team.owner).await;
 
     let contest = format!("/contests/{}", slate.0);

@@ -142,10 +142,11 @@ mod tests {
     use time::macros::datetime;
 
     use super::*;
+    use crate::test::test_support::temp_store;
 
     #[tokio::test]
     async fn frozen_updates_fill_missing_rows_but_keep_stored_ones() {
-        let store = Store::in_memory().await.expect("store");
+        let (store, _dir) = temp_store().await;
         let week = SeasonWeek::new(Season(2026), Week(15)).unwrap();
         let player = ProjectionSubject::Player {
             espn_id: "4362628".into(),

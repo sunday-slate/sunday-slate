@@ -1212,6 +1212,7 @@ dependencies = [
  "nfl-model",
  "serde",
  "sqlx",
+ "tempfile",
  "thiserror",
  "tokio",
 ]
@@ -2211,6 +2212,7 @@ dependencies = [
  "axum-test",
  "fanduel-data",
  "mime_guess",
+ "nfl-fakes",
  "nfl-model",
  "nflverse-data",
  "reqwest",
@@ -2262,6 +2264,7 @@ version = "0.3.0"
 dependencies = [
  "csv",
  "flate2",
+ "nfl-fakes",
  "nfl-model",
  "reqwest",
  "serde",

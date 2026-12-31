@@ -1,6 +1,7 @@
 use askama::Template;
 use axum::extract::State;
 use axum::response::Html;
+use time::OffsetDateTime;
 
 use crate::chrome::{Chrome, Tab};
 use crate::fantasy_teams::{FantasyTeamId, MaybeTeam};
@@ -28,7 +29,7 @@ pub async fn index(
     CurrentLeague(league): CurrentLeague,
     MaybeTeam(team): MaybeTeam,
 ) -> Result<Html<String>, AppError> {
-    let rows = service::standings_for_league(&state, league.id).await?;
+    let rows = service::standings_for_league(&state, league.id, OffsetDateTime::now_utc()).await?;
     let current_team = team.map(|team| FantasyTeamId(team.id));
     Ok(Html(
         StandingsPage {

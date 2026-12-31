@@ -83,6 +83,7 @@ pub fn open_contests(
 mod tests {
     use super::*;
     use nfl_data::{Season, SeasonWeek, Week};
+    use std::slice;
     use time::macros::datetime;
 
     fn slate(id: i64, name: &str, kickoff: OffsetDateTime, multiday: bool) -> Slate {
@@ -192,6 +193,18 @@ mod tests {
             datetime!(2025 - 09 - 08 12:00 -4),
         );
         assert!(rows.is_empty());
+    }
+
+    #[test]
+    fn a_two_day_contest_is_open_until_its_second_day_is_over() {
+        // Saturday 4 PM to Sunday, January 10, Eastern.
+        let wild_card = slate(1, "Wild Card", datetime!(2027-01-09 21:00 UTC), true);
+        let entries = HashMap::from([(SlateId(1), EntryId(42))]);
+        let rows_at =
+            |now| open_contests(slice::from_ref(&wild_card), &entries, &HashSet::new(), now);
+        let sunday = rows_at(datetime!(2027-01-11 04:59:59 UTC));
+        assert!(matches!(sunday[0].action, OpenAction::Live));
+        assert!(rows_at(datetime!(2027-01-11 05:00 UTC)).is_empty());
     }
 
     #[test]

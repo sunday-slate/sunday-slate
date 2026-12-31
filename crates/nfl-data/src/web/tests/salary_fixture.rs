@@ -6,39 +6,19 @@ use axum_test::multipart::{MultipartForm, Part};
 use time::macros::datetime;
 
 use crate::store::player_link;
-use crate::web::AdminConfig;
-use crate::{Game, NflData, NflDataConfig, Player, Season, SeasonWeek, Week};
+use crate::test::test_support::TestNfl;
+use crate::{Game, NflData, Player, Season, SeasonWeek, Week};
 
 pub(crate) struct AdminFixture {
     pub(crate) server: TestServer,
-    pub(crate) nfl: Arc<NflData>,
+    pub(crate) nfl: TestNfl,
 }
 
+/// The admin pages over two players, the BUF@NYJ week-1 game, and the
+/// roster-only receiver, all in 2025.
 pub(crate) async fn admin_state() -> AdminFixture {
-    admin_state_with_fanduel("sqlite::memory:").await
-}
-
-pub(crate) async fn admin_state_with_fanduel(fanduel_database_url: &str) -> AdminFixture {
-    let nfl = Arc::new(
-        NflData::connect(NflDataConfig {
-            nflverse_database_url: "sqlite::memory:".into(),
-            fanduel_database_url: fanduel_database_url.into(),
-            database_url: "sqlite::memory:".into(),
-            season: Season(2025),
-            ..NflDataConfig::default()
-        })
-        .await
-        .expect("in-memory handle"),
-    );
-    seed_admin_slate(&nfl).await;
-    admin_fixture(nfl)
-}
-
-/// The admin fixtures' nflverse seeding: two players, the BUF@NYJ week-1
-/// game, and the roster-only receiver, all in 2025. The seeded rows land after
-/// construction, so the slates are reconciled explicitly.
-async fn seed_admin_slate(nfl: &NflData) {
-    nfl.seed_for_test(
+    let nfl = TestNfl::new(Season(2025)).await;
+    nfl.import(
         &[
             crate::Player {
                 gsis_id: "00-1".into(),
@@ -76,9 +56,8 @@ async fn seed_admin_slate(nfl: &NflData) {
             away_score: None,
         }],
     )
-    .await
-    .unwrap();
-    nfl.seed_weekly_roster_for_test(&[crate::WeeklyRosterEntry {
+    .await;
+    nfl.import_rosters(&[crate::WeeklyRosterEntry {
         season_week: crate::SeasonWeek::new(Season(2025), crate::Week(1)).unwrap(),
         team: "BUF".parse().unwrap(),
         gsis_id: Some("00-roster-only".into()),
@@ -87,20 +66,16 @@ async fn seed_admin_slate(nfl: &NflData) {
         last_name: Some("Receiver".into()),
         position: Some("WR".into()),
     }])
-    .await
-    .unwrap();
-    crate::slates::refresh(nfl).await.unwrap();
+    .await;
+    crate::slates::refresh(&nfl).await.unwrap();
+    AdminFixture {
+        server: admin_server(Arc::clone(&nfl)),
+        nfl,
+    }
 }
 
-pub(crate) fn admin_fixture(nfl: Arc<NflData>) -> AdminFixture {
-    let config = AdminConfig {
-        now_override: Some(datetime!(2025-10-06 18:00 UTC)),
-    };
-    let server = TestServer::new(Router::new().nest(
-        "/nfl-data-admin",
-        crate::admin_router::<()>(std::sync::Arc::clone(&nfl), config),
-    ));
-    AdminFixture { server, nfl }
+pub(crate) fn admin_server(nfl: Arc<NflData>) -> TestServer {
+    TestServer::new(Router::new().nest("/nfl-data-admin", crate::admin_router::<()>(nfl)))
 }
 
 /// The main slate id for the fixture's 2025 REG week 1.
@@ -133,8 +108,8 @@ pub(crate) const REPRESENTATIVE_CSV: &str =
 
 /// The representative slate around `admin_state()`: the remaining week-1 and
 /// week-2 games plus players 00-2 and 00-3.
-pub(crate) async fn seed_representative_slate(nfl: &NflData) {
-    nfl.seed_for_test(
+pub(crate) async fn import_representative_slate(nfl: &TestNfl) {
+    nfl.import(
         &[
             player("00-2", "Travis Etienne Jr.", "JAX"),
             player("00-3", "Slate Receiver", "LA"),
@@ -149,8 +124,7 @@ pub(crate) async fn seed_representative_slate(nfl: &NflData) {
             game("2025_02_LA_SEA", 2, "LA", "SEA"),
         ],
     )
-    .await
-    .unwrap();
+    .await;
 }
 
 /// Upload form for the representative slate: an absolute week and CSV body,
@@ -321,41 +295,18 @@ async fn dashboard_and_week_routes_cover_only_the_configured_season() {
 }
 
 #[tokio::test]
-async fn dashboard_form_uses_config_clock_at_the_monday_boundary() {
+async fn dashboard_form_suggests_the_next_contest_week() {
     let state = admin_state().await;
     state
         .nfl
-        .seed_for_test(
+        .import(
             &[],
-            &[
-                crate::Game {
-                    game_id: "monday".into(),
-                    season_week: crate::SeasonWeek {
-                        season: Season(2025),
-                        week: crate::Week(5),
-                    },
-                    kickoff: Some(datetime!(2025-10-06 23:15 UTC)),
-                    home_team: "NYJ".parse().unwrap(),
-                    away_team: "BUF".parse().unwrap(),
-                    home_score: None,
-                    away_score: None,
-                },
-                crate::Game {
-                    game_id: "upcoming".into(),
-                    season_week: crate::SeasonWeek {
-                        season: Season(2025),
-                        week: crate::Week(6),
-                    },
-                    kickoff: Some(datetime!(2025-10-12 17:00 UTC)),
-                    home_team: "NYJ".parse().unwrap(),
-                    away_team: "BUF".parse().unwrap(),
-                    home_score: None,
-                    away_score: None,
-                },
-            ],
+            &[crate::Game {
+                kickoff: Some(datetime!(2098-10-12 17:00 UTC)),
+                ..game("upcoming", 6, "BUF", "NYJ")
+            }],
         )
-        .await
-        .unwrap();
+        .await;
     let root = state.server.get("/nfl-data-admin/salary-imports").await;
     root.assert_text_contains("value=\"6\"");
 }

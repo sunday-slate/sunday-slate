@@ -7,6 +7,7 @@ use nfl_data::salaried_players::SalariedPlayer;
 use nfl_data::slates::SlateId;
 use nfl_data::{DfsPosition, ScoreStatus};
 use strum::IntoEnumIterator;
+use time::OffsetDateTime;
 
 use crate::avatars;
 use crate::contests::service::{ContestScoreMeta, contest_score_meta};
@@ -36,12 +37,12 @@ pub async fn for_contest(
     league_id: i64,
     id: SlateId,
     position: Option<DfsPosition>,
+    now: OffsetDateTime,
 ) -> Result<Option<ContestPlayers>, AppError> {
     let snapshot = state.nfl.snapshot();
     let Some(slate) = snapshot.slate(&id) else {
         return Ok(None);
     };
-    let now = state.now();
     let scores = snapshot.slate_scores(&id, now);
     let games = snapshot.scored_games(&id, now);
 
@@ -80,7 +81,7 @@ pub async fn for_contest(
     });
     rows.sort_by(best_first);
 
-    let events_url = live::stream_eligible(state, &snapshot, id).then(|| {
+    let events_url = live::stream_eligible(state, &snapshot, id, now).then(|| {
         let filter = position.map_or_else(String::new, |position| {
             format!("&position={}", String::from(position))
         });

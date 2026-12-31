@@ -162,7 +162,7 @@ mod tests {
         let state = admin_state().await;
         state
             .nfl
-            .seed_for_test(
+            .import(
                 &[],
                 &[crate::Game {
                     game_id: "2025_21_BUF_NYJ".into(),
@@ -177,8 +177,7 @@ mod tests {
                     away_score: None,
                 }],
             )
-            .await
-            .unwrap();
+            .await;
         let form = MultipartForm::new().add_text("week", "21").add_part(
             "csv",
             Part::bytes(

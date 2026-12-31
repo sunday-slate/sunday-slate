@@ -137,21 +137,6 @@ pub struct SlateScores {
     pub games_final: bool,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct Clock {
-    now_override: Option<OffsetDateTime>,
-}
-
-impl Clock {
-    pub(crate) fn new(now_override: Option<OffsetDateTime>) -> Self {
-        Self { now_override }
-    }
-
-    pub(crate) fn now(self) -> OffsetDateTime {
-        self.now_override.unwrap_or_else(OffsetDateTime::now_utc)
-    }
-}
-
 /// The live slate's registration: its reducer and the events that rebuild it.
 struct LiveRegistration {
     reducer: SnapshotReducer,
@@ -175,11 +160,10 @@ pub(crate) struct Publisher {
     revisions: watch::Sender<u64>,
     /// Counts base publications so the coordinator reacts to rebuilds.
     bases: watch::Sender<u64>,
-    clock: Clock,
 }
 
 impl Publisher {
-    pub(crate) fn new(clock: Clock) -> Self {
+    pub(crate) fn new() -> Self {
         let base = Arc::new(BaseSnapshot::default());
         Self {
             published: ArcSwap::from_pointee(Snapshot::new(Arc::clone(&base), None)),
@@ -190,7 +174,6 @@ impl Publisher {
             }),
             revisions: watch::channel(0).0,
             bases: watch::channel(0).0,
-            clock,
         }
     }
 
@@ -204,10 +187,6 @@ impl Publisher {
 
     fn subscribe_bases(&self) -> watch::Receiver<u64> {
         self.bases.subscribe()
-    }
-
-    fn now(&self) -> OffsetDateTime {
-        self.clock.now()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Composition> {
@@ -230,7 +209,7 @@ impl Publisher {
                     registration.slate,
                     identity,
                     registration.feeds,
-                    self.now(),
+                    OffsetDateTime::now_utc(),
                 )
             })
         });
@@ -257,7 +236,13 @@ impl Publisher {
         if base.current_slate().map(|live| live.id) != Some(slate) {
             return false;
         }
-        composition.live = Some(register(&base, slate, identity, Vec::new(), self.now()));
+        composition.live = Some(register(
+            &base,
+            slate,
+            identity,
+            Vec::new(),
+            OffsetDateTime::now_utc(),
+        ));
         self.publish(&composition);
         true
     }
@@ -411,23 +396,16 @@ fn same_feed(a: &LiveSlate, b: &LiveSlate) -> bool {
 pub(crate) struct LiveState {
     pub(crate) publisher: Arc<Publisher>,
     provider: Option<Tank01Client>,
-    /// In-memory handles have no provider but still accept live state.
-    enabled: bool,
     coordinator: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl LiveState {
-    pub(crate) fn new(publisher: Publisher, provider: Option<Tank01Client>, enabled: bool) -> Self {
+    pub(crate) fn new(publisher: Publisher, provider: Option<Tank01Client>) -> Self {
         Self {
             publisher: Arc::new(publisher),
             provider,
-            enabled,
             coordinator: Mutex::new(None),
         }
-    }
-
-    pub(crate) fn enabled(&self) -> bool {
-        self.enabled
     }
 
     fn coordinator(&self) -> std::sync::MutexGuard<'_, Option<JoinHandle<()>>> {
@@ -454,10 +432,9 @@ impl NflData {
         self.live.publisher.subscribe()
     }
 
-    /// Whether this handle publishes live scores: a live provider is
-    /// configured, or the handle is an in-memory test cache.
+    /// Whether live scores are published, which needs Tank01.
     pub fn live_enabled(&self) -> bool {
-        self.live.enabled()
+        self.live.provider.is_some()
     }
 
     pub(crate) fn start_live_polling(&self) {
@@ -477,53 +454,6 @@ impl NflData {
         if let Some(task) = self.live.coordinator().take() {
             task.abort();
         }
-    }
-
-    /// Start the live slate's state and apply one box score to it,
-    /// as a poll would. For tests, which have no provider.
-    #[doc(hidden)]
-    pub fn apply_live_box_score_for_test(&self, snapshot: crate::LiveGameSnapshot) {
-        let published = self.snapshot();
-        let Some(slate) = published.current_slate().map(|slate| slate.id) else {
-            return;
-        };
-        if !self.live.publisher.start(slate) {
-            return;
-        }
-        let Some(feed) = feed_slates(published.games_for_slate(&slate))
-            .into_iter()
-            .find(|feed| {
-                feed.games
-                    .iter()
-                    .any(|game| game.tank01_game_id == snapshot.game.tank01_game_id)
-            })
-        else {
-            return;
-        };
-        let observed_at = snapshot.observed_at;
-        self.live.publisher.apply_event(
-            slate,
-            &feed,
-            PollEvent::BoxScore {
-                sequence: 1,
-                game: snapshot.game.clone(),
-                request: tank01_data::PollRequest {
-                    endpoint: "getNFLBoxScore".into(),
-                    query: Default::default(),
-                },
-                play_by_play: false,
-                changed: true,
-                response: tank01_data::ProviderResponse {
-                    requested_at: observed_at,
-                    received_at: observed_at,
-                    elapsed_ms: 0,
-                    http_status: Some(200),
-                    headers: Default::default(),
-                    raw_body: None,
-                    outcome: tank01_data::ProviderOutcome::Value(snapshot),
-                },
-            },
-        );
     }
 }
 

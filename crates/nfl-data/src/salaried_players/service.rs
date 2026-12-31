@@ -47,6 +47,36 @@ struct WeeklyInputs {
     team_games: HashSet<(String, TeamAbbr)>,
 }
 
+impl WeeklyInputs {
+    /// Rows from other weeks are left out.
+    fn new(week: SeasonWeek, players: Vec<PlayerWeekStats>, teams: Vec<TeamWeekStats>) -> Self {
+        let players: HashMap<NflPlayerId, PlayerWeekStats> = players
+            .into_iter()
+            .filter(|row| row.season_week == week)
+            .map(|row| (NflPlayerId(row.gsis_id.clone()), row))
+            .collect();
+        let player_matchups = players
+            .values()
+            .filter_map(|row| Some((row.team, row.opponent?)))
+            .collect();
+        let teams: Vec<TeamWeekStats> = teams
+            .into_iter()
+            .filter(|row| row.season_week == week)
+            .collect();
+        let team_games = teams
+            .iter()
+            .map(|row| (row.game_id.clone(), row.team))
+            .collect();
+        let defenses = teams.into_iter().map(|row| (row.team, row)).collect();
+        Self {
+            players,
+            defenses,
+            player_matchups,
+            team_games,
+        }
+    }
+}
+
 async fn weekly_inputs(
     nfl: &NflData,
     salaries_by_week: &HashMap<SeasonWeek, Vec<FdSalariedPlayer>>,
@@ -57,37 +87,9 @@ async fn weekly_inputs(
         .filter(|(_, salaries)| !salaries.is_empty())
         .map(|(week, _)| *week)
     {
-        let players: HashMap<NflPlayerId, PlayerWeekStats> = nfl
-            .player_week_stats(week)
-            .await?
-            .into_iter()
-            .filter(|row| row.season_week == week)
-            .map(|row| (NflPlayerId(row.gsis_id.clone()), row))
-            .collect();
-        let player_matchups = players
-            .values()
-            .filter_map(|row| Some((row.team, row.opponent?)))
-            .collect();
-        let teams: Vec<TeamWeekStats> = nfl
-            .team_week_stats(week)
-            .await?
-            .into_iter()
-            .filter(|row| row.season_week == week)
-            .collect();
-        let team_games = teams
-            .iter()
-            .map(|row| (row.game_id.clone(), row.team))
-            .collect();
-        let defenses = teams.into_iter().map(|row| (row.team, row)).collect();
-        by_week.insert(
-            week,
-            WeeklyInputs {
-                players,
-                defenses,
-                player_matchups,
-                team_games,
-            },
-        );
+        let players = nfl.player_week_stats(week).await?;
+        let teams = nfl.team_week_stats(week).await?;
+        by_week.insert(week, WeeklyInputs::new(week, players, teams));
     }
     Ok(by_week)
 }
@@ -332,4 +334,51 @@ async fn fd_game_map(
         .collect();
 
     Ok(res)
+}
+
+#[cfg(test)]
+mod tests {
+    use time::macros::datetime;
+
+    use super::*;
+    use crate::test::factories::{buf_player_stats, game_at, player_stats, team_stats};
+    use crate::{Season, Week};
+
+    #[test]
+    fn stats_are_available_once_both_teams_have_rows_from_the_slates_game() {
+        let week = SeasonWeek {
+            season: Season(2026),
+            week: Week(5),
+        };
+        let game = Game {
+            season_week: week,
+            ..game_at("2026_05_BUF_KC", 5, datetime!(2026-10-04 17:00 UTC))
+        };
+        let available = |players: &[PlayerWeekStats], teams: &[TeamWeekStats]| {
+            let inputs = WeeklyInputs::new(week, players.to_vec(), teams.to_vec());
+            stats_available(&inputs, Some(std::slice::from_ref(&game)))
+        };
+        let players = [player_stats("00-KC", 5), buf_player_stats(5)];
+        let teams = [
+            team_stats(TeamAbbr::KC, TeamAbbr::BUF, 5),
+            team_stats(TeamAbbr::BUF, TeamAbbr::KC, 5),
+        ];
+        assert!(available(&players, &teams));
+
+        assert!(!available(&players[..1], &teams), "one team's players");
+        assert!(!available(&players, &teams[..1]), "one team's defense");
+        let another_game = teams.clone().map(|row| TeamWeekStats {
+            game_id: "another-game".into(),
+            ..row
+        });
+        assert!(!available(&players, &another_game));
+        let last_season = teams.map(|row| TeamWeekStats {
+            season_week: SeasonWeek {
+                season: Season(2025),
+                ..week
+            },
+            ..row
+        });
+        assert!(!available(&players, &last_season), "with the same game ids");
+    }
 }

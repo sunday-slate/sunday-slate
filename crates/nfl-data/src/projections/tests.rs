@@ -7,6 +7,7 @@ use time::macros::datetime;
 use super::*;
 use crate::salaries;
 use crate::store::player_link::{self, PlayerLink};
+use crate::test::test_support::TestNfl;
 use crate::{Game, Player, Season, Week};
 
 const WEEK: SeasonWeek = SeasonWeek {
@@ -29,8 +30,8 @@ fn game(id: &str, away: TeamAbbr, home: TeamAbbr, kickoff: OffsetDateTime) -> Ga
     }
 }
 
-async fn fixture() -> NflData {
-    let nfl = NflData::in_memory_at(NOW).await.expect("in-memory handle");
+async fn fixture() -> TestNfl {
+    let nfl = TestNfl::new(WEEK.season).await;
     let player = |gsis: &str, espn: &str, name: &str, team| Player {
         gsis_id: gsis.into(),
         espn_id: Some(espn.into()),
@@ -41,11 +42,11 @@ async fn fixture() -> NflData {
         latest_team: Some(team),
         headshot_url: None,
     };
-    nfl.seed_for_test(
+    nfl.import(
         &[
-            player("00-MACK", "ESPN-MACK", "Mack Runner", TeamAbbr::KC),
-            player("00-GIANT", "ESPN-GIANT", "Giant Back", TeamAbbr::NYG),
-            player("00-NOPROJ", "ESPN-NOPROJ", "Nobody Projects", TeamAbbr::NYG),
+            player("00-MACK", "7001", "Mack Runner", TeamAbbr::KC),
+            player("00-GIANT", "7002", "Giant Back", TeamAbbr::NYG),
+            player("00-NOPROJ", "7003", "Nobody Projects", TeamAbbr::NYG),
         ],
         &[
             game(
@@ -62,8 +63,7 @@ async fn fixture() -> NflData {
             ),
         ],
     )
-    .await
-    .expect("seed nflverse");
+    .await;
     let csv = format!(
         "{SALARIES_HEADER}\
 9001-1,RB,Mack,Mack Runner,Runner,,0,9000,KC@BUF,KC,BUF,,,,,,RB/FLEX
@@ -86,9 +86,9 @@ async fn fixture() -> NflData {
     player_link::save_links(
         &nfl.store,
         &[
-            link(1, "00-MACK", "ESPN-MACK"),
-            link(2, "00-GIANT", "ESPN-GIANT"),
-            link(3, "00-NOPROJ", "ESPN-NOPROJ"),
+            link(1, "00-MACK", "7001"),
+            link(2, "00-GIANT", "7002"),
+            link(3, "00-NOPROJ", "7003"),
         ],
     )
     .await
@@ -128,9 +128,9 @@ fn report(rushing_yards: f64, sacks: f64) -> ProjectionReport {
         season_week: WEEK,
         players: vec![
             // Tank01 still lists Mack with the team he left; his salaried KC game decides.
-            rusher("ESPN-MACK", Some(TeamAbbr::NYG)),
-            rusher("ESPN-GIANT", Some(TeamAbbr::NYG)),
-            rusher("ESPN-ADRIFT", None),
+            rusher("7001", Some(TeamAbbr::NYG)),
+            rusher("7002", Some(TeamAbbr::NYG)),
+            rusher("7004", None),
         ],
         defenses: vec![defense(TeamAbbr::BUF), defense(TeamAbbr::NYG)],
     }
@@ -141,10 +141,10 @@ async fn projections_attach_to_salaried_players_and_freeze_at_kickoff() {
     let nfl = fixture().await;
     let before_kickoff = datetime!(2026-10-04 12:00 UTC);
     let mack = ProjectionSubject::Player {
-        espn_id: "ESPN-MACK".into(),
+        espn_id: "7001".into(),
     };
     let adrift = ProjectionSubject::Player {
-        espn_id: "ESPN-ADRIFT".into(),
+        espn_id: "7004".into(),
     };
     let update = |subject, points| ProjectionUpdate {
         subject,
@@ -165,7 +165,10 @@ async fn projections_attach_to_salaried_players_and_freeze_at_kickoff() {
     .await
     .expect("seed the pregame rows");
 
-    nfl.accept_projection_report(&report(120.0, 5.0)).await;
+    nfl.store_projections(&report(120.0, 5.0), NOW)
+        .await
+        .expect("store the report");
+    nfl.rebuild_snapshot().await.expect("rebuild");
 
     let snapshot = nfl.snapshot();
     let slate = snapshot.slates().next().expect("a slate").id;
@@ -240,15 +243,15 @@ mod backfill {
         week: Week(6),
     };
 
-    async fn handle(server: &MockServer, weeks: &[SeasonWeek]) -> NflData {
-        let mut nfl = NflData::in_memory_at(NOW).await.expect("in-memory handle");
-        let client = tank01_data::Tank01Client::new(
-            Tank01Config::new(Secret::new("key"))
-                .with_base_url(server.uri())
-                .with_timeout(Duration::from_secs(5)),
-        )
-        .expect("client");
-        nfl.projections = ProjectionState::configured(client);
+    async fn handle(server: &MockServer, weeks: &[SeasonWeek]) -> TestNfl {
+        let nfl = TestNfl::new_with(WEEK.season, |config| {
+            config.tank01 = Some(
+                Tank01Config::new(Secret::new("key"))
+                    .with_base_url(server.uri())
+                    .with_timeout(Duration::from_secs(5)),
+            );
+        })
+        .await;
         for week in weeks {
             let csv = format!(
                 "{SALARIES_HEADER}9001-1,RB,Mack,Mack Runner,Runner,,0,9000,KC@BUF,KC,BUF,,,,,,RB/FLEX\n"
@@ -266,8 +269,8 @@ mod backfill {
         json!({"statusCode": 200, "body": {
             "season": label.season.0.to_string(),
             "week": label.week.0.to_string(),
-            "playerProjections": {"ESPN-MACK": {
-                "playerID": "ESPN-MACK", "team": "KC", "Rushing": {"rushYds": rushing_yards}
+            "playerProjections": {"7001": {
+                "playerID": "7001", "team": "KC", "Rushing": {"rushYds": rushing_yards}
             }},
             "teamDefenseProjections": {"BUF": {"teamAbv": "BUF", "sacks": "3"}}
         }})
@@ -286,7 +289,7 @@ mod backfill {
 
     fn mack() -> ProjectionSubject {
         ProjectionSubject::Player {
-            espn_id: "ESPN-MACK".into(),
+            espn_id: "7001".into(),
         }
     }
 
@@ -375,13 +378,10 @@ mod backfill {
     async fn the_admin_action_fills_missing_weeks() {
         let server = MockServer::start().await;
         respond(&server, FILLS, body(FILLS, "100"), 1).await;
-        let nfl = std::sync::Arc::new(handle(&server, &[PAST_SEASON, FILLS]).await);
+        let nfl = handle(&server, &[PAST_SEASON, FILLS]).await;
         let admin = axum_test::TestServer::new(axum::Router::new().nest(
             "/nfl-data-admin",
-            crate::web::router::<()>(
-                std::sync::Arc::clone(&nfl),
-                crate::AdminConfig { now_override: None },
-            ),
+            crate::web::router::<()>(std::sync::Arc::clone(&nfl)),
         ));
 
         let page = admin.get("/nfl-data-admin/nflverse").await.text();

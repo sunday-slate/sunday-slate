@@ -1,6 +1,10 @@
+use std::sync::Arc;
+use std::time::Duration;
+
 use nfl_data::{
-    NflData, NflDataConfig, Player, Season, SeasonWeek, TeamAbbr, Week, WeeklyRosterEntry,
+    Game, NflData, NflDataConfig, Player, Season, SeasonWeek, TeamAbbr, Week, WeeklyRosterEntry,
 };
+use nfl_fakes::FakeNflverse;
 
 fn player() -> Player {
     Player {
@@ -17,7 +21,10 @@ fn player() -> Player {
 
 #[tokio::test]
 async fn empty_nflverse_reads_preserve_missing_result_behavior() {
-    let nfl = NflData::in_memory().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let nfl = NflData::connect(NflDataConfig::in_dir(dir.path(), Season(2025)))
+        .await
+        .unwrap();
     assert!(nfl.players().await.unwrap().is_empty());
     assert!(
         nfl.identify(&[nfl_model::NflPlayerId("missing".into())])
@@ -33,17 +40,11 @@ async fn empty_nflverse_reads_preserve_missing_result_behavior() {
 }
 
 #[tokio::test]
-async fn seeded_records_preserve_identity_and_prefer_players() {
-    let config = NflDataConfig {
-        nflverse_database_url: "sqlite::memory:".into(),
-        fanduel_database_url: "sqlite::memory:".into(),
-        database_url: "sqlite::memory:".into(),
-        ..Default::default()
-    };
-    let nfl = NflData::connect(config).await.unwrap();
-    nfl.seed_for_test(&[player()], &[]).await.unwrap();
+async fn imported_records_preserve_identity_and_prefer_players() {
+    let season = Season(2025);
+    let week_1 = SeasonWeek::new(season, Week(1)).unwrap();
     let roster = |id: &str| WeeklyRosterEntry {
-        season_week: SeasonWeek::new(Season(2025), Week(1)).unwrap(),
+        season_week: week_1,
         team: TeamAbbr::BUF,
         gsis_id: Some(id.into()),
         espn_id: None,
@@ -51,18 +52,50 @@ async fn seeded_records_preserve_identity_and_prefer_players() {
         last_name: None,
         position: Some("WR".into()),
     };
-    nfl.seed_weekly_roster_for_test(&[roster("00-P"), roster("00-R")])
+    let nflverse = FakeNflverse::start(season).await;
+    nflverse.publish(
+        &[player()],
+        &[Game {
+            game_id: "2025_01_BUF_KC".into(),
+            season_week: week_1,
+            kickoff: None,
+            home_team: TeamAbbr::KC,
+            away_team: TeamAbbr::BUF,
+            home_score: None,
+            away_score: None,
+        }],
+    );
+    nflverse.publish_rosters(&[roster("00-P"), roster("00-R")]);
+    let dir = tempfile::tempdir().unwrap();
+    let nfl = Arc::new(
+        NflData::connect(NflDataConfig {
+            github_api_base: nflverse.uri(),
+            refresh_interval: Some(Duration::from_secs(3600)),
+            ..NflDataConfig::in_dir(dir.path(), season)
+        })
         .await
-        .unwrap();
+        .unwrap(),
+    );
+    nfl.start_background_tasks();
+    // Rosters are imported after the players.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while nfl
+            .weekly_roster(week_1, &TeamAbbr::BUF)
+            .await
+            .unwrap()
+            .is_empty()
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the first sync imports the rosters");
     assert_eq!(nfl.players().await.unwrap(), [player()]);
     assert_eq!(
-        nfl.weekly_roster(
-            SeasonWeek::new(Season(2025), Week(1)).unwrap(),
-            &TeamAbbr::BUF
-        )
-        .await
-        .unwrap()
-        .len(),
+        nfl.weekly_roster(week_1, &TeamAbbr::BUF)
+            .await
+            .unwrap()
+            .len(),
         2
     );
     let identities = nfl

@@ -1,14 +1,14 @@
 use axum::Router;
 use axum_test::multipart::{MultipartForm, Part};
 use nfl_data::{
-    AdminConfig, Game, NflData, NflDataConfig, Player, PlayerWeekStats, Season, SeasonWeek,
-    Snapshot, Tank01Config, TeamAbbr, TeamWeekStats, Week, slates::SlateId,
+    Game, NflData, NflDataConfig, Player, PlayerWeekStats, Season, SeasonWeek, Snapshot,
+    Tank01Config, TeamAbbr, TeamWeekStats, Week, slates::SlateId,
 };
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use tempfile::TempDir;
-use time::{OffsetDateTime, macros::datetime};
+use time::macros::datetime;
 
 use axum::http::StatusCode;
 use axum_test::{TestResponse, TestServer};
@@ -31,7 +31,7 @@ pub struct TestApp {
     /// Where `nfl` syncs from.
     pub nflverse: FakeNflverse,
     /// Where live scores, injuries and projections come from in an app made with `live` or
-    /// `live_at`, once the test starts the background tasks.
+    /// `live_in_season`, once the test starts the background tasks.
     pub tank01: FakeTank01,
     pub state: AppState,
     // Keeps the per-test storage directory alive; removed on drop.
@@ -44,39 +44,26 @@ impl TestApp {
         Self::new_with(|_| ()).await
     }
 
-    /// Like `new`, with the clock fixed at `now`, in the season `now` is in.
-    pub async fn at(now: OffsetDateTime) -> Self {
-        Self::new_with(|config| {
-            config.nfl.season = Season::on(now.date());
-            config.nfl.now_override = Some(now);
-        })
-        .await
+    /// Like `new`, in another season.
+    pub async fn in_season(season: Season) -> Self {
+        Self::new_with(|config| config.nfl.season = season).await
     }
 
     /// Like `new`, with live scoring on.
     pub async fn live() -> Self {
-        Self::live_with(|_| ()).await
+        Self::live_in_season(Season::default()).await
     }
 
-    /// Like `at`, with live scoring on.
-    pub async fn live_at(now: OffsetDateTime) -> Self {
-        Self::live_with(|config| {
-            config.nfl.season = Season::on(now.date());
-            config.nfl.now_override = Some(now);
-        })
-        .await
-    }
-
-    /// Live games are polled all the time.
-    async fn live_with(configure: impl FnOnce(&mut Config)) -> Self {
+    /// Like `live`, in another season. Live games are polled all the time.
+    pub async fn live_in_season(season: Season) -> Self {
         let tank01 = FakeTank01::start().await;
         let access = Tank01Config {
             poll_interval: Duration::from_millis(20),
             ..Tank01Config::new(Secret::new("key")).with_base_url(tank01.uri())
         };
         Self::with_tank01(tank01, |config| {
+            config.nfl.season = season;
             config.nfl.tank01 = Some(access);
-            configure(config);
         })
         .await
     }
@@ -106,14 +93,6 @@ impl TestApp {
             .await
             .expect("the app builds");
         Self::start(app, storage_dir, nflverse, FakeTank01::start().await).await
-    }
-
-    /// The same site, restarted at `now`. Nobody is signed in.
-    pub async fn restart_at(self, now: OffsetDateTime) -> Self {
-        let mut config = (*self.state.config).clone();
-        config.nfl.now_override = Some(now);
-        let app = App::build(config).await.expect("the app builds");
-        Self::start(app, self._storage_dir, self.nflverse, self.tank01).await
     }
 
     async fn start(
@@ -187,10 +166,7 @@ impl TestApp {
 
     /// The NFL data admin pages without the app's sign-in around them.
     fn nfl_admin(&self) -> TestServer {
-        TestServer::new(nfl_data::admin_router::<()>(
-            Arc::clone(&self.nfl),
-            AdminConfig { now_override: None },
-        ))
+        TestServer::new(nfl_data::admin_router::<()>(Arc::clone(&self.nfl)))
     }
 
     /// Upload one week's salaries on the admin page.

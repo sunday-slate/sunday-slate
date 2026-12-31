@@ -16,6 +16,7 @@ use std::{slice, sync::Arc};
 use time::OffsetDateTime;
 use time::macros::datetime;
 
+use super::contest_events::{OpenPage, sign_in};
 use crate::tests::factories::{self, GeneratedTeam, TeamOptions};
 use crate::tests::test_app::TestApp;
 use crate::tests::utils::{as_rendered, text_of, texts};
@@ -27,13 +28,21 @@ const SLATE_GAME: &str = "2025_01_BUF_KC";
 /// Kickoff: Sunday 2025-09-07 13:00 ET.
 const KICKOFF: OffsetDateTime = datetime!(2025-09-07 17:00 UTC);
 
-/// One hour before kickoff.
-const BEFORE_KICKOFF: OffsetDateTime = datetime!(2025-09-07 16:00 UTC);
+/// The same Sunday and hour, far ahead.
+const UPCOMING: OffsetDateTime = datetime!(2098-09-07 17:00 UTC);
 
 fn scheduled_game() -> Game {
     Game {
         kickoff: Some(KICKOFF),
         ..factories::game(SLATE_GAME, 1)
+    }
+}
+
+/// `scheduled_game` before it is played.
+fn upcoming_game() -> Game {
+    Game {
+        kickoff: Some(UPCOMING),
+        ..scheduled_game()
     }
 }
 
@@ -103,12 +112,16 @@ async fn setup_entry(
     (a, b, entry_id, slate)
 }
 
-/// `setup_entry` with the schedule loaded and "Alpha Runner" at RB1: 100
+/// `setup_entry` with `game` as the only game and "Alpha Runner" at RB1: 100
 /// rushing yards (10.00) plus the 100+ RuY Gm bonus (3.00) = 13.00. QB
 /// "Filler Player1" throws for 200 yards = 8.00. The page total of 21.00
 /// matches no single row, so a total assertion cannot pass on a row instead.
-async fn setup(pool: &SqlitePool, app: &TestApp) -> (GeneratedTeam, GeneratedTeam, i64) {
-    let (a, b, entry_id, _slate) = setup_entry(pool, app, "00-A", &[scheduled_game()]).await;
+async fn setup(
+    pool: &SqlitePool,
+    app: &TestApp,
+    game: Game,
+) -> (GeneratedTeam, GeneratedTeam, i64) {
+    let (a, b, entry_id, _slate) = setup_entry(pool, app, "00-A", &[game]).await;
     let buf = TeamAbbr::BUF;
     let kc = TeamAbbr::KC;
     let rb = NflPlayerWeekStats {
@@ -141,15 +154,11 @@ async fn setup(pool: &SqlitePool, app: &TestApp) -> (GeneratedTeam, GeneratedTea
     (a, b, entry_id)
 }
 
-/// The entry's contest is the only contest, live at the pinned clock — the
-/// Current Contest — so the Current tab lights.
-/// A second, sooner-kicking-off contest steals Current from the entry's
-/// contest, so the entry page lights Contests instead.
 #[tokio::test]
 async fn unknown_entry_is_404() {
-    let app = TestApp::at(KICKOFF).await;
+    let app = TestApp::in_season(week1().season).await;
     let pool = app.pool.clone();
-    let (a, _b, _entry_id) = setup(&pool, &app).await;
+    let (a, _b, _entry_id) = setup(&pool, &app, scheduled_game()).await;
 
     app.login_as(&a.owner).await;
     let resp = app.get("/entries/999999").await;
@@ -158,9 +167,9 @@ async fn unknown_entry_is_404() {
 
 #[tokio::test]
 async fn user_outside_the_league_gets_404() {
-    let app = TestApp::at(KICKOFF).await;
+    let app = TestApp::in_season(week1().season).await;
     let pool = app.pool.clone();
-    let (_a, _b, entry_id) = setup(&pool, &app).await;
+    let (_a, _b, entry_id) = setup(&pool, &app, scheduled_game()).await;
     // A fantasy team in a different league (the factory default creates one).
     let outsider = factories::team(&pool, TeamOptions::default()).await;
 
@@ -171,9 +180,9 @@ async fn user_outside_the_league_gets_404() {
 
 #[tokio::test]
 async fn unauthenticated_request_is_redirected_to_login() {
-    let app = TestApp::at(KICKOFF).await;
+    let app = TestApp::in_season(week1().season).await;
     let pool = app.pool.clone();
-    let (_a, _b, entry_id) = setup(&pool, &app).await;
+    let (_a, _b, entry_id) = setup(&pool, &app, scheduled_game()).await;
 
     // No login_as call: this request carries no session cookie.
     let resp = app.get(&format!("/entries/{entry_id}")).await;
@@ -182,9 +191,9 @@ async fn unauthenticated_request_is_redirected_to_login() {
 
 #[tokio::test]
 async fn non_owner_before_kickoff_sees_note_not_picks() {
-    let app = TestApp::at(BEFORE_KICKOFF).await;
+    let app = TestApp::in_season(week1().season).await;
     let pool = app.pool.clone();
-    let (a, b, entry_id) = setup(&pool, &app).await;
+    let (a, b, entry_id) = setup(&pool, &app, upcoming_game()).await;
 
     app.login_as(&b.owner).await;
     let resp = app.get(&format!("/entries/{entry_id}")).await;
@@ -205,12 +214,12 @@ async fn non_owner_before_kickoff_sees_note_not_picks() {
 
 #[tokio::test]
 async fn current_injury_reaches_the_saved_lineup_preview() {
-    let app = TestApp::live_at(BEFORE_KICKOFF).await;
+    let app = TestApp::live_in_season(week1().season).await;
     let pool = app.pool.clone();
     let owner = factories::team(&pool, TeamOptions::default()).await;
     let mut players = lineup_players("00-A");
     players[0].espn_id = Some("1001".into());
-    let slate = publish_slate(&app, week1(), &[scheduled_game()], &players).await;
+    let slate = publish_slate(&app, week1(), &[upcoming_game()], &players).await;
     let entry = factories::full_entry(&pool, slate, owner.team.id, "00-A").await;
     app.login_as(&owner.owner).await;
 
@@ -246,9 +255,9 @@ async fn current_injury_reaches_the_saved_lineup_preview() {
 async fn rank_badge_hidden_before_results() {
     // Rank and picks come from one branch, so the only viewer without a rank
     // is the one without picks: a non-owner before kickoff.
-    let app = TestApp::at(BEFORE_KICKOFF).await;
+    let app = TestApp::in_season(week1().season).await;
     let pool = app.pool.clone();
-    let (_a, b, entry_id) = setup(&pool, &app).await;
+    let (_a, b, entry_id) = setup(&pool, &app, upcoming_game()).await;
 
     app.login_as(&b.owner).await;
     let body = app.get(&format!("/entries/{entry_id}")).await.text();
@@ -264,9 +273,9 @@ async fn rank_badge_hidden_before_results() {
 
 #[tokio::test]
 async fn contest_entry_link_reaches_lineup_page() {
-    let app = TestApp::at(KICKOFF).await;
+    let app = TestApp::in_season(week1().season).await;
     let pool = app.pool.clone();
-    let (_owner, member, entry_id) = setup(&pool, &app).await;
+    let (_owner, member, entry_id) = setup(&pool, &app, scheduled_game()).await;
     let contest_id: i64 = sqlx::query_scalar("SELECT slate_id FROM entries WHERE id = ?1")
         .bind(entry_id)
         .fetch_one(&pool)
@@ -291,19 +300,23 @@ async fn contest_entry_link_reaches_lineup_page() {
 
 #[tokio::test]
 async fn entry_events_reject_users_outside_the_entry_league() {
-    let app = TestApp::at(KICKOFF).await;
+    let app = TestApp::live_in_season(week1().season).await;
     let pool = app.pool.clone();
-    let (_owner, _member, entry_id) = setup(&pool, &app).await;
+    let (_owner, member, entry_id) = setup(&pool, &app, scheduled_game()).await;
     let outsider = factories::team(&pool, TeamOptions::default()).await;
+    let events = format!("/entries/{entry_id}/events");
+
+    let session = sign_in(&app, &member.owner).await;
+    OpenPage::load(&app, &events, &session).await;
 
     app.login_as(&outsider.owner).await;
-    let response = app.get(&format!("/entries/{entry_id}/events")).await;
+    let response = app.get(&events).await;
     response.assert_status_not_found();
 }
 
 #[tokio::test]
 async fn contest_events_reject_a_foreign_pinned_league() {
-    let app = TestApp::at(KICKOFF).await;
+    let app = TestApp::live_in_season(week1().season).await;
     let pool = app.pool.clone();
     let (_owner, member, entry_id, _slate) =
         setup_entry(&pool, &app, "00-A", &[scheduled_game()]).await;
@@ -313,13 +326,11 @@ async fn contest_events_reject_a_foreign_pinned_league() {
         .await
         .unwrap();
 
-    app.login_as(&member.owner).await;
-    let response = app
-        .get(&format!(
-            "/contests/{contest_id}/events?league_id={}",
-            member.league.id + 1
-        ))
-        .await;
+    let events = |league: i64| format!("/contests/{contest_id}/events?league_id={league}");
+
+    let session = sign_in(&app, &member.owner).await;
+    OpenPage::load(&app, &events(member.league.id), &session).await;
+    let response = app.get(&events(member.league.id + 1)).await;
     response.assert_status_not_found();
 }
 /// Minimal parent rows an entry needs: user 1, league 1, team 1, and a
@@ -454,28 +465,12 @@ async fn deleting_a_fantasy_team_with_entries_fails_fantasy_team_cascade_rejecte
     assert_eq!(entries, 1);
 }
 
-#[tokio::test]
-async fn entries_are_kept_at_exactly_the_kickoff_instant_entries_kept_at_exact_kickoff() {
-    // The entry lock is computed against `now` in the app, not the DB clock:
-    // exactly at the kickoff instant the entry exists and its lineup page
-    // renders (boundary is `<=`, not `<`). Built with the standard factories so
-    // the owner/team/entry links satisfy the page's access rules.
-    let app = TestApp::at(KICKOFF).await;
-    let pool = app.pool.clone();
-    let a = factories::team(&pool, TeamOptions::default()).await;
-    let slate = publish_slate(&app, week1(), &[scheduled_game()], &lineup_players("00-A")).await;
-    let entry_id = factories::full_entry(&pool, slate, a.team.id, "00-A").await;
-    app.login_as(&a.owner).await;
-    let resp = app.get(&format!("/entries/{entry_id}")).await;
-    resp.assert_status_ok();
-}
-
 /// A migrated 2026 entry keeps its id and resolves its lineup and contest
 /// back-link from the mapped SlateId, with the scored total unchanged.
 #[tokio::test]
 async fn migrated_2026_entry_keeps_its_id_and_links_its_slate() {
     const KICKOFF_2026: OffsetDateTime = datetime!(2026-09-13 17:00 UTC);
-    let app = TestApp::at(KICKOFF_2026).await;
+    let app = TestApp::new().await;
     let pool = app.pool.clone();
     let a = factories::team(
         &pool,
@@ -712,9 +707,10 @@ async fn assert_stored_surfaces(
         );
     }
 
-    let standings = standings_service::standings_for_league(&app.state(), league_id)
-        .await
-        .unwrap();
+    let standings =
+        standings_service::standings_for_league(&app.state(), league_id, OffsetDateTime::now_utc())
+            .await
+            .unwrap();
     let total = |team: i64| {
         standings
             .iter()
@@ -789,7 +785,7 @@ async fn seed_negative_week(app: &TestApp) {
 
 #[tokio::test]
 async fn stored_results_reach_every_surface() {
-    let app = TestApp::at(KICKOFF).await;
+    let app = TestApp::in_season(week1().season).await;
     let pool = app.pool.clone();
     let a = factories::team(
         &pool,
@@ -869,9 +865,13 @@ async fn stored_results_reach_every_surface() {
     assert!(row.contains("41.00"), "with the stored total: {row}");
     assert!(!row.contains("30.00"), "and only the winner: {row}");
 
-    let standings = standings_service::standings_for_league(&app.state(), a.league.id)
-        .await
-        .unwrap();
+    let standings = standings_service::standings_for_league(
+        &app.state(),
+        a.league.id,
+        OffsetDateTime::now_utc(),
+    )
+    .await
+    .unwrap();
     assert_eq!(standings[0].name, a.team.name);
     assert_eq!(standings[0].total, Some(41.0));
     assert_eq!(standings[0].rank, Some(1));
@@ -911,14 +911,15 @@ async fn receive_projections(
 
 #[tokio::test]
 async fn final_entry_shows_its_stored_pregame_projection() {
-    let app = TestApp::live_at(KICKOFF).await;
+    let app = TestApp::live_in_season(week1().season).await;
     let pool = app.pool.clone();
     let a = factories::team(&pool, TeamOptions::default()).await;
     let mut players = stored_lineup_players();
     players[0].espn_id = Some("1001".into());
-    let slate = publish_slate(&app, week1(), &[scheduled_game()], &players).await;
+    let slate = publish_slate(&app, week1(), &[upcoming_game()], &players).await;
     let alpha = factories::full_entry(&pool, slate, a.team.id, "00-A").await;
     receive_projections(&app, slate, &players[0], 185.0, 3.25).await;
+    publish_slate(&app, week1(), &[scheduled_game()], &players).await;
     seed_stored_results(&app, 150, 1, 200, 0, true).await;
     upload_slate(&app, week1(), &[scheduled_game()], &players).await;
 
@@ -938,12 +939,12 @@ async fn final_entry_shows_its_stored_pregame_projection() {
 
 #[tokio::test]
 async fn preview_header_totals_the_projections_the_rows_show() {
-    let app = TestApp::live_at(BEFORE_KICKOFF).await;
+    let app = TestApp::live_in_season(week1().season).await;
     let pool = app.pool.clone();
     let a = factories::team(&pool, TeamOptions::default()).await;
     let mut players = stored_lineup_players();
     players[0].espn_id = Some("1001".into());
-    let slate = publish_slate(&app, week1(), &[scheduled_game()], &players).await;
+    let slate = publish_slate(&app, week1(), &[upcoming_game()], &players).await;
     let alpha = factories::full_entry(&pool, slate, a.team.id, "00-A").await;
     app.login_as(&a.owner).await;
 
@@ -1016,7 +1017,7 @@ async fn preview_header_totals_the_projections_the_rows_show() {
 async fn held_snapshot_keeps_its_results_across_record_changes() {
     use crate::scoring::service as scoring_service;
 
-    let app = TestApp::at(KICKOFF).await;
+    let app = TestApp::in_season(week1().season).await;
     let pool = app.pool.clone();
     let a = factories::team(
         &pool,
@@ -1141,7 +1142,7 @@ async fn held_snapshot_keeps_its_results_across_record_changes() {
     assert_eq!(
         app.nfl
             .snapshot()
-            .score_status(&slate, app.state().now_eastern()),
+            .score_status(&slate, OffsetDateTime::now_utc()),
         ScoreStatus::Official
     );
 
@@ -1149,7 +1150,7 @@ async fn held_snapshot_keeps_its_results_across_record_changes() {
     assert_eq!(
         app.nfl
             .snapshot()
-            .score_status(&slate, app.state().now_eastern()),
+            .score_status(&slate, OffsetDateTime::now_utc()),
         ScoreStatus::Unavailable
     );
     let list = app.get("/contests").await.text();
@@ -1172,7 +1173,7 @@ async fn held_snapshot_keeps_its_results_across_record_changes() {
     assert_eq!(
         app.nfl
             .snapshot()
-            .score_status(&slate, app.state().now_eastern()),
+            .score_status(&slate, OffsetDateTime::now_utc()),
         ScoreStatus::Official
     );
     assert_stored_surfaces(

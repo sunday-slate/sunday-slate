@@ -2,6 +2,7 @@ use askama::Template;
 use axum::extract::{Path, Query, State};
 use axum::response::Html;
 use serde::Deserialize;
+use time::OffsetDateTime;
 
 use crate::chrome::Chrome;
 use crate::entries::{NflPlayerId, RosterSlot};
@@ -35,10 +36,11 @@ pub async fn show(
     let slot = query.slot.and_then(|slot| slot.parse::<RosterSlot>().ok());
     let back = local_path(query.back).unwrap_or_else(|| format!("/contests/{id}"));
     let league = team.as_ref().map(|team| team.league_id);
-    let mut page = service::player_page(&state, slate, player.clone(), league).await?;
+    let now = OffsetDateTime::now_utc();
+    let mut page = service::player_page(&state, slate, player.clone(), league, now).await?;
     if let (Some(team), Some(slot)) = (team, slot) {
         page.draft =
-            service::draft_action(&state, FantasyTeamId(team.id), slate, slot, player).await?;
+            service::draft_action(&state, FantasyTeamId(team.id), slate, slot, player, now).await?;
     }
     Ok(Html(
         ShowView {

@@ -225,7 +225,8 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
-    use crate::{Player, SeasonWeek, Tank01Config, TeamAbbr};
+    use crate::test::test_support::TestNfl;
+    use crate::{Player, Season, SeasonWeek, Tank01Config, TeamAbbr};
 
     #[test]
     fn stories_must_name_the_player_as_a_whole_word() {
@@ -275,13 +276,21 @@ mod tests {
             ok(json!({"projections": [{"week": "Week_14", "Receiving": {"recYds": "80"}}]})),
         )
         .await;
-        let mut nfl = NflData::in_memory().await.unwrap();
-        let tank01 = Tank01Config::new(Secret::new("key")).with_base_url(server.uri());
-        nfl.insights = InsightState::new(
-            Some(Tank01Client::new(tank01).unwrap()),
-            Some(EspnClient::new(server.uri()).unwrap()),
-        );
-        nfl.seed_for_test(
+        let nfl = TestNfl::new_with(Season(2026), |config| {
+            config.tank01 = Some(Tank01Config::new(Secret::new("key")).with_base_url(server.uri()));
+            config.espn_api_base = Some(server.uri());
+        })
+        .await;
+        let game = |away, home| Game {
+            game_id: "2026_14".into(),
+            season_week: SeasonWeek::new(nfl.season(), Week(14)).unwrap(),
+            kickoff: Some(datetime!(2026-12-13 18:00 UTC)),
+            home_team: home,
+            away_team: away,
+            home_score: None,
+            away_score: None,
+        };
+        nfl.import(
             &[Player {
                 gsis_id: "00-CL".into(),
                 espn_id: Some("4241389".into()),
@@ -292,19 +301,9 @@ mod tests {
                 latest_team: None,
                 headshot_url: None,
             }],
-            &[],
+            &[game(TeamAbbr::DAL, TeamAbbr::SEA)],
         )
-        .await
-        .unwrap();
-        let game = |away, home| Game {
-            game_id: "2026_14".into(),
-            season_week: SeasonWeek::new(nfl.season(), Week(14)).unwrap(),
-            kickoff: Some(datetime!(2026-12-13 18:00 UTC)),
-            home_team: home,
-            away_team: away,
-            home_score: None,
-            away_score: None,
-        };
+        .await;
 
         let insights = nfl
             .player_insights(&NflPlayerId("00-CL".into()), nfl.season(), None)

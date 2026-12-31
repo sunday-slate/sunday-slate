@@ -178,10 +178,11 @@ pub async fn editor_page(
     team_id: FantasyTeamId,
     team_name: String,
     slate_id: SlateId,
+    now: OffsetDateTime,
 ) -> Result<EditorPage, AppError> {
     let reader = state.db.reader();
 
-    let ctx = slate_ctx(state, slate_id).await?;
+    let ctx = slate_ctx(state, slate_id, now).await?;
 
     // Resume an in-progress draft; seed a first open from the committed entry.
     let committed = entries_store::lineup_for_team(reader, slate_id, team_id).await?;
@@ -227,10 +228,11 @@ pub async fn pick_page(
     team_id: FantasyTeamId,
     slate_id: SlateId,
     slot: RosterSlot,
+    now: OffsetDateTime,
 ) -> Result<PickPage, AppError> {
     // Resolve the slate first: a contest with no playable slate is `NotFound`,
     // and must not leave a draft row behind.
-    let ctx = slate_ctx(state, slate_id).await?;
+    let ctx = slate_ctx(state, slate_id, now).await?;
     let draft = get_or_create_draft(state, slate_id, team_id, None).await?;
 
     let budget = slot_budget(&draft, slot, &ctx);
@@ -294,8 +296,9 @@ pub async fn slot_status(
     slate_id: SlateId,
     slot: RosterSlot,
     value: &PlayerOrDefenseId,
+    now: OffsetDateTime,
 ) -> Result<Option<SlotStatus>, AppError> {
-    let ctx = slate_ctx(state, slate_id).await?;
+    let ctx = slate_ctx(state, slate_id, now).await?;
     if ctx.locked() {
         return Ok(None);
     }
@@ -329,8 +332,9 @@ pub async fn set_slot(
     slate_id: SlateId,
     slot: RosterSlot,
     value: PlayerOrDefenseId,
+    now: OffsetDateTime,
 ) -> Result<(), AppError> {
-    let ctx = require_open(state, slate_id).await?;
+    let ctx = require_open(state, slate_id, now).await?;
     mutate_draft(state, slate_id, team_id, move |draft| {
         validate_pick(draft, slot, &value, &ctx)?;
         draft.set(slot, value);
@@ -346,8 +350,9 @@ pub async fn clear_slot(
     team_id: FantasyTeamId,
     slate_id: SlateId,
     slot: RosterSlot,
+    now: OffsetDateTime,
 ) -> Result<(), AppError> {
-    require_open(state, slate_id).await?;
+    require_open(state, slate_id, now).await?;
     mutate_draft(state, slate_id, team_id, move |draft| {
         draft.clear(slot);
         Ok(())
@@ -398,8 +403,9 @@ pub async fn save(
     state: &AppState,
     team_id: FantasyTeamId,
     slate_id: SlateId,
+    now: OffsetDateTime,
 ) -> Result<EntryId, AppError> {
-    let ctx = require_open(state, slate_id).await?;
+    let ctx = require_open(state, slate_id, now).await?;
     state
         .db
         .write_tx::<_, EntryId, AppError>(async move |conn| {
@@ -523,19 +529,27 @@ impl SlateCtx {
     }
 }
 
-async fn slate_ctx(state: &AppState, slate_id: SlateId) -> Result<SlateCtx, AppError> {
+async fn slate_ctx(
+    state: &AppState,
+    slate_id: SlateId,
+    now: OffsetDateTime,
+) -> Result<SlateCtx, AppError> {
     let snapshot = state.nfl.snapshot();
     let slate = snapshot.slate(&slate_id).ok_or(AppError::NotFound)?.clone();
     Ok(SlateCtx {
         slate,
         snapshot,
-        now: state.now(),
+        now,
     })
 }
 
 /// The write-path gate: `Forbidden` once the slate kicks off.
-async fn require_open(state: &AppState, slate_id: SlateId) -> Result<SlateCtx, AppError> {
-    let ctx = slate_ctx(state, slate_id).await?;
+async fn require_open(
+    state: &AppState,
+    slate_id: SlateId,
+    now: OffsetDateTime,
+) -> Result<SlateCtx, AppError> {
+    let ctx = slate_ctx(state, slate_id, now).await?;
     if ctx.locked() {
         return Err(AppError::Forbidden);
     }

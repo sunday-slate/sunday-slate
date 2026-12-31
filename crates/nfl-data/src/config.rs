@@ -17,8 +17,6 @@ pub struct NflDataConfig {
     /// Where player notes and stories come from, usually
     /// [`ESPN_API_BASE`](crate::ESPN_API_BASE); `None` disables them.
     pub espn_api_base: Option<String>,
-    /// A fixed clock for live polling, for development and tests.
-    pub now_override: Option<time::OffsetDateTime>,
 }
 
 impl NflDataConfig {
@@ -34,7 +32,6 @@ impl NflDataConfig {
             refresh_interval: None,
             tank01: None,
             espn_api_base: None,
-            now_override: None,
         }
     }
 }
@@ -70,7 +67,6 @@ mod tests {
             refresh_interval: Some(std::time::Duration::from_secs(30)),
             tank01: None,
             espn_api_base: None,
-            now_override: None,
         }
         .into();
         assert_eq!(nflverse.database_url, "sqlite://cache.db");

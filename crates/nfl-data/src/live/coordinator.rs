@@ -57,7 +57,7 @@ pub(super) async fn run(publisher: Arc<Publisher>, client: Tank01Client) {
 
 impl Coordinator {
     fn reconcile(&mut self, publisher: &Arc<Publisher>, client: &Tank01Client) {
-        let now = publisher.now();
+        let now = ::time::OffsetDateTime::now_utc();
         let snapshot = publisher.snapshot();
         let target = snapshot.current_slate().filter(|slate| {
             let games = snapshot.games_for_slate(&slate.id);

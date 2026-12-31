@@ -147,14 +147,23 @@ impl FakeTank01 {
         .expect("live games are polled");
     }
 
+    pub async fn request_count(&self) -> usize {
+        self.requests().await.len()
+    }
+
     async fn box_score_requests(&self) -> usize {
+        self.requests()
+            .await
+            .iter()
+            .filter(|request| request.url.path() == BOX_SCORE)
+            .count()
+    }
+
+    async fn requests(&self) -> Vec<Request> {
         self.server
             .received_requests()
             .await
             .expect("requests are recorded")
-            .iter()
-            .filter(|request| request.url.path() == BOX_SCORE)
-            .count()
     }
 }
 

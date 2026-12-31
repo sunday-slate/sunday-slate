@@ -11,7 +11,6 @@ use anyhow::{Context, anyhow, bail};
 use nfl_data::{ESPN_API_BASE, NflDataConfig, Season, Tank01Config};
 use serde::Deserialize;
 use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
 
 use crate::mail::transport::SmtpConfig;
 use utils::Secret;
@@ -123,17 +122,11 @@ impl Config {
                 })?,
             (None, None) => DEFAULT_MAIL_FROM.to_owned(),
         };
-        let now = env
-            .get("SUNDAY_SLATE_NOW")
-            .filter(|value| !value.is_empty())
-            .map(|value| OffsetDateTime::parse(value, &Rfc3339))
-            .transpose()
-            .context("SUNDAY_SLATE_NOW")?;
         let storage_dir = settings.storage_dir.unwrap_or_else(|| "./storage".into());
         let season = settings
             .season
             .map(Season)
-            .unwrap_or_else(|| Season::on(now.unwrap_or_else(OffsetDateTime::now_utc).date()));
+            .unwrap_or_else(|| Season::on(OffsetDateTime::now_utc().date()));
         let nfl = NflDataConfig {
             refresh_interval: match settings.nflverse_sync_interval_secs.unwrap_or(3600) {
                 0 => None,
@@ -141,7 +134,6 @@ impl Config {
             },
             tank01: secret(TANK01_API_KEY)?.map(Tank01Config::new),
             espn_api_base: Some(ESPN_API_BASE.into()),
-            now_override: now,
             ..NflDataConfig::in_dir(&storage_dir, season)
         };
         Ok(Self {
@@ -175,12 +167,6 @@ impl Config {
 
     fn sqlite_url(&self, file: &str) -> String {
         format!("sqlite://{}", self.storage_dir.join(file).display())
-    }
-
-    pub fn now(&self) -> OffsetDateTime {
-        self.nfl
-            .now_override
-            .unwrap_or_else(OffsetDateTime::now_utc)
     }
 }
 
@@ -269,7 +255,7 @@ fn apply_env(settings: &mut Settings, env: &BTreeMap<String, String>) -> anyhow:
             continue;
         };
         let secret = name.strip_suffix("_FILE").unwrap_or(name);
-        if SECRETS.contains(&secret) || key == "NOW" {
+        if SECRETS.contains(&secret) {
             continue;
         }
         let Some(set) = setter(key) else {
@@ -386,7 +372,8 @@ mod tests {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
 
-    use time::macros::datetime;
+    use nfl_data::Season;
+    use time::OffsetDateTime;
 
     use super::Config;
 
@@ -411,7 +398,7 @@ mod tests {
 
     #[test]
     fn defaults_need_no_configuration() {
-        let cfg = load(None, &[("SUNDAY_SLATE_NOW", "2026-12-16T12:00:00Z")]).unwrap();
+        let cfg = load(None, &[]).unwrap();
         assert_eq!(cfg.bind_addr, "127.0.0.1:3000");
         assert_eq!(cfg.base_url, "http://localhost:3000");
         assert_eq!(cfg.storage_dir, PathBuf::from("./storage"));
@@ -434,8 +421,7 @@ mod tests {
             cfg.nfl.refresh_interval,
             Some(std::time::Duration::from_secs(3600))
         );
-        assert_eq!(cfg.nfl.season.0, 2026);
-        assert_eq!(cfg.now(), datetime!(2026-12-16 12:00 UTC));
+        assert_eq!(cfg.nfl.season, Season::on(OffsetDateTime::now_utc().date()));
         assert!(cfg.smtp.is_none());
         assert!(cfg.nfl.tank01.is_none());
     }
@@ -590,8 +576,6 @@ mod tests {
         assert!(!err.contains("sentinel"), "{err}");
         let err = error(None, &[("SUNDAY_SLATE_SEASON", "soon")]);
         assert!(err.contains("SUNDAY_SLATE_SEASON: invalid digit"), "{err}");
-        let err = error(None, &[("SUNDAY_SLATE_NOW", "not-a-time")]);
-        assert!(err.contains("SUNDAY_SLATE_NOW"), "{err}");
         let err = error(Some("bind_adr = \"0.0.0.0:80\""), &[]);
         assert!(err.contains("unknown field `bind_adr`"), "{err}");
     }

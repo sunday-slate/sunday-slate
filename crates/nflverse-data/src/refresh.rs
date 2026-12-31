@@ -209,12 +209,40 @@ mod tests {
 
     use super::*;
     use crate::NflverseDataConfig;
+    use tempfile::TempDir;
+    use utils::background::LastRun;
     use wiremock::{
         Mock, MockServer, ResponseTemplate,
         matchers::{method, path},
     };
 
-    async fn mock_nflverse(fail: bool, delay: Duration) -> (NflverseData, MockServer) {
+    async fn connect(github_api_base: String) -> (NflverseData, TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let nflverse = NflverseData::connect(NflverseDataConfig {
+            database_url: format!("sqlite://{}/cache.db", dir.path().display()),
+            season: crate::Season(2025),
+            github_api_base,
+        })
+        .await
+        .unwrap();
+        (nflverse, dir)
+    }
+
+    /// The last run, once the one in progress has ended.
+    async fn finished_run(nflverse: &NflverseData) -> LastRun<String> {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let RunnerState::Idle { last: Some(last) } = nflverse.refresh_status() {
+                    return last;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the sync finishes")
+    }
+
+    async fn mock_nflverse(fail: bool, delay: Duration) -> (NflverseData, MockServer, TempDir) {
         let server = MockServer::start().await;
         for tag in [
             "schedules",
@@ -275,15 +303,8 @@ mod tests {
                 .mount(&server)
                 .await;
         }
-        let nflverse = NflverseData::in_memory().await.unwrap();
-        // Configure before any handle is cloned or timer started.
-        let mut nflverse = nflverse;
-        Arc::get_mut(&mut nflverse.inner).unwrap().config = NflverseDataConfig {
-            season: crate::Season(2025),
-            github_api_base: server.uri(),
-            ..Default::default()
-        };
-        (nflverse, server)
+        let (nflverse, dir) = connect(server.uri()).await;
+        (nflverse, server, dir)
     }
 
     #[tokio::test]
@@ -334,18 +355,25 @@ mod tests {
 
     #[tokio::test]
     async fn first_refresh_waits_out_the_rest_of_the_interval_since_the_last_sync() {
-        let nflverse = NflverseData::in_memory().await.unwrap();
+        let (nflverse, _dir) = connect("http://nflverse.invalid".into()).await;
         let hour = Duration::from_secs(3600);
         assert_eq!(nflverse.first_refresh_delay(hour).await, Duration::ZERO);
 
         let stamp = async |age: &str| {
-            sqlx::query(
-                "INSERT OR REPLACE INTO sync_check (id, checked_at) VALUES (1, datetime('now', ?))",
-            )
-            .bind(age)
-            .execute(nflverse.inner.store.reader())
-            .await
-            .unwrap();
+            nflverse
+                .inner
+                .store
+                .write_tx(async |conn| {
+                    sqlx::query(
+                        "INSERT OR REPLACE INTO sync_check (id, checked_at) VALUES (1, datetime('now', ?))",
+                    )
+                    .bind(age)
+                    .execute(conn)
+                    .await?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
         };
         stamp("-20 minutes").await;
         let delay = nflverse.first_refresh_delay(hour).await;
@@ -373,14 +401,14 @@ mod tests {
             .unwrap()
         };
 
-        let (_, down) = mock_nflverse(true, Duration::ZERO).await;
+        let (_, down, _) = mock_nflverse(true, Duration::ZERO).await;
         open(&down).await.sync().await.unwrap();
         assert_eq!(
             open(&down).await.first_refresh_delay(hour).await,
             Duration::ZERO
         );
 
-        let (_, up) = mock_nflverse(false, Duration::ZERO).await;
+        let (_, up, _) = mock_nflverse(false, Duration::ZERO).await;
         open(&up).await.sync().await.unwrap();
         let delay = open(&up).await.first_refresh_delay(hour).await;
         assert!(delay > hour - Duration::from_secs(60), "{delay:?}");
@@ -388,20 +416,10 @@ mod tests {
 
     #[tokio::test]
     async fn empty_cache_syncs_at_start_and_the_finished_sync_defers_the_next() {
-        let (nflverse, server) = mock_nflverse(false, Duration::ZERO).await;
+        let (nflverse, server, _dir) = mock_nflverse(false, Duration::ZERO).await;
         let hour = Duration::from_secs(3600);
         assert!(nflverse.start_scheduler(hour));
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-        while !matches!(
-            nflverse.refresh_status(),
-            RunnerState::Idle { last: Some(_) }
-        ) {
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "startup sync never finished"
-            );
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        finished_run(&nflverse).await;
         assert!(nflverse.stop_scheduler());
         server.verify().await;
         assert!(nflverse.first_refresh_delay(hour).await > hour - Duration::from_secs(60));
@@ -409,7 +427,7 @@ mod tests {
 
     #[tokio::test]
     async fn zero_disables_one_timer_is_shared_by_clones_and_drop_releases_it() {
-        let nflverse = NflverseData::in_memory().await.unwrap();
+        let (nflverse, _dir) = connect("http://nflverse.invalid".into()).await;
         assert!(nflverse.inner.refresh.scheduler.lock().unwrap().is_none());
         assert!(!nflverse.start_scheduler(Duration::ZERO));
         assert!(!nflverse.stop_scheduler());
@@ -430,7 +448,7 @@ mod tests {
 
     #[tokio::test]
     async fn manual_refresh_blocks_scheduled_refresh_and_stop_does_not_cancel_it() {
-        let (nflverse, _server) = mock_nflverse(false, Duration::from_millis(30)).await;
+        let (nflverse, _server, _dir) = mock_nflverse(false, Duration::from_millis(30)).await;
         let cloned = nflverse.clone();
         let (first, second) = tokio::join!(nflverse.request_refresh(), cloned.request_refresh());
         assert_ne!(first.unwrap(), second.unwrap());
@@ -446,17 +464,12 @@ mod tests {
         assert!(!nflverse.request_refresh().await.unwrap());
         assert!(nflverse.stop_scheduler());
         assert!(nflverse.inner.refresh.runner.is_running());
-        let last = nflverse.inner.refresh.runner.wait_idle().await.unwrap();
-        assert!(last.outcome.is_ok());
-        assert!(matches!(
-            nflverse.refresh_status(),
-            RunnerState::Idle { last: Some(_) }
-        ));
+        assert!(finished_run(&nflverse).await.outcome.is_ok());
     }
 
     #[tokio::test]
     async fn scheduled_refresh_blocks_manual_refresh_and_publishes_failed_report() {
-        let (nflverse, _server) = mock_nflverse(true, Duration::from_millis(30)).await;
+        let (nflverse, _server, _dir) = mock_nflverse(true, Duration::from_millis(30)).await;
         assert!(nflverse.start_scheduler(Duration::from_millis(10)));
         tokio::time::timeout(Duration::from_secs(2), async {
             while !nflverse.inner.refresh.runner.is_running() {
@@ -467,17 +480,13 @@ mod tests {
         .unwrap();
         assert!(!nflverse.request_refresh().await.unwrap());
         nflverse.stop_scheduler();
-        let last = nflverse.inner.refresh.runner.wait_idle().await.unwrap();
-        assert!(last.outcome.unwrap_err().contains("FAILED"));
-        assert!(matches!(
-            nflverse.refresh_status(),
-            RunnerState::Idle { last: Some(_) }
-        ));
+        let report = finished_run(&nflverse).await.outcome.unwrap_err();
+        assert!(report.contains("FAILED"));
     }
 
     #[tokio::test]
     async fn awaited_sync_is_one_shot_and_does_not_publish_background_status() {
-        let (nflverse, _server) = mock_nflverse(false, Duration::ZERO).await;
+        let (nflverse, _server, _dir) = mock_nflverse(false, Duration::ZERO).await;
         assert!(nflverse.sync().await.unwrap().all_ok());
         assert!(matches!(
             nflverse.refresh_status(),

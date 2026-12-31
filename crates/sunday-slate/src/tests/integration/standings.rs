@@ -1,6 +1,7 @@
 //! Standings: fantasy teams ranked by sum-of-top-10, computed from entries
 //! and nfl-data week stats.
 
+use time::OffsetDateTime;
 use time::macros::datetime;
 
 use crate::standings::service::standings_for_league;
@@ -10,7 +11,11 @@ use crate::tests::test_app::TestApp;
 
 #[tokio::test]
 async fn pre_week_one_lists_every_team_without_scores_or_ranks() {
-    let app = TestApp::at(datetime!(2025-09-06 12:00 UTC)).await;
+    let week = nfl_data::SeasonWeek {
+        season: nfl_data::Season(2025),
+        week: nfl_data::Week(1),
+    };
+    let app = TestApp::in_season(week.season).await;
     let pool = app.pool.clone();
     let league = factories::bare_league(&pool, None).await;
     let entered = factories::team(
@@ -34,17 +39,13 @@ async fn pre_week_one_lists_every_team_without_scores_or_ranks() {
     )
     .await;
 
-    let week = nfl_data::SeasonWeek {
-        season: nfl_data::Season(2025),
-        week: nfl_data::Week(1),
-    };
     let wk1 = publish_slate(
         &app,
         week,
         &[factories::game_at(
             "2025_01_BUF_KC",
             1,
-            datetime!(2025-09-07 17:00 UTC),
+            datetime!(2098-09-07 17:00 UTC),
         )],
         &[],
     )
@@ -67,7 +68,7 @@ async fn pre_week_one_lists_every_team_without_scores_or_ranks() {
     );
     assert!(!html.contains(" win"), "preseason wins stay blank: {html}");
 
-    let rows = standings_for_league(&app.state(), entered.league.id)
+    let rows = standings_for_league(&app.state(), entered.league.id, OffsetDateTime::now_utc())
         .await
         .unwrap();
     assert_eq!(rows.len(), 2);
