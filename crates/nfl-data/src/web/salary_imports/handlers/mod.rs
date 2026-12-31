@@ -34,6 +34,6 @@ pub fn router() -> Router<AdminState> {
 /// The week a route names, if it is in the configured season.
 fn route_week(state: &AdminState, encoded: u32) -> Result<crate::SeasonWeek, SalaryAdminError> {
     crate::SeasonWeek::decode(encoded)
-        .filter(|week| week.season == state.config.season)
+        .filter(|week| week.season == state.nfl.season())
         .ok_or(SalaryAdminError::NotFound)
 }

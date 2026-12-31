@@ -517,7 +517,7 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
         drop(nfl.publication.lock().await);
 
         execute(&nfl, "ALTER TABLE slates RENAME TO slates_broken").await;
-        let response = admin_fixture(Arc::clone(&nfl), Season(2026))
+        let response = admin_fixture(Arc::clone(&nfl))
             .server
             .post("/nfl-data-admin/salary-imports")
             .multipart(salary_upload_form(WEEK_NUM, SALARIES_CSV))

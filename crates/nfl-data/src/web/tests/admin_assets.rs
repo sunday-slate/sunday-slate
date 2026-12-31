@@ -5,13 +5,9 @@ use axum::{
 };
 use axum_test::TestServer;
 use nfl_data::{AdminConfig, NflData, admin_router};
-use nfl_model::Season;
 
 fn admin_config() -> AdminConfig {
-    AdminConfig {
-        season: Season(2025),
-        now_override: None,
-    }
+    AdminConfig { now_override: None }
 }
 
 async fn app() -> Router {

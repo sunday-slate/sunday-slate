@@ -5,10 +5,7 @@ use std::{
 };
 
 use ::time::Date;
-use nfl_model::{
-    LiveGame, LiveGamePhase, LiveGameSnapshot, LiveScoreProvider, LiveScoreboard, LiveSlate,
-    ProviderOutcome, ProviderResponse,
-};
+use nfl_model::{LiveGame, LiveGamePhase, LiveGameSnapshot, LiveScoreboard, LiveSlate};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::{
@@ -17,8 +14,9 @@ use tokio::{
     time::{self, MissedTickBehavior},
 };
 
-use crate::client::LIVE_PROJECTION_QUERY;
+use crate::client::{LIVE_PROJECTION_QUERY, Tank01Client};
 use crate::normalize;
+use crate::response::{ProviderOutcome, ProviderResponse};
 
 pub(crate) const FINAL_FOLLOWUP_INTERVAL_SECONDS: u64 = 300;
 pub(crate) const PLAY_BY_PLAY_INTERVAL: u64 = 5;
@@ -138,39 +136,77 @@ fn with_sequence(event: PollEvent, sequence: u64) -> PollEvent {
     }
 }
 
-pub struct SlatePoller<P> {
+trait LiveScoreProvider: Send + Sync {
+    fn scoreboard(
+        &self,
+        date: Date,
+    ) -> impl Future<Output = ProviderResponse<LiveScoreboard>> + Send;
+
+    fn box_score(
+        &self,
+        game: &LiveGame,
+        play_by_play: bool,
+    ) -> impl Future<Output = ProviderResponse<LiveGameSnapshot>> + Send;
+}
+
+impl LiveScoreProvider for Tank01Client {
+    async fn scoreboard(&self, date: Date) -> ProviderResponse<LiveScoreboard> {
+        Self::scoreboard(self, date).await
+    }
+
+    async fn box_score(
+        &self,
+        game: &LiveGame,
+        play_by_play: bool,
+    ) -> ProviderResponse<LiveGameSnapshot> {
+        Self::box_score(self, game, play_by_play).await
+    }
+}
+
+pub struct SlatePoller(Poller<Tank01Client>);
+
+impl SlatePoller {
+    pub fn new(
+        client: Tank01Client,
+        slate: LiveSlate,
+        sender: mpsc::Sender<PollEvent>,
+    ) -> Result<Self, PollerError> {
+        let poll_interval = client.config().poll_interval;
+        Poller::new(client, slate, sender, poll_interval).map(Self)
+    }
+
+    pub async fn run(self) -> Result<(), PollerError> {
+        self.0.run().await
+    }
+}
+
+struct Poller<P> {
     provider: Arc<P>,
     slate: LiveSlate,
     sink: EventSink,
     poll_interval: Duration,
 }
 
-impl<P> SlatePoller<P>
+impl<P> Poller<P>
 where
     P: LiveScoreProvider + 'static,
 {
-    pub fn new(
+    fn new(
         provider: P,
         slate: LiveSlate,
         sender: mpsc::Sender<PollEvent>,
+        poll_interval: Duration,
     ) -> Result<Self, PollerError> {
         validate_slate(&slate)?;
         Ok(Self {
             provider: Arc::new(provider),
             slate,
             sink: EventSink::new(sender),
-            poll_interval: POLL_INTERVAL,
+            poll_interval,
         })
     }
 
-    /// Replaces the Tank01 cadence, for providers that are not rate limited.
-    /// A zero interval becomes 1ms, since Tokio intervals panic on zero.
-    pub fn with_poll_interval(mut self, poll_interval: Duration) -> Self {
-        self.poll_interval = poll_interval.max(Duration::from_millis(1));
-        self
-    }
-
-    pub async fn run(self) -> Result<(), PollerError> {
+    async fn run(self) -> Result<(), PollerError> {
         let Self {
             provider,
             slate,
@@ -606,13 +642,14 @@ mod tests {
     };
 
     use super::*;
+    use crate::response::{LiveProviderError, RawBody};
     use ::time::{
         OffsetDateTime,
         macros::{date, datetime},
     };
     use nfl_model::{
-        EspnPlayerId, LiveGamePhase, LiveGameSnapshot, LivePlayerStats, LiveProviderError,
-        LiveScoreboardGame, LiveTeamStats, RawBody, Season, TeamAbbr, Week,
+        EspnPlayerId, LiveGamePhase, LiveGameSnapshot, LivePlayerStats, LiveScoreboardGame,
+        LiveTeamStats, Season, TeamAbbr, Week,
     };
     use serde_json::json;
 
@@ -652,7 +689,7 @@ mod tests {
             games: vec![game("", "A", "LAR", "SF")],
         };
         assert!(matches!(
-            SlatePoller::new(provider, slate, sender),
+            Poller::new(provider, slate, sender, POLL_INTERVAL),
             Err(PollerError::InvalidSlate(_))
         ));
         assert_eq!(
@@ -884,7 +921,7 @@ mod tests {
         let (sender, receiver) = mpsc::channel(1);
         drop(receiver);
 
-        let poller = SlatePoller::new(provider, slate, sender).unwrap();
+        let poller = Poller::new(provider, slate, sender, POLL_INTERVAL).unwrap();
         assert!(matches!(poller.run().await, Err(PollerError::SinkClosed)));
     }
 
@@ -901,7 +938,7 @@ mod tests {
             ],
         };
         let (sender, mut receiver) = mpsc::channel(512);
-        let poller = SlatePoller::new(provider, slate, sender).unwrap();
+        let poller = Poller::new(provider, slate, sender, POLL_INTERVAL).unwrap();
         let mut run = Box::pin(poller.run());
         let mut run_result = None;
         for _ in 0..100 {

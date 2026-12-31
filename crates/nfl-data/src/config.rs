@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::time::Duration;
 
 #[derive(Debug, Clone)]
@@ -20,6 +21,24 @@ pub struct NflDataConfig {
     pub now_override: Option<time::OffsetDateTime>,
 }
 
+impl NflDataConfig {
+    /// The three databases in `storage_dir`, with scheduled sync, Tank01 and ESPN off.
+    pub fn in_dir(storage_dir: &Path, season: nfl_model::Season) -> Self {
+        let url = |file: &str| format!("sqlite://{}", storage_dir.join(file).display());
+        Self {
+            nflverse_database_url: url(nflverse_data::CACHE_FILE),
+            fanduel_database_url: url("fanduel-data.db"),
+            database_url: url("nfl-data.db"),
+            season,
+            github_api_base: nflverse_data::NflverseDataConfig::default().github_api_base,
+            refresh_interval: None,
+            tank01: None,
+            espn_api_base: None,
+            now_override: None,
+        }
+    }
+}
+
 impl From<NflDataConfig> for nflverse_data::NflverseDataConfig {
     fn from(config: NflDataConfig) -> Self {
         Self {
@@ -32,18 +51,7 @@ impl From<NflDataConfig> for nflverse_data::NflverseDataConfig {
 
 impl Default for NflDataConfig {
     fn default() -> Self {
-        let config = nflverse_data::NflverseDataConfig::default();
-        Self {
-            nflverse_database_url: config.database_url,
-            fanduel_database_url: "sqlite://./storage/fanduel-data.db".to_owned(),
-            database_url: "sqlite://./storage/nfl-data.db".to_owned(),
-            season: config.season,
-            github_api_base: config.github_api_base,
-            refresh_interval: None,
-            tank01: None,
-            espn_api_base: None,
-            now_override: None,
-        }
+        Self::in_dir(Path::new("./storage"), nfl_model::Season::default())
     }
 }
 

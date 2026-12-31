@@ -513,14 +513,14 @@ impl NflData {
                 },
                 play_by_play: false,
                 changed: true,
-                response: crate::ProviderResponse {
+                response: tank01_data::ProviderResponse {
                     requested_at: observed_at,
                     received_at: observed_at,
                     elapsed_ms: 0,
                     http_status: Some(200),
                     headers: Default::default(),
                     raw_body: None,
-                    outcome: crate::ProviderOutcome::Value(snapshot),
+                    outcome: tank01_data::ProviderOutcome::Value(snapshot),
                 },
             },
         );

@@ -66,8 +66,7 @@ pub(crate) fn nfl_data_router(state: AppState) -> Router<AppState> {
             nfl_data::admin_router::<AppState>(
                 std::sync::Arc::clone(&state.nfl),
                 nfl_data::AdminConfig {
-                    season: nfl_data::Season(state.config.season),
-                    now_override: state.config.now_override,
+                    now_override: state.config.nfl.now_override,
                 },
             ),
         )

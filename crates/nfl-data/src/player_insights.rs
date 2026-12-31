@@ -186,7 +186,7 @@ impl InsightState {
         self.projections
             .get(espn_id.to_owned(), |id| async move {
                 let weeks = client.player_projections(&id).await?;
-                Ok::<_, nfl_model::LiveProviderError>(
+                Ok::<_, tank01_data::LiveProviderError>(
                     weeks
                         .iter()
                         .map(|(week, stats)| (*week, scoring::score_projected_player(stats)))

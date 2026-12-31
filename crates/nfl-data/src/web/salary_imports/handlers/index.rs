@@ -33,7 +33,7 @@ pub async fn index(State(state): State<AdminState>) -> Result<Html<String>, Sala
         DashboardTemplate {
             weeks,
             cur_week,
-            config_season: state.config.season.0,
+            config_season: state.nfl.season().0,
         }
         .render()?,
     ))
@@ -52,7 +52,7 @@ async fn salary_week_summaries(
 
     Ok(summaries
         .into_iter()
-        .filter(|summary| summary.season_week.season == state.config.season)
+        .filter(|summary| summary.season_week.season == state.nfl.season())
         .map(|summary| {
             (
                 summary.season_week,
@@ -66,7 +66,7 @@ async fn salary_week_summaries(
 }
 
 async fn current_week(state: &AdminState) -> Result<SeasonWeek, SalaryAdminError> {
-    let season = state.config.season;
+    let season = state.nfl.season();
     let games = crate::nflverse::games(&state.nfl.nflverse, season).await?;
     let now = state
         .config

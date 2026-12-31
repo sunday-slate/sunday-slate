@@ -3,13 +3,14 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use nfl_model::{InjuryReport, ProjectionReport, ProviderOutcome, ProviderResponse, SeasonWeek};
+use nfl_model::{InjuryReport, ProjectionReport, SeasonWeek};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 use tracing::Instrument;
 
 use crate::client::Tank01Client;
+use crate::response::{ProviderOutcome, ProviderResponse};
 
 const INJURY_POLL_INTERVAL: Duration = Duration::from_secs(300);
 const PROJECTION_POLL_INTERVAL: Duration = Duration::from_secs(30 * 60);
@@ -237,7 +238,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
-    use nfl_model::{ProviderOutcome, ProviderResponse};
+    use crate::response::{ProviderOutcome, ProviderResponse};
     use tokio::sync::{mpsc, oneshot};
     use utils::Secret;
     use wiremock::matchers::{method, path};

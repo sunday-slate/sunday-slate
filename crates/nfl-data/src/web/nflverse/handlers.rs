@@ -149,13 +149,7 @@ mod tests {
 
         let admin = TestServer::new(Router::new().nest(
             "/nfl-data-admin",
-            crate::web::router::<()>(
-                Arc::clone(&nfl),
-                AdminConfig {
-                    season: nfl.season(),
-                    now_override: None,
-                },
-            ),
+            crate::web::router::<()>(Arc::clone(&nfl), AdminConfig { now_override: None }),
         ));
         let before = nfl.snapshot();
 
@@ -224,13 +218,7 @@ mod tests {
 
         let admin = TestServer::new(Router::new().nest(
             "/nfl-data-admin",
-            crate::web::router::<()>(
-                Arc::clone(&nfl),
-                AdminConfig {
-                    season: nfl.season(),
-                    now_override: None,
-                },
-            ),
+            crate::web::router::<()>(Arc::clone(&nfl), AdminConfig { now_override: None }),
         ));
         let before = nfl.snapshot();
 

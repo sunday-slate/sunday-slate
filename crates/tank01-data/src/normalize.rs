@@ -1,13 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use nfl_model::{
-    EspnPlayerId, LiveGame, LiveGamePhase, LiveGameSnapshot, LivePlayerStats, LiveProviderError,
-    LiveScoreboard, LiveScoreboardGame, LiveTeamStats, ProviderResponse, RawBody, TeamAbbr,
+    EspnPlayerId, LiveGame, LiveGamePhase, LiveGameSnapshot, LivePlayerStats, LiveScoreboard,
+    LiveScoreboardGame, LiveTeamStats, TeamAbbr,
 };
 use serde_json::{Map, Value};
 use time::{Date, OffsetDateTime};
 
 use crate::projections::as_number;
+use crate::response::{LiveProviderError, ProviderResponse, RawBody};
 
 const PLAYER_ID_KEYS: &[&str] = &["playerID", "playerId", "espnID", "espnId", "espn_id", "id"];
 const PLAYER_NAME_KEYS: &[&str] = &["longName", "fullName", "playerName", "name"];

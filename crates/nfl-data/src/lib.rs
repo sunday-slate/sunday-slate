@@ -38,14 +38,12 @@ pub use live::{
 };
 pub use nfl_model::live::{
     EspnPlayerId, InjuryDesignation, InjuryEntry, LiveGame, LiveGamePhase, LiveGameSnapshot,
-    LivePlayerStats, LiveProviderError, LiveScoreboard, LiveSlate, LiveTeamStats, ProviderOutcome,
-    ProviderResponse,
+    LivePlayerStats, LiveScoreboard, LiveSlate, LiveTeamStats,
 };
 pub use nfl_model::{
     DfsPosition, Game, Player, PlayerWeekStats, Season, SeasonType, SeasonWeek, TeamAbbr,
     TeamWeekStats, Week, WeeklyRosterEntry, eastern_offset, to_eastern,
 };
-pub use nflverse_data::CACHE_FILE as NFLVERSE_CACHE_FILE;
 pub use player_insights::{Appearance, PlayerInsights};
 pub(crate) use salaries::SalaryWeekOverview;
 pub use snapshot::{BaseSnapshot, Snapshot};

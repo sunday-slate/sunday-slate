@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use nfl_model::{LiveScoreProvider, NflPlayerId, to_eastern};
+use nfl_model::{NflPlayerId, to_eastern};
 use serde_json::Value;
 use tank01_data::{PollEvent, PollRequest, Tank01Client, Tank01Config};
 use time::OffsetDateTime;

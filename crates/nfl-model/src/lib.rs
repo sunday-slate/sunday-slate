@@ -1,4 +1,4 @@
-//! Shared NFL records, live-provider contracts, and Eastern-time helpers.
+//! Shared NFL records, live-game records, and Eastern-time helpers.
 
 pub mod eastern;
 pub mod live;
@@ -9,8 +9,8 @@ pub mod projection;
 pub use eastern::{eastern_offset, nfl_week_monday, to_eastern};
 pub use live::{
     EspnPlayerId, InjuryDesignation, InjuryEntry, InjuryReport, LiveGame, LiveGamePhase,
-    LiveGameSnapshot, LivePlayerStats, LiveProviderError, LiveScoreProvider, LiveScoreboard,
-    LiveScoreboardGame, LiveSlate, LiveTeamStats, ProviderOutcome, ProviderResponse, RawBody,
+    LiveGameSnapshot, LivePlayerStats, LiveScoreboard, LiveScoreboardGame, LiveSlate,
+    LiveTeamStats,
 };
 pub use model::{
     Game, Player, PlayerWeekStats, Season, SeasonType, TeamWeekStats, Week, WeeklyRosterEntry,
