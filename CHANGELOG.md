@@ -7,10 +7,21 @@ What changed in each release of Sunday Slate, newest first.
 ### Added
 
 - The commissioner can rename the league.
+- Live scores, projected points, injury designations and player pages without a Tank01
+  key.
 
 ### Changed
 
 - The NixOS module uses the flake's own package by default.
+- Live scores come from ESPN, and from Sleeper in the playoffs and when ESPN stops
+  answering. Injury designations come from ESPN. A Tank01 key no longer changes them.
+- Projected points are the average of ESPN's and Sleeper's projections, so they can
+  differ slightly from before.
+- Live projections account for the score of the game and for players who are ruled out
+  during it.
+- A Tank01 key is only used for projected points in the playoffs. A paid plan is no
+  longer needed.
+- Player pages show expected team points only until kickoff.
 
 ### Removed
 

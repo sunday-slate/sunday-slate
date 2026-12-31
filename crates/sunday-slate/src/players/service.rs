@@ -438,7 +438,7 @@ mod tests {
     #[test]
     fn a_missing_stat_line_scores_zero_only_for_a_player_who_took_snaps() {
         let without_stats = |appearance| result_points(Some(0.0), false, appearance);
-        assert_eq!(without_stats(Appearance::Played(Some(0.4))), Some(0.0));
+        assert_eq!(without_stats(Appearance::Played(0.4)), Some(0.0));
         assert_eq!(without_stats(Appearance::Missed), None);
         assert_eq!(without_stats(Appearance::Unknown), None);
     }

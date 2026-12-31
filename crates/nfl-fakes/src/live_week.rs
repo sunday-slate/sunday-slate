@@ -2,11 +2,11 @@ use nfl_model::{Game, Season, SeasonWeek, TeamAbbr, Week, eastern_offset, to_eas
 use time::macros::date;
 use time::{Date, OffsetDateTime, Time};
 
-/// A two-day playoff contest that is being played right now, at any time of any day.
+/// A two-day contest that is being played right now, at any time of any day.
 ///
 /// The server only scores a contest live between its first kickoff and 12 hours after its
-/// last one. It puts weekend games in a playoff contest and keeps them there once that week
-/// has begun, wherever they move. So publish `scheduled`, a past weekend, and then `current`.
+/// last one. It puts weekend games in a contest and keeps them there once that week has
+/// begun, wherever they move. So publish `scheduled`, a past weekend, and then `current`.
 pub struct LiveWeek {
     pub season_week: SeasonWeek,
     pub scheduled: [Game; 2],
@@ -16,12 +16,22 @@ pub struct LiveWeek {
 }
 
 impl LiveWeek {
+    /// A playoff week.
     pub fn new(season: Season) -> Self {
-        let now = to_eastern(OffsetDateTime::now_utc());
-        let season_week = SeasonWeek {
+        Self::in_week(
             season,
-            week: Week(19),
-        };
+            Week(19),
+            [date!(2026 - 01 - 11), date!(2026 - 01 - 10)],
+        )
+    }
+
+    pub fn regular_season(season: Season) -> Self {
+        Self::in_week(season, Week(18), [date!(2026 - 01 - 04); 2])
+    }
+
+    fn in_week(season: Season, week: Week, scheduled: [Date; 2]) -> Self {
+        let now = to_eastern(OffsetDateTime::now_utc());
+        let season_week = SeasonWeek { season, week };
         let games = |buf_at_kc: Date, gb_at_det: Date| {
             [
                 game(season_week, TeamAbbr::BUF, TeamAbbr::KC, buf_at_kc),
@@ -35,7 +45,7 @@ impl LiveWeek {
         };
         Self {
             season_week,
-            scheduled: games(date!(2026 - 01 - 11), date!(2026 - 01 - 10)),
+            scheduled: games(scheduled[0], scheduled[1]),
             current: games(kicked_off, kicked_off + time::Duration::DAY),
         }
     }

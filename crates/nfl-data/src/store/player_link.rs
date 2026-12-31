@@ -1,6 +1,6 @@
 use crate::NflDataError;
 use crate::store::Store;
-use nfl_model::NflPlayerId;
+use nfl_model::{EspnPlayerId, NflPlayerId, WeeklyRosterEntry};
 use sqlx::{Sqlite, SqliteConnection};
 use std::collections::{HashMap, HashSet};
 
@@ -80,24 +80,69 @@ where
         .collect())
 }
 
-/// The ESPN id linked to a GSIS id, when one is known.
-pub(crate) async fn espn_id_for<'e, E>(
+pub(crate) async fn links_by_sleeper<'e, E>(
     ex: E,
-    gsis_id: &NflPlayerId,
-) -> Result<Option<String>, NflDataError>
+) -> Result<HashMap<String, NflPlayerId>, NflDataError>
+where
+    E: sqlx::Executor<'e, Database = Sqlite>,
+{
+    let rows = sqlx::query!(
+        r#"SELECT sleeper_player_id AS "sleeper_player_id!: String",
+                  gsis_player_id AS "gsis_player_id: NflPlayerId"
+               FROM player_links
+               WHERE sleeper_player_id IS NOT NULL"#
+    )
+    .fetch_all(ex)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.sleeper_player_id, row.gsis_player_id))
+        .collect())
+}
+
+/// The ESPN id of every link that has a Sleeper id too, by that id.
+pub(crate) async fn espn_ids_by_sleeper<'e, E>(
+    ex: E,
+) -> Result<HashMap<String, EspnPlayerId>, NflDataError>
+where
+    E: sqlx::Executor<'e, Database = Sqlite>,
+{
+    let rows = sqlx::query!(
+        r#"SELECT sleeper_player_id AS "sleeper_player_id!: String",
+                  espn_player_id AS "espn_player_id!: String"
+               FROM player_links
+               WHERE sleeper_player_id IS NOT NULL AND espn_player_id IS NOT NULL"#
+    )
+    .fetch_all(ex)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.sleeper_player_id, EspnPlayerId(row.espn_player_id)))
+        .collect())
+}
+
+/// A linked player's ids at the sources of the player page.
+#[derive(Debug, Default)]
+pub(crate) struct PageIds {
+    pub(crate) espn: Option<String>,
+    pub(crate) rotowire: Option<String>,
+}
+
+pub(crate) async fn page_ids<'e, E>(ex: E, gsis_id: &NflPlayerId) -> Result<PageIds, NflDataError>
 where
     E: sqlx::Executor<'e, Database = Sqlite>,
 {
     let gsis_id = gsis_id.as_ref();
-    let espn_id = sqlx::query_scalar!(
-        r#"SELECT espn_player_id AS "espn_player_id!: String"
+    Ok(sqlx::query_as!(
+        PageIds,
+        r#"SELECT espn_player_id AS espn, rotowire_player_id AS rotowire
                FROM player_links
-               WHERE gsis_player_id = ? AND espn_player_id IS NOT NULL"#,
+               WHERE gsis_player_id = ?"#,
         gsis_id
     )
     .fetch_optional(ex)
-    .await?;
-    Ok(espn_id)
+    .await?
+    .unwrap_or_default())
 }
 
 /// Every linked GSIS id, deduplicated and sorted.
@@ -190,6 +235,56 @@ pub(crate) async fn update_espn_ids(
         .await
 }
 
+/// GSIS ids of every saved link without a Sleeper or RotoWire id.
+pub(crate) async fn gsis_ids_missing_roster_ids(
+    store: &Store,
+) -> Result<Vec<NflPlayerId>, NflDataError> {
+    let rows = sqlx::query!(
+        r#"SELECT gsis_player_id AS "gsis_player_id!: NflPlayerId"
+               FROM player_links
+               WHERE sleeper_player_id IS NULL OR rotowire_player_id IS NULL"#
+    )
+    .fetch_all(store.reader())
+    .await?;
+    Ok(rows.into_iter().map(|row| row.gsis_player_id).collect())
+}
+
+/// Fill blank Sleeper and RotoWire ids from roster entries by GSIS id, and return the number
+/// filled. An id that another link has is ignored.
+pub(crate) async fn update_roster_ids(
+    store: &Store,
+    entries: &HashMap<String, WeeklyRosterEntry>,
+) -> Result<u64, NflDataError> {
+    if entries.is_empty() {
+        return Ok(0);
+    }
+    store
+        .write_tx(async |conn| {
+            let mut updated = 0;
+            for (gsis, entry) in entries {
+                let sleeper = sqlx::query!(
+                    "UPDATE OR IGNORE player_links SET sleeper_player_id = ?1
+                     WHERE gsis_player_id = ?2 AND sleeper_player_id IS NULL AND ?1 IS NOT NULL",
+                    entry.sleeper_id,
+                    gsis,
+                )
+                .execute(&mut *conn)
+                .await?;
+                let rotowire = sqlx::query!(
+                    "UPDATE OR IGNORE player_links SET rotowire_player_id = ?1
+                     WHERE gsis_player_id = ?2 AND rotowire_player_id IS NULL AND ?1 IS NOT NULL",
+                    entry.rotowire_id,
+                    gsis,
+                )
+                .execute(&mut *conn)
+                .await?;
+                updated += sleeper.rows_affected() + rotowire.rows_affected();
+            }
+            Ok(updated)
+        })
+        .await
+}
+
 /// Upsert each link keyed on the GSIS id; empty set writes nothing. A link
 /// is written once: saving an identical pair is a no-op, and a conflicting
 /// save (already-linked GSIS id) is ignored. Runs in one BEGIN IMMEDIATE
@@ -254,6 +349,7 @@ pub(crate) async fn save_link(store: &Store, link: &PlayerLink) -> Result<Player
 mod tests {
     use super::*;
     use crate::test::test_support::temp_store;
+    use nfl_model::{Season, SeasonWeek, TeamAbbr, Week};
 
     fn link(fd_player_id: u32, gsis_player_id: &str, espn_player_id: Option<&str>) -> PlayerLink {
         PlayerLink {
@@ -452,6 +548,45 @@ mod tests {
             ])
         );
         assert_eq!(update_espn_ids(&store, &updates).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn roster_ids_fill_blanks_and_skip_ids_that_another_link_has() {
+        let (store, _dir) = temp_store().await;
+        save_links(
+            &store,
+            &[link(1, "00-first", None), link(2, "00-second", None)],
+        )
+        .await
+        .unwrap();
+        let fill = async |gsis: &str, sleeper_id: Option<&str>, rotowire_id: Option<&str>| {
+            let entry = WeeklyRosterEntry {
+                season_week: SeasonWeek::new(Season(2026), Week(1)).unwrap(),
+                team: TeamAbbr::KC,
+                gsis_id: Some(gsis.into()),
+                espn_id: None,
+                sleeper_id: sleeper_id.map(Into::into),
+                rotowire_id: rotowire_id.map(Into::into),
+                full_name: String::new(),
+                last_name: None,
+                position: None,
+            };
+            update_roster_ids(&store, &HashMap::from([(gsis.into(), entry)]))
+                .await
+                .unwrap()
+        };
+
+        assert_eq!(fill("00-first", Some("s1"), None).await, 1);
+        assert_eq!(fill("00-first", Some("s9"), Some("r1")).await, 1);
+        assert_eq!(fill("00-second", Some("s1"), Some("r2")).await, 1);
+        assert_eq!(
+            links_by_sleeper(store.reader()).await.unwrap(),
+            HashMap::from([("s1".to_owned(), NflPlayerId("00-first".into()))])
+        );
+        assert_eq!(
+            gsis_ids_missing_roster_ids(&store).await.unwrap(),
+            [NflPlayerId("00-second".into())]
+        );
     }
 
     #[tokio::test]

@@ -64,6 +64,7 @@ impl NflData {
                 fanduel_player_label(&fanduel_player)
             )));
         }
+        self.store_missing_roster_ids().await?;
         Ok(match self.rebuild_snapshot().await {
             Ok(()) => LinkOutcome::Linked,
             Err(_) => LinkOutcome::PublicationFailed,

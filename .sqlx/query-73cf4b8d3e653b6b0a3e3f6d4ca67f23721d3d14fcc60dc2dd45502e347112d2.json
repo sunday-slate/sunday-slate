@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT\n               season AS \"season: Season\",\n               week AS \"week: Week\",\n               team AS \"team: TeamAbbr\",\n               gsis_id,\n               espn_id,\n               full_name,\n               last_name,\n               position\n           FROM weekly_roster_entries\n           WHERE season = ? AND week = ? AND team = ?\n           ORDER BY last_name, full_name, id",
+  "query": "SELECT\n               season AS \"season: Season\",\n               week AS \"week: Week\",\n               team AS \"team: TeamAbbr\",\n               gsis_id,\n               espn_id,\n               sleeper_id,\n               rotowire_id,\n               full_name,\n               last_name,\n               position\n           FROM weekly_roster_entries\n           WHERE season = ? AND week = ? AND team = ?\n           ORDER BY last_name, full_name, id",
   "describe": {
     "columns": [
       {
@@ -59,8 +59,30 @@
         }
       },
       {
-        "name": "full_name",
+        "name": "sleeper_id",
         "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "weekly_roster_entries",
+            "name": "sleeper_id"
+          }
+        }
+      },
+      {
+        "name": "rotowire_id",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "weekly_roster_entries",
+            "name": "rotowire_id"
+          }
+        }
+      },
+      {
+        "name": "full_name",
+        "ordinal": 7,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -71,7 +93,7 @@
       },
       {
         "name": "last_name",
-        "ordinal": 6,
+        "ordinal": 8,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -82,7 +104,7 @@
       },
       {
         "name": "position",
-        "ordinal": 7,
+        "ordinal": 9,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -101,10 +123,12 @@
       false,
       true,
       true,
+      true,
+      true,
       false,
       true,
       true
     ]
   },
-  "hash": "ac43f331b953a71264cbfdb38f46722f2c630f4693995674ad34c5dd6ff5d46b"
+  "hash": "73cf4b8d3e653b6b0a3e3f6d4ca67f23721d3d14fcc60dc2dd45502e347112d2"
 }

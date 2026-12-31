@@ -19,6 +19,7 @@ async fn server(dir: &TempDir) -> (TestServer, MockServer) {
         "weekly_rosters",
         "stats_player",
         "pbp",
+        "snap_counts",
     ] {
         Mock::given(method("GET"))
             .and(path(format!(
@@ -47,13 +48,14 @@ async fn nflverse_idle_full_page_and_htmx_panel() {
     let page = server.get("/nfl-data-admin/nflverse").await;
     assert_eq!(page.status_code(), StatusCode::OK);
     assert!(page.text().contains("<!doctype html>"));
-    assert_eq!(page.text().matches("Never synced").count(), 5);
+    assert_eq!(page.text().matches("Never synced").count(), 6);
     for name in [
         "schedules",
         "players",
         "weekly_rosters",
         "player_week_stats",
         "team_week_stats",
+        "snap_counts",
     ] {
         assert!(page.text().contains(&format!("<td>{name}</td>")), "{name}");
     }
@@ -118,6 +120,7 @@ async fn nflverse_post_and_scheduled_refresh_are_single_flight() {
         "weekly_rosters",
         "stats_player",
         "pbp",
+        "snap_counts",
     ] {
         Mock::given(method("GET"))
             .and(path(format!(
@@ -197,6 +200,7 @@ async fn nflverse_post_and_scheduled_refresh_are_single_flight() {
         "weekly_rosters",
         "stats_player",
         "pbp",
+        "snap_counts",
     ] {
         let endpoint = format!("/repos/nflverse/nflverse-data/releases/tags/{tag}");
         assert_eq!(

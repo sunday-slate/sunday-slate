@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use nfl_model::{Season, SeasonWeek, TeamAbbr, Week};
 use nflverse_data::{
     AssetUpdate, Dataset, DatasetReport, DatasetStatus, NflverseData, NflverseDataConfig, SyncEvent,
@@ -13,12 +15,13 @@ use tokio::sync::mpsc;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const TAGS: [&str; 5] = [
+const TAGS: [&str; 6] = [
     "schedules",
     "players",
     "weekly_rosters",
     "stats_player",
     "pbp",
+    "snap_counts",
 ];
 
 #[derive(Clone)]
@@ -60,6 +63,12 @@ fn fixtures() -> Vec<FakeAsset> {
             name: "play_by_play_2025.csv",
             updated_at: "2026-01-15T00:00:00Z",
             body: include_bytes!("fixtures/play_by_play_2025.csv").to_vec(),
+        },
+        FakeAsset {
+            tag: "snap_counts",
+            name: "snap_counts_2025.csv",
+            updated_at: "2026-01-15T00:00:00Z",
+            body: include_bytes!("fixtures/snap_counts_2025.csv").to_vec(),
         },
     ]
 }
@@ -234,6 +243,20 @@ async fn fresh_sync_populates_every_dataset() {
     assert_eq!(team[0].points_allowed, 6);
     assert_eq!(team[1].team, TeamAbbr::NO);
     assert_eq!(team[1].points_allowed, 10);
+
+    // Snap counts name players by another id. Love missed week 17, and the other weeks'
+    // counts are not in the fixture.
+    let shares = nfl
+        .player_snap_shares("00-0036264", Season(2025))
+        .await
+        .unwrap();
+    assert_eq!(
+        shares,
+        HashMap::from([
+            ("2025_01_DET_GB".into(), Some(1.0)),
+            ("2025_17_BAL_GB".into(), None),
+        ])
+    );
 }
 
 #[tokio::test]
@@ -412,6 +435,10 @@ async fn sync_event_keeps_sibling_commits_despite_failed_dataset() {
                 dataset: Dataset::Pbp,
                 season: Some(Season(2025)),
             },
+            AssetUpdate {
+                dataset: Dataset::SnapCounts,
+                season: Some(Season(2025)),
+            },
         ],
     );
     let stats_report = dataset_report(&report, Dataset::PlayerWeekStats);
@@ -455,6 +482,10 @@ async fn sync_event_reports_unchanged_completion() {
             },
             AssetUpdate {
                 dataset: Dataset::Pbp,
+                season: Some(Season(2025)),
+            },
+            AssetUpdate {
+                dataset: Dataset::SnapCounts,
                 season: Some(Season(2025)),
             },
         ],
@@ -624,6 +655,7 @@ async fn sync_keeps_only_the_configured_season() {
         (Dataset::Schedules, "no games for the 2026 season"),
         (Dataset::WeeklyRosters, "roster_weekly_2026.csv"),
         (Dataset::Pbp, "play_by_play_2026.csv"),
+        (Dataset::SnapCounts, "snap_counts_2026.csv"),
     ] {
         let status = &dataset_report(&report, dataset).status;
         assert!(
@@ -679,6 +711,7 @@ async fn sync_keeps_only_the_configured_season() {
         Dataset::WeeklyRosters,
         Dataset::PlayerWeekStats,
         Dataset::Pbp,
+        Dataset::SnapCounts,
     ] {
         let status = &dataset_report(&report, dataset).status;
         assert!(

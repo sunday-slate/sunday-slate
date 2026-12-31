@@ -58,15 +58,21 @@ pub(crate) async fn admin_state() -> AdminFixture {
         }],
     )
     .await;
-    nfl.import_rosters(&[nfl_model::WeeklyRosterEntry {
+    let rostered = |gsis_id: &str, sleeper_id: &str, name: &str| nfl_model::WeeklyRosterEntry {
         season_week: SeasonWeek::new(Season(2025), Week(1)).unwrap(),
         team: "BUF".parse().unwrap(),
-        gsis_id: Some("00-roster-only".into()),
+        gsis_id: Some(gsis_id.into()),
         espn_id: None,
-        full_name: "Roster Receiver".into(),
-        last_name: Some("Receiver".into()),
+        sleeper_id: Some(sleeper_id.into()),
+        rotowire_id: None,
+        full_name: name.into(),
+        last_name: None,
         position: Some("WR".into()),
-    }])
+    };
+    nfl.import_rosters(&[
+        rostered("00-1", "4984", "Josh Allen"),
+        rostered("00-roster-only", "9001", "Roster Receiver"),
+    ])
     .await;
     crate::slates::refresh(&nfl).await.unwrap();
     AdminFixture {

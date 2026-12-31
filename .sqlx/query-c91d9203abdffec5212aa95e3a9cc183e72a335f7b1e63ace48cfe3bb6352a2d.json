@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT sleeper_player_id AS \"sleeper_player_id!: String\",\n                  gsis_player_id AS \"gsis_player_id: NflPlayerId\"\n               FROM player_links\n               WHERE sleeper_player_id IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "sleeper_player_id!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "player_links",
+            "name": "sleeper_player_id"
+          }
+        }
+      },
+      {
+        "name": "gsis_player_id: NflPlayerId",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "player_links",
+            "name": "gsis_player_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "c91d9203abdffec5212aa95e3a9cc183e72a335f7b1e63ace48cfe3bb6352a2d"
+}

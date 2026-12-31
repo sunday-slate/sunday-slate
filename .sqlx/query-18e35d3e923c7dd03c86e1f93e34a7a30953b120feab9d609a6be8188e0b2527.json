@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO snap_counts (season, game_id, pfr_id, offense_share)\n                     VALUES (?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "18e35d3e923c7dd03c86e1f93e34a7a30953b120feab9d609a6be8188e0b2527"
+}

@@ -8,8 +8,8 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use nfl_data::slates::SlateId;
-use nfl_fakes::{LiveWeek, PlayerLine};
-use nfl_model::{Game, NflPlayerId, Player, SeasonWeek, Week};
+use nfl_fakes::{LiveWeek, PlayerLine, Projections};
+use nfl_model::{Game, NflPlayerId, Player, SeasonWeek, TeamAbbr, Week};
 use time::OffsetDateTime;
 use tokio::sync::mpsc;
 use tower::ServiceExt;
@@ -92,7 +92,7 @@ impl OpenPage {
 async fn score_region_updates_for_one_slate_and_not_another() {
     let app = TestApp::live().await;
     let team = factories::team(&app.pool, TeamOptions::default()).await;
-    let live = LiveWeek::new(app.nfl.season());
+    let live = LiveWeek::regular_season(app.nfl.season());
     let alpha = Player {
         espn_id: Some("1001".into()),
         ..factories::player_at("00-A", "Alpha Runner", "RB")
@@ -113,6 +113,21 @@ async fn score_region_updates_for_one_slate_and_not_another() {
     let other = publish_slate(&app, week1, &other_game, &[]).await;
     // The live slate is the current one: the latest week, without official stats.
     let slate = publish_live_slate(&app, &live, slice::from_ref(&alpha)).await;
+    // The player is projected for 6 points.
+    app.espn.project(&Projections {
+        season_week: live.season_week,
+        player: &alpha,
+        rushing_yards: 60.0,
+        defense: TeamAbbr::BUF,
+        sacks: 0.0,
+    });
+    app.nfl.start_background_tasks();
+    app.wait_until(|snapshot| {
+        snapshot
+            .player(&slate, &NflPlayerId("00-A".into()))
+            .is_some_and(|player| player.projected_points.is_some())
+    })
+    .await;
     let entry_id = factories::full_entry(&app.pool, slate, team.team.id, "00-A").await;
     let other_entry = factories::full_entry(&app.pool, other, team.team.id, "00-A").await;
 
@@ -129,7 +144,7 @@ async fn score_region_updates_for_one_slate_and_not_another() {
     };
     let entry_row = row(slate, entry_id);
     let points = format!("{entry_row} [data-ranking-points]");
-    let projected = format!(r#"{entry_row} [title="Projected final"]"#);
+    let projected = format!(r#"{entry_row} [title="Live projection"]"#);
     let list_swaps = r##"[hx-swap-oob^="innerHTML:#contest-"]"##;
 
     let mut live_page = events(slate).await;
@@ -153,27 +168,23 @@ async fn score_region_updates_for_one_slate_and_not_another() {
     let other_row = row(other, other_entry);
     assert_eq!(texts(&other_page.next().await, &other_row).len(), 1);
 
-    let report = |rushing_yards, projected_points| {
-        // Tank01 sees 18 so far and 24 to come: 6 more on top of our 23.
+    let report = |rushing_yards| {
         let line = PlayerLine {
             player: &alpha,
             rushing_yards,
-            points: 18.0,
-            projected_points,
         };
-        app.tank01.report(&live.current[0], &[line]);
+        app.espn.report(&live.current[0], &[line]);
     };
-    report(100, 24.0);
-    app.nfl.start_background_tasks();
+    report(100);
 
     let changed = live_page.wait_for(&points, "23.00").await;
     assert_eq!(
         text_of(&changed, &projected),
-        "29.00",
-        "the projection adds Tank01's rest of game to our points"
+        "28.50",
+        "the projection adds 55/60 of the pregame line to the points"
     );
     assert!(
-        text_of(&changed, &entry_row).ends_with(" 23.00 29.00"),
+        text_of(&changed, &entry_row).ends_with(" 23.00 28.50"),
         "no PROJ label: {changed}"
     );
     assert!(!changed.contains("minutes-meter"), "{changed}");
@@ -193,34 +204,34 @@ async fn score_region_updates_for_one_slate_and_not_another() {
     let page = app.get(&format!("/entries/{entry_id}")).await.text();
     let summary = format!("#entry-{entry_id}-score-summary");
     assert_eq!(
-        text_of(&page, &format!(r#"{summary} [title="Projected final"]"#)),
-        "29.00",
+        text_of(&page, &format!(r#"{summary} [title="Live projection"]"#)),
+        "28.50",
         "the entry summary shows the live projection"
     );
     assert!(
-        text_of(&page, &summary).ends_with(" 23.00 29.00"),
+        text_of(&page, &summary).ends_with(" 23.00 28.50"),
         "the entry summary has no minutes left or PROJ label: {page}"
     );
     assert_eq!(
         texts(&page, &format!("#entry-{entry_id}-rb1-points > *")),
-        ["13.00", "19.00"],
+        ["13.00", "18.50"],
         "the player projection sits under the actual score, on one line with the delta"
     );
 
     // An unchanged box score renders the same fragment, so no frame is sent;
     // the next change still arrives.
-    app.tank01.wait_for_polls().await;
-    report(100, 26.0);
+    app.espn.wait_for_polls().await;
+    app.espn.set_clock("5:00 - 1st");
     let changed = live_page.next().await;
-    assert_eq!(text_of(&changed, &projected), "31.00");
+    assert_eq!(text_of(&changed, &projected), "28.00");
     assert_eq!(
         text_of(&changed, &points),
         "23.00",
         "a projection-only change sends a frame with the points unchanged"
     );
-    report(150, 26.0);
+    report(150);
     assert_eq!(text_of(&live_page.next().await, &points), "28.00");
-    app.tank01.wait_for_polls().await;
+    app.espn.wait_for_polls().await;
 
     // The new name reaches both pages with the next upload. Neither heard anything before it.
     sqlx::query("UPDATE fantasy_teams SET name = 'The Marker'")
@@ -238,7 +249,7 @@ async fn score_region_updates_for_one_slate_and_not_another() {
 async fn player_stream_filters_by_position_and_spaces_its_frames() {
     let app = TestApp::live().await;
     let team = factories::team(&app.pool, TeamOptions::default()).await;
-    let live = LiveWeek::new(app.nfl.season());
+    let live = LiveWeek::regular_season(app.nfl.season());
     let player = |gsis, espn_id: &str, name, position| Player {
         espn_id: Some(espn_id.into()),
         ..factories::player_at(gsis, name, position)
@@ -254,11 +265,9 @@ async fn player_stream_filters_by_position_and_spaces_its_frames() {
         let line = |player, rushing_yards| PlayerLine {
             player,
             rushing_yards,
-            points: 18.0,
-            projected_points: 24.0,
         };
         let lines = [line(&players[0], rushing_yards), line(&players[1], 100)];
-        app.tank01.report(&live.current[0], &lines);
+        app.espn.report(&live.current[0], &lines);
         app.wait_until(|snapshot| {
             let id = NflPlayerId("00-A".into());
             snapshot
@@ -309,7 +318,7 @@ async fn player_stream_filters_by_position_and_spaces_its_frames() {
         ((180, 21.0), (190, 22.0), "22.00"),
     ] {
         alpha_has(waiting.0, waiting.1).await;
-        app.tank01.wait_for_polls().await;
+        app.espn.wait_for_polls().await;
         alpha_has(newest.0, newest.1).await;
         tokio::time::pause();
         tokio::time::advance(Duration::from_secs(20)).await;

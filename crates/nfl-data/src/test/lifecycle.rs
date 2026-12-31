@@ -11,10 +11,12 @@ mod tests {
     use crate::store::player_link::{self, PlayerLink};
     use crate::test::factories;
     use crate::test::test_support::{
-        MockAsset, NflverseMock, TestNfl, execute, mock_nfl, mock_nfl_delayed, poll_until,
+        MockAsset, NflverseMock, TestNfl, espn_config, execute, mock_nfl, mock_nfl_delayed,
+        poll_until, sleeper_config,
     };
     use crate::web::tests::salary_fixture::{admin_server, salary_upload_form};
-    use nfl_model::{NflPlayerId, PlayerWeekStats, Season, SeasonWeek, TeamAbbr, Week};
+    use nfl_fakes::{FakeEspn, FakeSleeper, Projections};
+    use nfl_model::{NflPlayerId, Player, PlayerWeekStats, Season, SeasonWeek, TeamAbbr, Week};
     use time::OffsetDateTime;
     use time::macros::datetime;
     use utils::background::{LastRun, RunnerState};
@@ -80,9 +82,9 @@ mod tests {
         let (nfl, server) = mock_nfl(Some(Duration::from_secs(3600))).await;
         nfl.start_background_tasks();
         nfl.start_background_tasks();
-        wait_for_requests(&server, 5).await;
+        wait_for_requests(&server, 6).await;
         tokio::time::sleep(Duration::from_millis(60)).await;
-        assert_eq!(server.received_requests().await.unwrap().len(), 5);
+        assert_eq!(server.received_requests().await.unwrap().len(), 6);
         nfl.stop_background_tasks();
     }
 
@@ -318,6 +320,15 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
             )],
         );
         mock.set_release(
+            "weekly_rosters",
+            vec![MockAsset::csv(
+                "roster_weekly_2026.csv",
+                RELEASE_AT_1,
+                "season,week,team,position,full_name,last_name,gsis_id,espn_id,sleeper_id,rotowire_id\n\
+                 2026,1,KC,RB,Mack Runner,Runner,00-MACK,,5001,6001\n",
+            )],
+        );
+        mock.set_release(
             "stats_player",
             vec![MockAsset::csv(
                 "stats_player_week_2026.csv",
@@ -368,6 +379,14 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
                 .unwrap()
                 .contains_key("4000001"),
             "the sync filled Mack's missing ESPN id before publishing"
+        );
+        assert_eq!(
+            player_link::links_by_sleeper(nfl.store.reader())
+                .await
+                .unwrap()
+                .get("5001"),
+            Some(&mack_id()),
+            "and his Sleeper id"
         );
         assert_eq!(
             nfl.snapshot().slates().count(),
@@ -502,9 +521,6 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
 
     #[tokio::test]
     async fn a_sync_backfills_projections_for_salaried_weeks_without_them() {
-        use wiremock::matchers::{method, path, query_param};
-        use wiremock::{Mock, ResponseTemplate};
-
         let mock = NflverseMock::start().await;
         mock.set_release(
             "schedules",
@@ -514,29 +530,22 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
                 mock_games_csv("13:00"),
             )],
         );
-        let tank01 = wiremock::MockServer::start().await;
+        let (espn, sleeper) = tokio::join!(FakeEspn::start(), FakeSleeper::start());
         let archive = SeasonWeek::new(Season(2026), Week(3)).unwrap();
-        Mock::given(method("GET"))
-            .and(path("/getNFLProjections"))
-            .and(query_param("week", "3"))
-            .and(query_param("archiveSeason", "2026"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "body": {
-                    "season": "2026",
-                    "week": "3",
-                    "playerProjections": {},
-                    "teamDefenseProjections": {"BUF": {"teamAbv": "BUF", "sacks": "2"}}
-                }
-            })))
-            .expect(1)
-            .mount(&tank01)
-            .await;
+        espn.project(&Projections {
+            season_week: archive,
+            player: &Player {
+                espn_id: Some("4242".into()),
+                ..factories::player("00-MACK", "Mack Runner")
+            },
+            rushing_yards: 100.0,
+            defense: TeamAbbr::BUF,
+            sacks: 2.0,
+        });
         let nfl = TestNfl::new_with(Season(2026), |config| {
             config.github_api_base = mock.uri();
-            config.tank01 = Some(
-                tank01_data::Tank01Config::new(utils::Secret::new("key"))
-                    .with_base_url(tank01.uri()),
-            );
+            config.espn = Some(espn_config(&espn));
+            config.sleeper = Some(sleeper_config(&sleeper));
         })
         .await;
         nfl.start_background_tasks();
@@ -549,19 +558,13 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
             .await
             .expect("save salaries");
         tokio::time::sleep(Duration::from_millis(50)).await;
-        let archive_requested = tank01
-            .received_requests()
-            .await
-            .unwrap()
-            .iter()
-            .any(|request| {
-                request.url.path() == "/getNFLProjections"
-                    && request
-                        .url
-                        .query_pairs()
-                        .any(|(key, value)| key == "week" && value == "3")
-            });
-        assert!(!archive_requested, "only the sync asks for the new week");
+        let backfilled = async || {
+            crate::store::projections::weeks(nfl.store.reader())
+                .await
+                .unwrap()
+                .contains(&archive)
+        };
+        assert!(!backfilled().await, "only the sync asks for the new week");
 
         assert!(
             nfl.nflverse
@@ -569,13 +572,7 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
                 .await
                 .expect("request refresh")
         );
-        poll_until("the sync backfilled the archive week", || async {
-            crate::store::projections::weeks(nfl.store.reader())
-                .await
-                .unwrap()
-                .contains(&archive)
-        })
-        .await;
+        poll_until("the sync backfilled the archive week", backfilled).await;
         nfl.stop_background_tasks();
     }
 }

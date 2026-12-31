@@ -421,7 +421,7 @@ pub struct EntryRow {
     /// The viewer's own entry, highlighted in every contest state; pinned first
     /// and linked while the slate is open.
     pub mine: bool,
-    /// The entry's projected final, only on the Provisional path.
+    /// The entry's live projection, only on the Provisional path.
     pub projected: Option<f64>,
     /// The entry's original pregame projection, only on the Provisional path.
     pub original_projected: Option<f64>,
@@ -456,7 +456,7 @@ impl EntryRow {
         self.points.map(format_points)
     }
 
-    /// The projected final as `"152.10"`, or `None` off the live path.
+    /// The live projection as `"152.10"`, or `None` off the live path.
     pub fn projected_str(&self) -> Option<String> {
         self.projected.map(format_points)
     }

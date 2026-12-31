@@ -1,6 +1,7 @@
 use sqlx::SqlitePool;
 
 use crate::error::NflverseDataError;
+use crate::ingest::players::ListedPlayer;
 use crate::store::Store;
 use crate::store::sync_state::{self, SyncedAsset};
 use nfl_model::{Player, TeamAbbr};
@@ -8,19 +9,19 @@ use nfl_model::{Player, TeamAbbr};
 pub(crate) async fn replace(
     store: &Store,
     asset: &SyncedAsset<'_>,
-    players: &[Player],
+    players: &[ListedPlayer],
 ) -> Result<u64, NflverseDataError> {
     store
         .write_tx(async |conn| {
             sqlx::query!("DELETE FROM players")
                 .execute(&mut *conn)
                 .await?;
-            for p in players {
+            for ListedPlayer { player: p, pfr_id } in players {
                 sqlx::query!(
                     r#"INSERT INTO players
                        (gsis_id, espn_id, full_name, first_name, last_name, position,
-                        latest_team, headshot_url)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)"#,
+                        latest_team, headshot_url, pfr_id)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
                     p.gsis_id,
                     p.espn_id,
                     p.full_name,
@@ -28,7 +29,8 @@ pub(crate) async fn replace(
                     p.last_name,
                     p.position,
                     p.latest_team,
-                    p.headshot_url
+                    p.headshot_url,
+                    pfr_id
                 )
                 .execute(&mut *conn)
                 .await?;
@@ -85,6 +87,13 @@ pub(crate) async fn by_gsis(
 mod tests {
     use super::*;
 
+    fn listed(player: &Player) -> ListedPlayer {
+        ListedPlayer {
+            player: player.clone(),
+            pfr_id: None,
+        }
+    }
+
     #[tokio::test]
     async fn replace_roundtrips() {
         let dir = tempfile::tempdir().unwrap();
@@ -107,9 +116,7 @@ mod tests {
             headshot_url: None,
         };
 
-        replace(&store, &asset, std::slice::from_ref(&player))
-            .await
-            .unwrap();
+        replace(&store, &asset, &[listed(&player)]).await.unwrap();
         let players = all(store.reader()).await.unwrap();
         assert_eq!(players, vec![player]);
     }
@@ -135,9 +142,7 @@ mod tests {
             espn_id: Some("4036378".into()),
             headshot_url: None,
         };
-        replace(&store, &asset, std::slice::from_ref(&jordan))
-            .await
-            .unwrap();
+        replace(&store, &asset, &[listed(&jordan)]).await.unwrap();
 
         let found = by_gsis(store.reader(), "00-0036264").await.unwrap();
         assert_eq!(

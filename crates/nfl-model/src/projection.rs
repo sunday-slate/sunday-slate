@@ -1,13 +1,11 @@
 //! Pregame projected stat lines: fractional expected counts for one week.
 
-use serde::{Deserialize, Serialize};
-
 use crate::live::{EspnPlayerId, LivePlayerStats, LiveTeamStats};
-use crate::{PlayerWeekStats, SeasonWeek, TeamAbbr, TeamWeekStats};
+use crate::{PlayerWeekStats, TeamAbbr, TeamWeekStats};
 
 /// A player's scoring stats for one game as reals: a projection's expected
 /// counts, or an observed line converted for scoring.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProjectedPlayerStats {
     pub passing_yards: f64,
     pub passing_tds: f64,
@@ -24,7 +22,7 @@ pub struct ProjectedPlayerStats {
 }
 
 /// A team defense's scoring stats for one game as reals.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProjectedDefenseStats {
     pub sacks: f64,
     pub interceptions: f64,
@@ -38,25 +36,23 @@ pub struct ProjectedDefenseStats {
     pub points_allowed: Option<f64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PlayerProjection {
     pub espn_id: EspnPlayerId,
     pub name: String,
     pub team: Option<TeamAbbr>,
-    pub position: Option<String>,
     pub stats: ProjectedPlayerStats,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DefenseProjection {
     pub team: TeamAbbr,
     pub stats: ProjectedDefenseStats,
 }
 
-/// One week's pregame projections for the whole league.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// One source's pregame projections of a week.
+#[derive(Debug, Clone, PartialEq)]
 pub struct ProjectionReport {
-    pub season_week: SeasonWeek,
     pub players: Vec<PlayerProjection>,
     pub defenses: Vec<DefenseProjection>,
 }

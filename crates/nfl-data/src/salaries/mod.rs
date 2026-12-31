@@ -73,7 +73,7 @@ pub(crate) async fn fanduel_weekly_summaries(
 }
 
 /// Match the week's stored source rows and persist successful links in one
-/// transaction. Precedence: persisted link > `PlayerIndex` > `RosterIndex`; no
+/// transaction, then fill the links' Sleeper and RotoWire ids. Precedence: persisted link > `PlayerIndex` > `RosterIndex`; no
 /// match leaves the record unresolved.
 async fn link_salary_week(
     nfl: &NflData,
@@ -128,5 +128,6 @@ async fn link_salary_week(
         }
     }
     player_link::save_links(&nfl.store, &mapped).await?;
+    nfl.store_missing_roster_ids().await?;
     Ok(())
 }

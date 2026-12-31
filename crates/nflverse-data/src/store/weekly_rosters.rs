@@ -16,6 +16,8 @@ struct Row {
     team: TeamAbbr,
     gsis_id: Option<String>,
     espn_id: Option<String>,
+    sleeper_id: Option<String>,
+    rotowire_id: Option<String>,
     full_name: String,
     last_name: Option<String>,
     position: Option<String>,
@@ -33,6 +35,8 @@ impl TryFrom<Row> for WeeklyRosterEntry {
             team: row.team,
             gsis_id: row.gsis_id,
             espn_id: row.espn_id,
+            sleeper_id: row.sleeper_id,
+            rotowire_id: row.rotowire_id,
             full_name: row.full_name,
             last_name: row.last_name,
             position: row.position,
@@ -61,13 +65,16 @@ pub(crate) async fn replace(
             for e in entries {
                 sqlx::query!(
                     r#"INSERT INTO weekly_roster_entries
-                       (season, week, team, gsis_id, espn_id, full_name, last_name, position)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)"#,
+                       (season, week, team, gsis_id, espn_id, sleeper_id, rotowire_id, full_name,
+                        last_name, position)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
                     e.season_week.season,
                     e.season_week.week,
                     e.team,
                     e.gsis_id,
                     e.espn_id,
+                    e.sleeper_id,
+                    e.rotowire_id,
                     e.full_name,
                     e.last_name,
                     e.position
@@ -94,6 +101,8 @@ pub(crate) async fn for_team_week(
                team AS "team: TeamAbbr",
                gsis_id,
                espn_id,
+               sleeper_id,
+               rotowire_id,
                full_name,
                last_name,
                position
@@ -127,6 +136,8 @@ pub(crate) async fn by_gsis(
                team AS "team: TeamAbbr",
                gsis_id,
                espn_id,
+               sleeper_id,
+               rotowire_id,
                full_name,
                last_name,
                position
@@ -172,6 +183,8 @@ mod tests {
             season_week: SeasonWeek::new(Season(2025), Week(week)).unwrap(),
             team: team.parse().unwrap(),
             espn_id: None,
+            sleeper_id: None,
+            rotowire_id: None,
             gsis_id: gsis.map(String::from),
             full_name: name.into(),
             last_name: name.split_whitespace().next_back().map(String::from),
@@ -356,6 +369,8 @@ mod tests {
         for week in [18u8, 19, 22] {
             let mut roster = entry("Adam Thielen", Some("00-0030035"), week, "PIT");
             roster.espn_id = Some("16460".into());
+            roster.sleeper_id = Some("515".into());
+            roster.rotowire_id = Some("8986".into());
             written.push(roster);
         }
         replace(

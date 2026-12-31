@@ -9,8 +9,7 @@ mod projection;
 pub use eastern::{eastern_offset, nfl_week_monday, to_eastern};
 pub use live::{
     EspnPlayerId, InjuryDesignation, InjuryEntry, InjuryReport, LiveGame, LiveGamePhase,
-    LiveGameSnapshot, LivePlayerStats, LiveScoreboard, LiveScoreboardGame, LiveSlate,
-    LiveTeamStats,
+    LiveGameSnapshot, LivePlayerStats, LiveSlate, LiveTeamStats,
 };
 pub use model::{
     Game, Player, PlayerWeekStats, Season, SeasonType, TeamWeekStats, Week, WeeklyRosterEntry,

@@ -250,6 +250,7 @@ mod tests {
             "weekly_rosters",
             "stats_player",
             "pbp",
+            "snap_counts",
         ] {
             let response = if fail {
                 ResponseTemplate::new(503)
@@ -270,6 +271,10 @@ mod tests {
                     "stats_player" => Some((
                         "stats_player_week_2025.csv",
                         include_bytes!("../tests/fixtures/stats_player_week_2025.csv").as_slice(),
+                    )),
+                    "snap_counts" => Some((
+                        "snap_counts_2025.csv",
+                        include_bytes!("../tests/fixtures/snap_counts_2025.csv").as_slice(),
                     )),
                     _ => Some((
                         "play_by_play_2025.csv",
@@ -454,7 +459,7 @@ mod tests {
         assert_ne!(first.unwrap(), second.unwrap());
         match nflverse.refresh_status() {
             RunnerState::Running { progress, .. } => {
-                assert_eq!(progress.len(), 5);
+                assert_eq!(progress.len(), 6);
                 assert!(progress.iter().all(|row| row.assets == 0));
             }
             other => panic!("expected running, got {other:?}"),

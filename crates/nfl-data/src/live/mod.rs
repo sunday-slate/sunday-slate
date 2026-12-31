@@ -1,4 +1,4 @@
-//! Live scoring for the current slate: Tank01 polling, player matching, and
+//! Live scoring for the current slate: polling, player matching, and
 //! the per-game state that provisional scores are read from.
 //!
 //! Slow inputs (slates, games, official stats, injuries, the identity index)
@@ -6,29 +6,34 @@
 //! slate. Both publish through [`Publisher`], so readers never see a base from
 //! one moment paired with live state built against another.
 
+mod compare;
 mod coordinator;
+mod feed;
 pub(crate) mod identity;
 mod reducer;
 mod replay;
+mod update;
 
 use std::sync::{Arc, Mutex};
 
 use arc_swap::ArcSwap;
-use tank01_data::{PollEvent, Tank01Client};
 use time::OffsetDateTime;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::NflData;
+use crate::espn::EspnClient;
 use crate::scoring::Score;
 use crate::slates::SlateId;
+use crate::sleeper::SleeperClient;
 use crate::snapshot::{BaseSnapshot, Snapshot};
 use nfl_model::{Game, LiveGamePhase, LiveSlate, PlayerWeekStats, TeamAbbr};
 
 pub use reducer::LiveSlateSnapshot;
 use reducer::SnapshotReducer;
-pub(crate) use reducer::{live_game, tank01_game_id};
+pub(crate) use reducer::live_game;
 use replay::FeedReplay;
+pub(crate) use update::LiveUpdate;
 
 /// Regulation length of one game, the most a pick can have left to play.
 pub const GAME_REGULATION_MINUTES: f64 = 60.0;
@@ -80,7 +85,7 @@ pub struct GameClock {
 pub struct PickScore {
     /// `None` while the pick's points cannot be known.
     pub points: Option<f64>,
-    /// The pick's projected final points: the pregame projection before its
+    /// The pick's live projection: the pregame projection before its
     /// game, its points once the game is final, and in between its points so
     /// far plus an estimate of the rest. `None` without any of these.
     pub projected_points: Option<f64>,
@@ -138,7 +143,7 @@ pub struct SlateScores {
     pub games_final: bool,
 }
 
-/// The live slate's registration: its reducer and the events that rebuild it.
+/// The live slate's registration: its reducer and the updates that rebuild it.
 struct LiveRegistration {
     reducer: SnapshotReducer,
     slate: SlateId,
@@ -148,8 +153,6 @@ struct LiveRegistration {
 struct Composition {
     base: Arc<BaseSnapshot>,
     live: Option<LiveRegistration>,
-    /// Orders retained events; a restarted poller numbers its events from 1 again.
-    sequence: u64,
 }
 
 /// Composes base and live state into the published [`Snapshot`]. Every
@@ -168,11 +171,7 @@ impl Publisher {
         let base = Arc::new(BaseSnapshot::default());
         Self {
             published: ArcSwap::from_pointee(Snapshot::new(Arc::clone(&base), None)),
-            composition: Mutex::new(Composition {
-                base,
-                live: None,
-                sequence: 0,
-            }),
+            composition: Mutex::new(Composition { base, live: None }),
             revisions: watch::channel(0).0,
             bases: watch::channel(0).0,
         }
@@ -196,7 +195,7 @@ impl Publisher {
             .unwrap_or_else(|error| error.into_inner())
     }
 
-    /// Publish a rebuilt base, replaying the live slate's retained events
+    /// Publish a rebuilt base, replaying the live slate's retained updates
     /// against its new games so both halves describe the same moment.
     pub(crate) fn publish_base(&self, base: BaseSnapshot) {
         let mut composition = self.lock();
@@ -248,7 +247,13 @@ impl Publisher {
         true
     }
 
-    pub(crate) fn apply_event(&self, slate: SlateId, feed: &LiveSlate, mut event: PollEvent) {
+    /// Publishes once, after the last of `updates`.
+    pub(crate) fn apply_updates(
+        &self,
+        slate: SlateId,
+        feed: &LiveSlate,
+        updates: impl IntoIterator<Item = LiveUpdate>,
+    ) {
         let mut composition = self.lock();
         let composition = &mut *composition;
         let base = Arc::clone(&composition.base);
@@ -261,13 +266,6 @@ impl Publisher {
         {
             return;
         }
-        composition.sequence += 1;
-        match &mut event {
-            PollEvent::Scoreboard { sequence, .. }
-            | PollEvent::BoxScore { sequence, .. }
-            | PollEvent::RunFinished { sequence, .. } => *sequence = composition.sequence,
-        }
-        let event = Arc::new(event);
         let replay = match live
             .feeds
             .iter()
@@ -279,11 +277,11 @@ impl Publisher {
                 live.feeds.last_mut().expect("just pushed")
             }
         };
-        replay.ingest(Arc::clone(&event));
-        if !live.reducer.accepts_event(&event) {
-            return;
+        for update in updates {
+            let update = Arc::new(update);
+            replay.ingest(Arc::clone(&update));
+            live.reducer.apply(&update, &feed.games);
         }
-        live.reducer.apply(&event, &feed.games);
         self.publish(composition);
     }
 
@@ -294,22 +292,6 @@ impl Publisher {
         if composition.live.is_some() {
             self.publish(&composition);
         }
-    }
-
-    pub(crate) fn fail_feed(&self, slate: SlateId, feed: &LiveSlate) {
-        let mut composition = self.lock();
-        let Some(live) = composition.live.as_mut().filter(|live| live.slate == slate) else {
-            return;
-        };
-        if let Some(replay) = live
-            .feeds
-            .iter_mut()
-            .find(|replay| same_feed(&replay.slate, feed))
-        {
-            replay.fail();
-        }
-        live.reducer.fail(&feed.games);
-        self.publish(&composition);
     }
 
     fn publish(&self, composition: &Composition) {
@@ -343,11 +325,8 @@ fn register(
         })
         .collect::<Vec<_>>();
     for replay in &feeds {
-        for event in replay.events() {
-            reducer.apply(&event, &replay.slate.games);
-        }
-        if replay.is_failed() {
-            reducer.fail(&replay.slate.games);
+        for update in replay.updates() {
+            reducer.apply(&update, &replay.slate.games);
         }
     }
     LiveRegistration {
@@ -362,9 +341,10 @@ fn register(
 fn feed_slates(games: &[Game]) -> Vec<LiveSlate> {
     let mut feeds = Vec::<LiveSlate>::new();
     for game in games {
-        let (Some(kickoff), Some(live)) = (game.kickoff_eastern(), live_game(game)) else {
+        let Some(kickoff) = game.kickoff_eastern() else {
             continue;
         };
+        let live = live_game(game);
         let date = kickoff.date();
         match feeds.iter_mut().find(|feed| feed.date == date) {
             Some(feed) => feed.games.push(live),
@@ -382,29 +362,35 @@ fn feed_slates(games: &[Game]) -> Vec<LiveSlate> {
 }
 
 /// Feeds poll the same games on the same date; a kickoff moving within the
-/// date keeps the feed and its retained events.
+/// date keeps the feed and its retained updates.
 fn same_feed(a: &LiveSlate, b: &LiveSlate) -> bool {
     let games = |feed: &LiveSlate| {
         feed.games
             .iter()
-            .map(|game| (game.game_id.clone(), game.tank01_game_id.clone()))
+            .map(|game| game.game_id.clone())
             .collect::<Vec<_>>()
     };
     a.date == b.date && games(a) == games(b)
 }
 
+#[derive(Clone)]
+pub(crate) struct LiveSources {
+    pub(crate) espn: EspnClient,
+    pub(crate) sleeper: SleeperClient,
+}
+
 /// Live polling's configuration and its background task.
 pub(crate) struct LiveState {
     pub(crate) publisher: Arc<Publisher>,
-    provider: Option<Tank01Client>,
+    sources: Option<LiveSources>,
     coordinator: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl LiveState {
-    pub(crate) fn new(publisher: Publisher, provider: Option<Tank01Client>) -> Self {
+    pub(crate) fn new(publisher: Publisher, sources: Option<LiveSources>) -> Self {
         Self {
             publisher: Arc::new(publisher),
-            provider,
+            sources,
             coordinator: Mutex::new(None),
         }
     }
@@ -433,13 +419,13 @@ impl NflData {
         self.live.publisher.subscribe()
     }
 
-    /// Whether live scores are published, which needs Tank01.
+    /// Whether there are sources of live scores.
     pub fn live_enabled(&self) -> bool {
-        self.live.provider.is_some()
+        self.live.sources.is_some()
     }
 
     pub(crate) fn start_live_polling(&self) {
-        let Some(provider) = self.live.provider.clone() else {
+        let Some(sources) = self.live.sources.clone() else {
             return;
         };
         let mut coordinator = self.live.coordinator();
@@ -447,7 +433,7 @@ impl NflData {
             return;
         }
         let publisher = Arc::clone(&self.live.publisher);
-        *coordinator = Some(tokio::spawn(coordinator::run(publisher, provider)));
+        *coordinator = Some(tokio::spawn(coordinator::run(publisher, sources)));
     }
 
     /// Stops polling; aborting the coordinator drops and aborts its feeds.
@@ -460,6 +446,3 @@ impl NflData {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod capture_tests;

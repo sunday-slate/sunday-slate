@@ -370,10 +370,10 @@ async fn a_player_who_did_not_play_shows_no_result() {
 async fn games_in_progress_keep_the_outlook() {
     let app = TestApp::live().await;
     let team = factories::team(&app.pool, TeamOptions::default()).await;
-    let live = LiveWeek::new(app.nfl.season());
+    let live = LiveWeek::regular_season(app.nfl.season());
     let slate = publish_live_slate(&app, &live, &players()).await;
     app.login_as(&team.owner).await;
-    app.tank01.report(&live.current[0], &[]);
+    app.espn.report(&live.current[0], &[]);
     app.nfl.start_background_tasks();
     app.wait_until(|snapshot| {
         snapshot

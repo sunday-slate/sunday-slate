@@ -19,7 +19,7 @@ pub(crate) struct NflverseTemplate {
     scheduler_line: Option<String>,
     fill_missing: i64,
     pub(super) fill_updated: Option<u64>,
-    /// Weeks without projections; `None` without a Tank01 key.
+    /// Weeks without projections; `None` when nothing projects them.
     projection_missing: Option<usize>,
     pub(super) projection_fill: Option<ProjectionFill>,
 }
@@ -207,7 +207,7 @@ mod tests {
             .render()
             .unwrap();
         assert!(page.contains("Automatic refresh every hour."));
-        assert_eq!(page.matches("Never synced").count(), 5);
+        assert_eq!(page.matches("Never synced").count(), 6);
 
         let (nfl, _) = mock_nfl(None).await;
         assert!(

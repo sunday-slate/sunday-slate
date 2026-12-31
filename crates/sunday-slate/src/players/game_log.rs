@@ -185,9 +185,7 @@ fn row(
         stats: stats.map(stat_groups).unwrap_or_default(),
         snaps: snap_share(appearance),
         salary: price.map(|price| format!("${}", format_thousands(price.salary.into()))),
-        projected: price
-            .and_then(|price| price.projected)
-            .or_else(|| sources.insights.projections.get(&week).copied()),
+        projected: price.and_then(|price| price.projected),
         outcome,
     })
 }
@@ -195,7 +193,7 @@ fn row(
 /// `"76% of snaps"`, when reported.
 pub(super) fn snap_share(appearance: Appearance) -> Option<String> {
     match appearance {
-        Appearance::Played(Some(share)) => Some(format!("{:.0}% of snaps", share * 100.0)),
+        Appearance::Played(share) => Some(format!("{:.0}% of snaps", share * 100.0)),
         _ => None,
     }
 }

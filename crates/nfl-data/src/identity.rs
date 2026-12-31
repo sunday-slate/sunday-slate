@@ -85,6 +85,8 @@ mod tests {
         WeeklyRosterEntry {
             season_week: nfl_model::SeasonWeek::new(Season(2025), Week(1)).unwrap(),
             espn_id: None,
+            sleeper_id: None,
+            rotowire_id: None,
             team: TeamAbbr::BUF,
             gsis_id: Some(gsis.into()),
             full_name: name.into(),

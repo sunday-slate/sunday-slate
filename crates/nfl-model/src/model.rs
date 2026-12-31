@@ -186,6 +186,8 @@ pub struct WeeklyRosterEntry {
     /// None for players without a GSIS assignment yet (upstream leaves it empty).
     pub gsis_id: Option<String>,
     pub espn_id: Option<String>,
+    pub sleeper_id: Option<String>,
+    pub rotowire_id: Option<String>,
     pub full_name: String,
     /// Surname with any generational suffix already stripped by upstream
     /// ("Dante Fowler Jr." -> "Fowler"). Sort candidate lists on this.

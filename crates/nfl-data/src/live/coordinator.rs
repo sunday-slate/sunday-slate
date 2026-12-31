@@ -4,12 +4,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use tank01_data::{PollEvent, PollerError, SlatePoller, Tank01Client};
-use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 
-use super::{Publisher, feed_slates, same_feed};
+use super::feed::LiveFeed;
+use super::{LiveSources, Publisher, feed_slates, same_feed};
 use crate::slates::{Slate, SlateId};
 use nfl_model::{Game, LiveSlate};
 
@@ -32,18 +31,16 @@ impl Drop for Feed {
 struct Coordinator {
     slate: Option<SlateId>,
     feeds: Vec<Feed>,
-    /// Feeds that ran to completion or failed; neither restarts.
-    finished: Vec<LiveSlate>,
 }
 
-pub(super) async fn run(publisher: Arc<Publisher>, client: Tank01Client) {
+pub(super) async fn run(publisher: Arc<Publisher>, sources: LiveSources) {
     let mut bases = publisher.subscribe_bases();
     let mut reconcile = tokio::time::interval(RECONCILE_INTERVAL);
     reconcile.set_missed_tick_behavior(MissedTickBehavior::Skip);
     reconcile.tick().await;
     let mut coordinator = Coordinator::default();
     loop {
-        coordinator.reconcile(&publisher, &client);
+        coordinator.reconcile(&publisher, &sources);
         tokio::select! {
             _ = reconcile.tick() => publisher.refresh_live(),
             changed = bases.changed() => {
@@ -56,7 +53,7 @@ pub(super) async fn run(publisher: Arc<Publisher>, client: Tank01Client) {
 }
 
 impl Coordinator {
-    fn reconcile(&mut self, publisher: &Arc<Publisher>, client: &Tank01Client) {
+    fn reconcile(&mut self, publisher: &Arc<Publisher>, sources: &LiveSources) {
         let now = ::time::OffsetDateTime::now_utc();
         let snapshot = publisher.snapshot();
         let target = snapshot.current_slate().filter(|slate| {
@@ -67,7 +64,6 @@ impl Coordinator {
         });
         if target.map(|slate| slate.id) != self.slate {
             self.feeds.clear();
-            self.finished.clear();
             self.slate = target.map(|slate| slate.id);
         }
         let Some(slate) = target else {
@@ -78,7 +74,7 @@ impl Coordinator {
         }
         self.reconcile_feeds(
             publisher,
-            client,
+            sources,
             slate,
             snapshot.games_for_slate(&slate.id),
             now,
@@ -88,7 +84,7 @@ impl Coordinator {
     fn reconcile_feeds(
         &mut self,
         publisher: &Arc<Publisher>,
-        client: &Tank01Client,
+        sources: &LiveSources,
         slate: &Slate,
         games: &[Game],
         now: ::time::OffsetDateTime,
@@ -105,30 +101,17 @@ impl Coordinator {
             .collect::<Vec<_>>();
         self.feeds
             .retain(|feed| due.iter().any(|due| same_feed(due, &feed.slate)));
-        self.finished
-            .retain(|feed| due.iter().any(|due| same_feed(due, feed)));
-        let (done, running): (Vec<_>, Vec<_>) = std::mem::take(&mut self.feeds)
-            .into_iter()
-            .partition(|feed| feed.handle.is_finished());
-        self.finished
-            .extend(done.into_iter().map(|feed| feed.slate.clone()));
-        self.feeds = running;
         for feed in due {
             if self
                 .feeds
                 .iter()
-                .map(|running| &running.slate)
-                .chain(&self.finished)
-                .any(|known| same_feed(known, &feed))
+                .any(|running| same_feed(&running.slate, &feed))
             {
                 continue;
             }
-            let handle = tokio::spawn(run_feed(
-                Arc::clone(publisher),
-                client.clone(),
-                slate.id,
-                feed.clone(),
-            ));
+            let publisher = Arc::clone(publisher);
+            let live_feed = LiveFeed::new(sources.clone(), feed.clone());
+            let handle = tokio::spawn(live_feed.run(publisher, slate.id));
             self.feeds.push(Feed {
                 slate: feed,
                 handle,
@@ -143,66 +126,4 @@ fn recently_played(games: &[Game], now: ::time::OffsetDateTime) -> bool {
         .filter_map(Game::kickoff_eastern)
         .max()
         .is_some_and(|last| last >= now - STARTUP_RECOVERY)
-}
-
-enum FeedStep {
-    Poller(Result<(), PollerError>),
-    Event(Box<PollEvent>),
-    EventsClosed,
-}
-
-async fn run_feed(
-    publisher: Arc<Publisher>,
-    client: Tank01Client,
-    slate: SlateId,
-    feed: LiveSlate,
-) {
-    let (sender, mut receiver) = mpsc::channel(256);
-    let poller = match SlatePoller::new(client, feed.clone(), sender) {
-        Ok(poller) => poller,
-        Err(error) => {
-            tracing::warn!(error = ?error, "live feed rejected");
-            publisher.fail_feed(slate, &feed);
-            return;
-        }
-    };
-    let mut poller = Some(Box::pin(poller.run()));
-    let mut poller_result = None;
-
-    loop {
-        let step = if let Some(poller_future) = poller.as_mut() {
-            tokio::select! {
-                result = poller_future => FeedStep::Poller(result),
-                event = receiver.recv() => match event {
-                    Some(event) => FeedStep::Event(Box::new(event)),
-                    None => FeedStep::EventsClosed,
-                },
-            }
-        } else {
-            match receiver.recv().await {
-                Some(event) => FeedStep::Event(Box::new(event)),
-                None => FeedStep::EventsClosed,
-            }
-        };
-        match step {
-            FeedStep::Poller(result) => {
-                poller = None;
-                poller_result = Some(result);
-            }
-            FeedStep::Event(event) => publisher.apply_event(slate, &feed, *event),
-            FeedStep::EventsClosed => {
-                if poller.is_some() {
-                    poller = None;
-                    poller_result = Some(Err(PollerError::SinkClosed));
-                } else {
-                    break;
-                }
-            }
-        }
-    }
-
-    if let Some(Err(error)) = poller_result {
-        tracing::warn!(error = ?error, "live feed stopped");
-        publisher.fail_feed(slate, &feed);
-    }
 }

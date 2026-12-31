@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO players\n                       (gsis_id, espn_id, full_name, first_name, last_name, position,\n                        latest_team, headshot_url, pfr_id)\n                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "e43f7eac5539e6be747086a2218817f4be84541ced9efc39c9940c5f33e0c0d8"
+}

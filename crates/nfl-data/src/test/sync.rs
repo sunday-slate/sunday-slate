@@ -33,6 +33,7 @@ async fn internal_sync_keeps_upstream_configuration_and_partial_failure_coverage
         "weekly_rosters",
         "stats_player",
         "pbp",
+        "snap_counts",
     ] {
         let response = if tag == "schedules" {
             ResponseTemplate::new(200).set_body_string(format!(

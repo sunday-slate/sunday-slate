@@ -12,15 +12,16 @@ pub struct NflDataConfig {
     pub github_api_base: String,
     /// Background refresh cadence; `None` disables it.
     pub refresh_interval: Option<Duration>,
-    /// Tank01 access for injuries and live scores; `None` disables both.
+    /// Tank01 access for projections in the playoffs; needs `espn` and `sleeper` too.
     pub tank01: Option<crate::Tank01Config>,
-    /// Where player notes and stories come from, usually
-    /// [`ESPN_API_BASE`](crate::ESPN_API_BASE); `None` disables them.
-    pub espn_api_base: Option<String>,
+    /// ESPN access for live scores, injuries, player pages and projections.
+    pub espn: Option<crate::EspnConfig>,
+    /// Sleeper access for live scores and projections; needs `espn` too.
+    pub sleeper: Option<crate::SleeperConfig>,
 }
 
 impl NflDataConfig {
-    /// The three databases in `storage_dir`, with scheduled sync, Tank01 and ESPN off.
+    /// The three databases in `storage_dir`, with scheduled sync and every other source off.
     pub fn in_dir(storage_dir: &Path, season: nfl_model::Season) -> Self {
         let url = |file: &str| format!("sqlite://{}", storage_dir.join(file).display());
         Self {
@@ -31,7 +32,8 @@ impl NflDataConfig {
             github_api_base: nflverse_data::NflverseDataConfig::default().github_api_base,
             refresh_interval: None,
             tank01: None,
-            espn_api_base: None,
+            espn: None,
+            sleeper: None,
         }
     }
 }
@@ -66,7 +68,8 @@ mod tests {
             github_api_base: "https://api.example.test".into(),
             refresh_interval: Some(std::time::Duration::from_secs(30)),
             tank01: None,
-            espn_api_base: None,
+            espn: None,
+            sleeper: None,
         }
         .into();
         assert_eq!(nflverse.database_url, "sqlite://cache.db");

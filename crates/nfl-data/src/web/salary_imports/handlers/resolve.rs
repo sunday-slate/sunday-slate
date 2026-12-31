@@ -120,6 +120,14 @@ mod tests {
             HashMap::from([("3918298".to_owned(), "00-1".to_owned())]),
             "a roster-only identity has no cached player ESPN id to store"
         );
+        assert_eq!(
+            player_link::links_by_sleeper(state.nfl.store.reader())
+                .await
+                .unwrap()
+                .get("9001"),
+            Some(&nfl_model::NflPlayerId("00-roster-only".into())),
+            "the roster has the Sleeper id"
+        );
         let overview = crate::web::salary_imports::salary_week_overview(
             &crate::web::AdminState {
                 nfl: std::sync::Arc::clone(&state.nfl),

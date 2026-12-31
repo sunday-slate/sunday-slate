@@ -8,7 +8,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use anyhow::{Context, anyhow, bail};
-use nfl_data::{ESPN_API_BASE, NflDataConfig, Tank01Config};
+use nfl_data::{EspnConfig, NflDataConfig, SleeperConfig, Tank01Config};
 use nfl_model::Season;
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -134,7 +134,8 @@ impl Config {
                 secs => Some(Duration::from_secs(secs)),
             },
             tank01: secret(TANK01_API_KEY)?.map(Tank01Config::new),
-            espn_api_base: Some(ESPN_API_BASE.into()),
+            espn: Some(EspnConfig::default()),
+            sleeper: Some(SleeperConfig::default()),
             ..NflDataConfig::in_dir(&storage_dir, season)
         };
         Ok(Self {

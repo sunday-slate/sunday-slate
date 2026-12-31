@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE OR IGNORE player_links SET rotowire_player_id = ?1\n                     WHERE gsis_player_id = ?2 AND rotowire_player_id IS NULL AND ?1 IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "04d04be86503af49549be979e17cdc2edf5bc5cb7fe3d68a6fa2c099d4ec8fe3"
+}

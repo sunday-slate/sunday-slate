@@ -226,6 +226,8 @@ mod tests {
             team: team.parse().unwrap(),
             gsis_id: gsis.map(Into::into),
             espn_id: None,
+            sleeper_id: None,
+            rotowire_id: None,
             full_name: name.into(),
             last_name: None,
             position: pos.map(Into::into),

@@ -1,10 +1,13 @@
-//! Matches Tank01 box-score rows to GSIS ids: by ESPN id first, then by
+//! Matches box-score rows to GSIS ids: by ESPN or Sleeper id first, then by
 //! normalized name, team and position.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use nfl_model::{EspnPlayerId, NflPlayerId, Player, SeasonWeek, TeamAbbr, WeeklyRosterEntry};
+use nfl_model::{
+    EspnPlayerId, LivePlayerStats, NflPlayerId, Player, SeasonWeek, TeamAbbr, WeeklyRosterEntry,
+};
 
+use crate::store::player_link;
 use crate::{NflData, NflDataError};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,18 +23,25 @@ pub(crate) struct IdentityRecord {
     pub(crate) team: Option<TeamAbbr>,
     pub(crate) position: Option<String>,
     pub(crate) espn_ids: BTreeSet<String>,
+    pub(crate) has_sleeper_id: bool,
     pub(crate) normalized_names: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct LiveIdentityIndex {
     by_espn: HashMap<String, BTreeSet<NflPlayerId>>,
+    by_sleeper: HashMap<String, NflPlayerId>,
     by_name: HashMap<(String, String, String), BTreeSet<NflPlayerId>>,
     by_gsis: HashMap<NflPlayerId, IdentityRecord>,
 }
 
 impl LiveIdentityIndex {
-    pub(crate) fn from_sources(players: &[Player], rosters: &[WeeklyRosterEntry]) -> Self {
+    /// `by_sleeper` has the linked players by Sleeper id.
+    pub(crate) fn from_sources(
+        players: &[Player],
+        rosters: &[WeeklyRosterEntry],
+        by_sleeper: HashMap<String, NflPlayerId>,
+    ) -> Self {
         let mut facts = HashMap::<NflPlayerId, IdentityFacts>::new();
         for player in players {
             let gsis_id = NflPlayerId(player.gsis_id.clone());
@@ -55,7 +65,11 @@ impl LiveIdentityIndex {
             }
         }
 
-        let mut index = Self::default();
+        let with_sleeper_id: HashSet<_> = by_sleeper.values().cloned().collect();
+        let mut index = Self {
+            by_sleeper,
+            ..Self::default()
+        };
         for (gsis_id, facts) in facts {
             let (team, position) = if facts.weekly {
                 (
@@ -73,6 +87,7 @@ impl LiveIdentityIndex {
                 team: team.and_then(|team| team.parse().ok()),
                 position,
                 espn_ids: facts.espn_ids,
+                has_sleeper_id: with_sleeper_id.contains(&gsis_id),
                 normalized_names: facts.names,
             };
             for espn_id in &record.espn_ids {
@@ -114,10 +129,25 @@ impl LiveIdentityIndex {
             }
             rosters.extend(nfl.weekly_roster(season_week, team).await?);
         }
-        Ok(Self::from_sources(&players, &rosters))
+        let by_sleeper = player_link::links_by_sleeper(nfl.store.reader()).await?;
+        Ok(Self::from_sources(&players, &rosters, by_sleeper))
     }
 
-    pub(crate) fn resolve(
+    pub(crate) fn resolve_player(&self, player: &LivePlayerStats) -> IdentityMatch {
+        if let Some(sleeper_id) = &player.sleeper_id
+            && let Some(gsis_id) = self.by_sleeper.get(sleeper_id)
+        {
+            return IdentityMatch::Matched(gsis_id.clone());
+        }
+        self.resolve(
+            player.espn_id.as_ref(),
+            player.name.as_deref(),
+            player.team.as_ref(),
+            player.position.as_deref(),
+        )
+    }
+
+    fn resolve(
         &self,
         espn_id: Option<&EspnPlayerId>,
         name: Option<&str>,
@@ -132,14 +162,7 @@ impl LiveIdentityIndex {
                 normalize_position(position),
             ))
         });
-        let Some(candidates) = candidates else {
-            return IdentityMatch::Unresolved;
-        };
-        match candidates.first() {
-            Some(gsis) if candidates.len() == 1 => IdentityMatch::Matched(gsis.clone()),
-            Some(_) => IdentityMatch::Ambiguous(candidates.clone()),
-            None => IdentityMatch::Unresolved,
-        }
+        candidates.map_or(IdentityMatch::Unresolved, only_match)
     }
 
     pub(crate) fn record(&self, gsis_id: &NflPlayerId) -> Option<&IdentityRecord> {
@@ -150,10 +173,17 @@ impl LiveIdentityIndex {
         self.record(gsis_id).and_then(|record| record.team.as_ref())
     }
 
-    #[cfg(test)]
-    fn position(&self, gsis_id: &NflPlayerId) -> Option<&str> {
+    pub(crate) fn position(&self, gsis_id: &NflPlayerId) -> Option<&str> {
         self.record(gsis_id)
             .and_then(|record| record.position.as_deref())
+    }
+}
+
+fn only_match(candidates: &BTreeSet<NflPlayerId>) -> IdentityMatch {
+    match candidates.first() {
+        Some(gsis) if candidates.len() == 1 => IdentityMatch::Matched(gsis.clone()),
+        Some(_) => IdentityMatch::Ambiguous(candidates.clone()),
+        None => IdentityMatch::Unresolved,
     }
 }
 
@@ -251,6 +281,8 @@ mod tests {
             team: team.parse().unwrap(),
             gsis_id: Some(gsis.into()),
             espn_id: espn.map(str::to_owned),
+            sleeper_id: None,
+            rotowire_id: None,
             full_name: name.into(),
             last_name: None,
             position: Some(position.into()),
@@ -262,6 +294,7 @@ mod tests {
         let index = LiveIdentityIndex::from_sources(
             &[player("a", Some("e1"), "A Player", "BUF", "RB")],
             &[],
+            HashMap::new(),
         );
         assert_eq!(
             index.resolve(
@@ -275,9 +308,33 @@ mod tests {
     }
 
     #[test]
+    fn a_linked_sleeper_id_names_the_player() {
+        let index = LiveIdentityIndex::from_sources(
+            &[],
+            &[roster("a", None, "A Player", "BUF", "RB")],
+            HashMap::from([("s1".into(), NflPlayerId("a".into()))]),
+        );
+        let row = |sleeper_id: &str| LivePlayerStats {
+            sleeper_id: Some(sleeper_id.into()),
+            name: Some("Al Player".into()),
+            team: Some(TeamAbbr::BUF),
+            position: Some("RB".into()),
+            ..LivePlayerStats::default()
+        };
+        assert_eq!(
+            index.resolve_player(&row("s1")),
+            IdentityMatch::Matched(NflPlayerId("a".into()))
+        );
+        assert_eq!(index.resolve_player(&row("s2")), IdentityMatch::Unresolved);
+    }
+
+    #[test]
     fn fallback_requires_name_team_and_position() {
-        let index =
-            LiveIdentityIndex::from_sources(&[], &[roster("a", None, "A Player", "LAR", "RB")]);
+        let index = LiveIdentityIndex::from_sources(
+            &[],
+            &[roster("a", None, "A Player", "LAR", "RB")],
+            HashMap::new(),
+        );
         assert_eq!(
             index.resolve(None, Some("A Player"), Some(&TeamAbbr::LA), Some("RB"),),
             IdentityMatch::Matched(NflPlayerId("a".into()))
@@ -292,6 +349,7 @@ mod tests {
         let index = LiveIdentityIndex::from_sources(
             &[player("a", None, "Global Name", "BUF", "RB")],
             &[roster("a", None, "Weekly Name", "KC", "WR")],
+            HashMap::new(),
         );
         assert_eq!(
             index.scheduled_team(&NflPlayerId("a".into())),
@@ -318,7 +376,7 @@ mod tests {
             roster("a", None, "A Player", "KC", "RB"),
             roster("a", None, "A Player", "KC", "RB"),
         ];
-        let index = LiveIdentityIndex::from_sources(&[], &rows);
+        let index = LiveIdentityIndex::from_sources(&[], &rows, HashMap::new());
         assert_eq!(
             index.resolve(None, Some("A Player"), Some(&TeamAbbr::KC), Some("RB"),),
             IdentityMatch::Matched(NflPlayerId("a".into()))
@@ -333,7 +391,7 @@ mod tests {
         ];
         let second = first.iter().rev().cloned().collect::<Vec<_>>();
         for rows in [first, second] {
-            let index = LiveIdentityIndex::from_sources(&[], &rows);
+            let index = LiveIdentityIndex::from_sources(&[], &rows, HashMap::new());
             assert_eq!(index.scheduled_team(&NflPlayerId("a".into())), None);
             assert_eq!(index.position(&NflPlayerId("a".into())), None);
             assert_eq!(
@@ -346,7 +404,7 @@ mod tests {
             roster("b", None, "B Player", "KC", "RB"),
             roster("b", None, "B Player", "KC", "WR"),
         ];
-        let index = LiveIdentityIndex::from_sources(&[], &conflicting_positions);
+        let index = LiveIdentityIndex::from_sources(&[], &conflicting_positions, HashMap::new());
         assert_eq!(
             index.scheduled_team(&NflPlayerId("b".into())),
             Some(&TeamAbbr::KC)
@@ -365,7 +423,7 @@ mod tests {
             NflPlayerId("b".into()),
         ]));
         for source in [players.clone(), players.into_iter().rev().collect()] {
-            let index = LiveIdentityIndex::from_sources(&source, &[]);
+            let index = LiveIdentityIndex::from_sources(&source, &[], HashMap::new());
             assert_eq!(
                 index.resolve(
                     Some(&EspnPlayerId("e1".into())),
@@ -388,6 +446,8 @@ mod tests {
             team: team.parse().unwrap(),
             gsis_id: Some("00-0030035".into()),
             espn_id: None,
+            sleeper_id: None,
+            rotowire_id: None,
             full_name: "Adam Thielen".into(),
             last_name: Some("Thielen".into()),
             position: Some("WR".into()),

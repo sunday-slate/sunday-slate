@@ -63,7 +63,7 @@ pub struct ScoreMeta {
     pub active: bool,
     pub delayed: bool,
     pub official: bool,
-    /// The lineup's projected final and minutes left, while scores are live.
+    /// The lineup's live projection and minutes left, while scores are live.
     pub live: Option<LineupScore>,
     /// The lineup's pregame projection, once scores are official.
     pub pregame_projection: Option<PregameProjection>,
@@ -455,7 +455,7 @@ impl SlotRow {
     }
 
     /// A final game shows the original pregame projection; other games show
-    /// the pick's current projected final.
+    /// the pick's current live projection.
     pub fn projection_str(&self) -> Option<String> {
         let projection = if self.is_final() {
             self.pregame_projection
@@ -482,7 +482,7 @@ impl SlotRow {
         if self.is_final() {
             "Pregame projection"
         } else {
-            "Projected final"
+            "Live projection"
         }
     }
 
@@ -1094,7 +1094,7 @@ pub(super) mod tests {
 
         let caption = score_summary(Live, Some(picks()), full);
         assert!(
-            caption.contains(r#"text-success" title="Projected final">150.00</div>"#),
+            caption.contains(r#"text-success" title="Live projection">150.00</div>"#),
             "toned against the pregame projection: {caption}"
         );
         assert!(!caption.contains(">Proj "), "{caption}");
@@ -1600,7 +1600,7 @@ pub(super) mod tests {
         );
         let live_game = points(&dom_ids[1]);
         assert!(
-            live_game.contains(r#"title="Projected final">21.00</span>"#)
+            live_game.contains(r#"title="Live projection">21.00</span>"#)
                 && live_game.contains("text-success"),
             "{live_game}"
         );

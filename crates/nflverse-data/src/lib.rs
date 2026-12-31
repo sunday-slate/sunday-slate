@@ -196,6 +196,17 @@ impl NflverseData {
     ) -> Result<Vec<TeamWeekStats>, NflverseDataError> {
         store::team_stats::for_week(self.inner.store.reader(), season_week).await
     }
+
+    /// One player's share of the offense's snaps, 0 to 1, by nflverse game id. `None` for a
+    /// game the player missed. Games that have no counts yet are left out.
+    pub async fn player_snap_shares(
+        &self,
+        gsis_id: &str,
+        season: Season,
+    ) -> Result<HashMap<String, Option<f64>>, NflverseDataError> {
+        store::snap_counts::for_player_season(self.inner.store.reader(), gsis_id, season).await
+    }
+
     /// Freshness for every dataset, in sync order.
     pub async fn freshness(&self) -> Result<Vec<DatasetFreshness>, NflverseDataError> {
         let rows = store::sync_state::freshness(self.inner.store.reader()).await?;

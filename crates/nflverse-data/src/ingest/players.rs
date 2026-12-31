@@ -9,6 +9,7 @@ use nfl_model::{Player, TeamAbbr};
 struct RawPlayer {
     gsis_id: Option<String>,
     espn_id: String,
+    pfr_id: Option<String>,
     display_name: String,
     first_name: Option<String>,
     last_name: Option<String>,
@@ -17,12 +18,19 @@ struct RawPlayer {
     headshot: Option<String>,
 }
 
-pub(crate) fn parse(asset: &str, bytes: &[u8]) -> Result<Vec<Player>, NflverseDataError> {
+#[derive(Debug)]
+pub(crate) struct ListedPlayer {
+    pub(crate) player: Player,
+    /// The player's id at Pro Football Reference, which the snap counts use.
+    pub(crate) pfr_id: Option<String>,
+}
+
+pub(crate) fn parse(asset: &str, bytes: &[u8]) -> Result<Vec<ListedPlayer>, NflverseDataError> {
     parse_csv(asset, bytes, |raw: RawPlayer| {
         // gsis_id keys this dataset and joins it to rosters/stats; verified
         // always present upstream — treat absence as malformed, not skippable.
         let gsis_id = raw.gsis_id.ok_or_else(|| "missing gsis_id".to_string())?;
-        Ok(Some(Player {
+        let player = Player {
             gsis_id,
             espn_id: optional_espn_id(raw.espn_id)?,
             full_name: raw.display_name,
@@ -35,6 +43,10 @@ pub(crate) fn parse(asset: &str, bytes: &[u8]) -> Result<Vec<Player>, NflverseDa
                 .transpose()
                 .map_err(|error| error.to_string())?,
             headshot_url: raw.headshot,
+        };
+        Ok(Some(ListedPlayer {
+            player,
+            pfr_id: raw.pfr_id,
         }))
     })
 }
@@ -55,7 +67,8 @@ gsis_id,display_name,common_first_name,first_name,last_name,short_name,football_
         let players = parse("players.csv", PLAYERS_CSV.as_bytes()).unwrap();
         assert_eq!(players.len(), 2);
 
-        let love = &players[1];
+        assert_eq!(players[1].pfr_id.as_deref(), Some("LoveJo03"));
+        let love = &players[1].player;
         assert_eq!(love.gsis_id, "00-0036264");
         assert_eq!(love.full_name, "Jordan Love");
         assert_eq!(love.espn_id.as_deref(), Some("4036378"));

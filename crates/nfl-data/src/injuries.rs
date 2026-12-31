@@ -1,10 +1,12 @@
 use std::sync::{Arc, Mutex};
 
-use nfl_model::InjuryReport;
-use tank01_data::{InjuryPoller, ProviderOutcome, ProviderResponse, Tank01Client};
+use nfl_model::{InjuryReport, Season};
+use tank01_data::{IntervalPoller, LiveProviderError};
 use tracing::Instrument;
 
 use crate::NflData;
+use crate::espn::ESPN_POLL_INTERVAL;
+use crate::espn::EspnClient;
 use crate::polled::PolledFeed;
 
 #[derive(Default)]
@@ -15,9 +17,15 @@ pub(crate) struct InjuryState {
 }
 
 impl InjuryState {
-    pub(crate) fn configured(client: Tank01Client) -> Self {
+    pub(crate) fn configured(espn: EspnClient, season: Season) -> Self {
+        let fetch = move || {
+            let espn = espn.clone();
+            async move { Some(espn.current_injuries(season).await) }
+        };
         Self {
-            feed: PolledFeed::new(|reports| InjuryPoller::new(client, reports)),
+            feed: PolledFeed::new(|reports| {
+                IntervalPoller::with_fetch("espn_injuries", ESPN_POLL_INTERVAL, reports, fetch)
+            }),
             latest: Mutex::new(None),
         }
     }
@@ -44,22 +52,15 @@ impl NflData {
     pub(crate) fn start_injury_worker(self: &Arc<Self>) {
         self.injuries
             .feed
-            .start_worker(self, |nfl, response| async move {
-                nfl.apply_injury_response(response).await;
+            .start_worker(self, |nfl, answer| async move {
+                nfl.apply_injury_answer(answer).await;
             });
     }
 
-    async fn apply_injury_response(&self, response: ProviderResponse<InjuryReport>) {
-        match response.outcome {
-            ProviderOutcome::Value(report) => self.accept_injury_report(report).await,
-            ProviderOutcome::Pregame { .. } => {
-                self.accept_injury_report(InjuryReport {
-                    report_date: None,
-                    entries: Vec::new(),
-                })
-                .await;
-            }
-            ProviderOutcome::Error(error) => {
+    async fn apply_injury_answer(&self, answer: Result<InjuryReport, LiveProviderError>) {
+        match answer {
+            Ok(report) => self.accept_injury_report(report).await,
+            Err(error) => {
                 tracing::debug!(error = %error, "injury update skipped; retaining the last report");
             }
         }
@@ -72,7 +73,6 @@ impl NflData {
             season = self.season.0,
             trigger = "injury_report",
             entries = report.entries.len(),
-            report_date = ?report.report_date,
         );
         async {
             tracing::info!("snapshot update started");
@@ -94,8 +94,8 @@ impl NflData {
 mod tests {
     use super::*;
     use nfl_model::{
-        EspnPlayerId, Game, InjuryDesignation, InjuryEntry, NflPlayerId, Player, Season,
-        SeasonWeek, TeamAbbr, Week,
+        EspnPlayerId, Game, InjuryDesignation, InjuryEntry, NflPlayerId, Player, SeasonWeek,
+        TeamAbbr, Week,
     };
     use time::macros::datetime;
 
@@ -109,12 +109,8 @@ mod tests {
 
     fn report(designation: InjuryDesignation) -> InjuryReport {
         InjuryReport {
-            report_date: None,
             entries: vec![InjuryEntry {
-                espn_id: Some(EspnPlayerId("4242".into())),
-                name: "Mack Runner".into(),
-                team: None,
-                position: None,
+                espn_id: EspnPlayerId("4242".into()),
                 designation,
             }],
         }

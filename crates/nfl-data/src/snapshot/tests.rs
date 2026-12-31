@@ -714,8 +714,8 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
     save_salaries(&nfl, WEEK_12, csv).await;
 
     nfl.retain_injury_report_for_test(injury_report(vec![
-        injury_entry(Some("ESPN-MACK"), "Mack Runner", InjuryDesignation::Out),
-        injury_entry(Some("ESPN-HOLIDAY"), "Holly Runner", InjuryDesignation::Out),
+        injury_entry("ESPN-MACK", InjuryDesignation::Out),
+        injury_entry("ESPN-HOLIDAY", InjuryDesignation::Out),
     ]));
 
     let main_id = SlateId(i64::from(WEEK_12.encode()) * 10 + 1);
@@ -1093,21 +1093,15 @@ async fn two_populated_slates() -> TestNfl {
     nfl
 }
 
-fn injury_entry(espn_id: Option<&str>, name: &str, designation: InjuryDesignation) -> InjuryEntry {
+fn injury_entry(espn_id: &str, designation: InjuryDesignation) -> InjuryEntry {
     InjuryEntry {
-        espn_id: espn_id.map(|id| EspnPlayerId(id.into())),
-        name: name.into(),
-        team: None,
-        position: None,
+        espn_id: EspnPlayerId(espn_id.into()),
         designation,
     }
 }
 
 fn injury_report(entries: Vec<InjuryEntry>) -> InjuryReport {
-    InjuryReport {
-        report_date: None,
-        entries,
-    }
+    InjuryReport { entries }
 }
 
 #[tokio::test]
@@ -1117,9 +1111,8 @@ async fn latest_populated_week_uses_persisted_espn_links_for_injuries() {
     let current = SlateId(wild_card_slate());
 
     nfl.retain_injury_report_for_test(injury_report(vec![
-        injury_entry(Some("ESPN-MACK"), "Mack Runner", InjuryDesignation::Out),
-        injury_entry(Some("ESPN-ZACK"), "Zack Back", InjuryDesignation::Doubtful),
-        injury_entry(None, "Gamma Catch", InjuryDesignation::Questionable),
+        injury_entry("ESPN-MACK", InjuryDesignation::Out),
+        injury_entry("ESPN-ZACK", InjuryDesignation::Doubtful),
     ]));
     let snapshot = BaseSnapshot::build(&nfl).await.expect("build");
     assert_eq!(
@@ -1158,14 +1151,6 @@ async fn latest_populated_week_uses_persisted_espn_links_for_injuries() {
         "no persisted ESPN link means no designation"
     );
     assert_eq!(
-        snapshot
-            .player(&current, &NflPlayerId("00-GAMMA".into()))
-            .unwrap()
-            .injury,
-        None,
-        "a report row without an ESPN id never matches by name"
-    );
-    assert_eq!(
         snapshot.defense(&current, &TeamAbbr::KC).unwrap().injury,
         None,
         "defenses are not annotated"
@@ -1185,7 +1170,7 @@ async fn conflicting_designations_leave_the_player_unset() {
     let nfl = two_populated_slates().await;
     let current = SlateId(wild_card_slate());
     let mack = NflPlayerId("00-MACK".into());
-    let row = |designation| injury_entry(Some("ESPN-MACK"), "Mack Runner", designation);
+    let row = |designation| injury_entry("ESPN-MACK", designation);
     for entries in [
         vec![
             row(InjuryDesignation::Questionable),

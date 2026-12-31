@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM snap_counts WHERE season = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "c5377dfced46632854c7e9fb425a040b9356fb0b885bdf70a4a857583ecaf978"
+}

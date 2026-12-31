@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT espn_player_id AS espn, rotowire_player_id AS rotowire\n               FROM player_links\n               WHERE gsis_player_id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "espn",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "player_links",
+            "name": "espn_player_id"
+          }
+        }
+      },
+      {
+        "name": "rotowire",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "player_links",
+            "name": "rotowire_player_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "44babf79935b10b9ef5067d9339dfb6d482c2ae0dd49a5589410ab60b04c46c9"
+}

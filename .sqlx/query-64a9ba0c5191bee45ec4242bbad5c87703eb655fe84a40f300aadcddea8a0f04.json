@@ -1,0 +1,33 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n               game_id,\n               MAX(offense_share) FILTER (WHERE snap_counts.pfr_id = players.pfr_id)\n                   AS \"offense_share?: f64\"\n           FROM snap_counts\n           JOIN players ON players.gsis_id = ? AND players.pfr_id IS NOT NULL\n           WHERE season = ?\n           GROUP BY game_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "game_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "snap_counts",
+            "name": "game_id"
+          }
+        }
+      },
+      {
+        "name": "offense_share?: f64",
+        "ordinal": 1,
+        "type_info": "Float",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "64a9ba0c5191bee45ec4242bbad5c87703eb655fe84a40f300aadcddea8a0f04"
+}
