@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id              AS \"id!: DraftEntryId\",\n                  slate_id      AS \"slate_id!: SlateId\",\n                  fantasy_team_id AS \"fantasy_team_id!: FantasyTeamId\",\n                  qb_gsis_id      AS \"qb_gsis_id?: NflPlayerId\",\n                  rb1_gsis_id     AS \"rb1_gsis_id?: NflPlayerId\",\n                  rb2_gsis_id     AS \"rb2_gsis_id?: NflPlayerId\",\n                  wr1_gsis_id     AS \"wr1_gsis_id?: NflPlayerId\",\n                  wr2_gsis_id     AS \"wr2_gsis_id?: NflPlayerId\",\n                  wr3_gsis_id     AS \"wr3_gsis_id?: NflPlayerId\",\n                  te_gsis_id      AS \"te_gsis_id?: NflPlayerId\",\n                  flex_gsis_id    AS \"flex_gsis_id?: NflPlayerId\",\n                  def_team_abbr   AS \"def_team_abbr?: nfl_data::TeamAbbr\"\n           FROM draft_entries\n           WHERE slate_id = ?1 AND fantasy_team_id = ?2",
+  "query": "SELECT id              AS \"id!: DraftEntryId\",\n                  slate_id      AS \"slate_id!: SlateId\",\n                  fantasy_team_id AS \"fantasy_team_id!: FantasyTeamId\",\n                  qb_gsis_id      AS \"qb_gsis_id?: NflPlayerId\",\n                  rb1_gsis_id     AS \"rb1_gsis_id?: NflPlayerId\",\n                  rb2_gsis_id     AS \"rb2_gsis_id?: NflPlayerId\",\n                  wr1_gsis_id     AS \"wr1_gsis_id?: NflPlayerId\",\n                  wr2_gsis_id     AS \"wr2_gsis_id?: NflPlayerId\",\n                  wr3_gsis_id     AS \"wr3_gsis_id?: NflPlayerId\",\n                  te_gsis_id      AS \"te_gsis_id?: NflPlayerId\",\n                  flex_gsis_id    AS \"flex_gsis_id?: NflPlayerId\",\n                  def_team_abbr   AS \"def_team_abbr?: nfl_model::TeamAbbr\"\n           FROM draft_entries\n           WHERE slate_id = ?1 AND fantasy_team_id = ?2",
   "describe": {
     "columns": [
       {
@@ -125,7 +125,7 @@
         }
       },
       {
-        "name": "def_team_abbr?: nfl_data::TeamAbbr",
+        "name": "def_team_abbr?: nfl_model::TeamAbbr",
         "ordinal": 11,
         "type_info": "Text",
         "origin": {
@@ -154,5 +154,5 @@
       true
     ]
   },
-  "hash": "90c5eb93d919af966d0f962307fc6da557b1d6fabfa2e4193b775037b230efa5"
+  "hash": "b1c2dee615d1ba238aeb8823f4186694a2095b3665cff08b3b79fa3eb2780adf"
 }

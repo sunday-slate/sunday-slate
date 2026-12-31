@@ -3,15 +3,14 @@
 use crate::entries::Lineup;
 use crate::standings::service as standings_service;
 use http::StatusCode;
-use nfl_data::{
-    Game, InjuryDesignation, PlayerWeekStats as NflPlayerWeekStats, Season, TeamAbbr,
-    TeamWeekStats as NflTeamWeekStats,
+use nfl_data::{ScoreStatus, slates::SlateId};
+use nfl_model::{
+    Game, InjuryDesignation, NflPlayerId, Player, PlayerWeekStats as NflPlayerWeekStats, Season,
+    SeasonWeek, TeamAbbr, TeamWeekStats as NflTeamWeekStats, Week,
 };
-use nfl_data::{Player, ScoreStatus, SeasonWeek, Week, slates::SlateId};
 use sqlx::SqlitePool;
 
 use nfl_fakes::Projections;
-use nfl_model::NflPlayerId;
 use std::{slice, sync::Arc};
 use time::OffsetDateTime;
 use time::macros::datetime;
@@ -561,7 +560,6 @@ fn stored_lineup_players() -> Vec<Player> {
 }
 
 fn stored_lineup(rb1: &str) -> Lineup {
-    use crate::entries::NflPlayerId;
     Lineup {
         qb: NflPlayerId("00-F1".into()),
         rb1: NflPlayerId(rb1.into()),

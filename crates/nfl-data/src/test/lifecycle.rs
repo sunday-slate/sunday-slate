@@ -5,6 +5,7 @@ mod tests {
 
     use axum::http::StatusCode;
 
+    use crate::NflData;
     use crate::scoring::score_player;
     use crate::slates::SlateId;
     use crate::store::player_link::{self, PlayerLink};
@@ -13,8 +14,7 @@ mod tests {
         MockAsset, NflverseMock, TestNfl, execute, mock_nfl, mock_nfl_delayed, poll_until,
     };
     use crate::web::tests::salary_fixture::{admin_server, salary_upload_form};
-    use crate::{NflData, PlayerWeekStats, Season, SeasonWeek, TeamAbbr, Week};
-    use nfl_model::NflPlayerId;
+    use nfl_model::{NflPlayerId, PlayerWeekStats, Season, SeasonWeek, TeamAbbr, Week};
     use time::OffsetDateTime;
     use time::macros::datetime;
     use utils::background::{LastRun, RunnerState};

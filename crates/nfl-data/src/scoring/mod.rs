@@ -1,8 +1,10 @@
 mod ranks;
 mod service;
 
-use crate::{PlayerWeekStats as NflPlayerWeekStats, TeamWeekStats as NflTeamWeekStats};
-use nfl_model::{ProjectedDefenseStats, ProjectedPlayerStats};
+use nfl_model::{
+    PlayerWeekStats as NflPlayerWeekStats, ProjectedDefenseStats, ProjectedPlayerStats,
+    TeamWeekStats as NflTeamWeekStats,
+};
 
 pub use ranks::{MatchupRank, PositionRanks};
 pub use service::{SeasonAverages, season_averages};
@@ -22,10 +24,6 @@ impl ScoreLine {
             Some(q) => format!("{} {}", q as i64, self.stat),
             None => self.stat.to_string(),
         }
-    }
-    /// This line's points as `"12.00"`.
-    pub fn points_str(&self) -> String {
-        format_points(self.points)
     }
 }
 
@@ -142,7 +140,7 @@ pub fn score_defense(t: &NflTeamWeekStats) -> Score {
 }
 
 /// Score observed live DST events without awarding a tier for unknown points allowed.
-pub fn score_live_defense(t: &nfl_model::live::LiveTeamStats) -> Score {
+pub fn score_live_defense(t: &nfl_model::LiveTeamStats) -> Score {
     defense_score(&t.into())
 }
 
@@ -176,43 +174,10 @@ fn defense_score(counts: &ProjectedDefenseStats) -> Score {
     Score { total, lines }
 }
 
-/// A score in whole hundredths — the precision at which the league reads a
-/// score, and so the precision at which two scores are the same score.
-fn hundredths(points: f64) -> i64 {
-    (points * 100.0).round() as i64
-}
-
-/// A score as the reader sees it: `1247.5` -> `"1,247.50"`.
-///
-/// Rounds to whole hundredths first, rather than `trunc`/`fract`, so `9.999`
-/// carries into the whole part instead of giving `"9.100"`, and a negative
-/// score keeps its sign.
-fn format_points(points: f64) -> String {
-    let hundredths = hundredths(points);
-    let sign = if hundredths < 0 { "-" } else { "" };
-    let hundredths = hundredths.unsigned_abs();
-    let whole = group_digits(&(hundredths / 100).to_string());
-    let frac = hundredths % 100;
-    format!("{sign}{whole}.{frac:02}")
-}
-
-/// `"1234567"` -> `"1,234,567"`.
-fn group_digits(digits: &str) -> String {
-    let mut out = String::new();
-    for (i, ch) in digits.char_indices() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::TeamAbbr;
-    use crate::{Season, SeasonWeek, Week};
+    use nfl_model::{Season, SeasonWeek, TeamAbbr, Week};
     fn zero_player() -> NflPlayerWeekStats {
         NflPlayerWeekStats {
             season_week: SeasonWeek::new(Season(2025), Week(5)).expect("valid fixture"),

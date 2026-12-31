@@ -3,19 +3,20 @@
 
 use std::cmp::Ordering;
 
+use nfl_data::ScoreStatus;
 use nfl_data::salaried_players::SalariedPlayer;
 use nfl_data::slates::SlateId;
-use nfl_data::{DfsPosition, ScoreStatus};
+use nfl_model::{DfsPosition, PlayerOrDefenseId};
 use strum::IntoEnumIterator;
 use time::OffsetDateTime;
 
 use crate::avatars;
-use crate::contests::service::{ContestScoreMeta, contest_score_meta};
-use crate::entries::PlayerOrDefenseId;
-use crate::entries::service::{SlotRow, compute_ownership};
+use crate::contests::view::{ContestScoreMeta, contest_score_meta};
+use crate::entries::lineup_view::SlotRow;
+use crate::entries::ownership::compute_ownership;
 use crate::entries::store as entries_store;
+use crate::format::hundredths;
 use crate::live::{self, Coverage};
-use crate::scoring;
 use crate::{AppError, AppState};
 
 pub struct ContestPlayers {
@@ -77,7 +78,7 @@ pub async fn for_contest(
     rows.retain(|row| {
         row.pick
             .points()
-            .is_some_and(|points| scoring::hundredths(points) != 0)
+            .is_some_and(|points| hundredths(points) != 0)
     });
     rows.sort_by(best_first);
 
@@ -107,6 +108,5 @@ fn best_first(a: &PlayerRow, b: &PlayerRow) -> Ordering {
 
 /// Scores that display the same compare equal, so ties reach the next key.
 fn points_desc(a: Option<f64>, b: Option<f64>) -> Ordering {
-    let hundredths = |points: Option<f64>| points.map(scoring::hundredths);
-    hundredths(b).cmp(&hundredths(a))
+    b.map(hundredths).cmp(&a.map(hundredths))
 }

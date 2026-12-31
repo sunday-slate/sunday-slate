@@ -1,6 +1,6 @@
 use nfl_model::{
-    DefenseProjection, EspnPlayerId, NflPlayerId, PlayerProjection, ProjectedDefenseStats,
-    ProjectedPlayerStats,
+    DefenseProjection, EspnPlayerId, Game, NflPlayerId, Player, PlayerProjection,
+    ProjectedDefenseStats, ProjectedPlayerStats, Season, Week,
 };
 use time::macros::datetime;
 
@@ -8,7 +8,6 @@ use super::*;
 use crate::salaries;
 use crate::store::player_link::{self, PlayerLink};
 use crate::test::test_support::TestNfl;
-use crate::{Game, Player, Season, Week};
 
 const WEEK: SeasonWeek = SeasonWeek {
     season: Season(2026),

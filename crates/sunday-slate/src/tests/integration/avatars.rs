@@ -1,7 +1,7 @@
 use crate::media::store as media_store;
 use crate::tests::TestApp;
 use crate::tests::factories::{self, UserOptions};
-use crate::tests::utils::attr_before;
+use crate::tests::utils::{attr_before, wait_for_avatar_report};
 
 #[tokio::test]
 async fn admin_fetches_missing_images_from_rendered_links() {
@@ -36,10 +36,6 @@ async fn admin_fetches_missing_images_from_rendered_links() {
     let response = app.post(&action, "").await;
     response.assert_status_ok();
 
-    app.state.avatar_runner.wait_idle().await;
-
-    let result = app.get("/admin/avatars").await;
-    result.assert_status_ok();
-    let body = result.text();
+    let body = wait_for_avatar_report(&app).await;
     assert!(body.contains("Fetched 0 headshots and 0 logos. 0 failed, 0 have no source."));
 }

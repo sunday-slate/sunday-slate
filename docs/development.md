@@ -8,8 +8,7 @@ We aren't accepting pull requests for now, but ideas for improvement and bug
 reports are welcome as
 [GitHub issues](https://github.com/sunday-slate/sunday-slate/issues).
 
-API docs: [sunday-slate](https://docs.sundayslate.org/rustdoc/sunday_slate/),
-[nfl-data](https://docs.sundayslate.org/rustdoc/nfl_data/),
+API docs: [nfl-data](https://docs.sundayslate.org/rustdoc/nfl_data/),
 [nflverse-data](https://docs.sundayslate.org/rustdoc/nflverse_data/),
 [fanduel-data](https://docs.sundayslate.org/rustdoc/fanduel_data/),
 [tank01-data](https://docs.sundayslate.org/rustdoc/tank01_data/),

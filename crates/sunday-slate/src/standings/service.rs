@@ -1,4 +1,4 @@
-use crate::contests::service as contests_service;
+use crate::contests::load::official_contest_weeks;
 use crate::entries::store as entries;
 use crate::scoring::service as scoring_service;
 use crate::standings::standings::{self, ScoredFantasyTeam, StandingRow};
@@ -10,7 +10,7 @@ pub async fn scored_teams(
     league_id: i64,
     now: OffsetDateTime,
 ) -> Result<Vec<ScoredFantasyTeam>, AppError> {
-    let results = contests_service::official_contest_weeks(state, now).await?;
+    let results = official_contest_weeks(state, now).await?;
     let teams = entries::by_fantasy_team(state.db.reader(), league_id).await?;
 
     Ok(teams

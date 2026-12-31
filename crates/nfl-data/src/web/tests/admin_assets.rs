@@ -6,7 +6,8 @@ use axum::{
     routing::get,
 };
 use axum_test::TestServer;
-use nfl_data::{NflData, NflDataConfig, Season, admin_router};
+use nfl_data::{NflData, NflDataConfig, admin_router};
+use nfl_model::Season;
 use tempfile::TempDir;
 
 async fn nfl(dir: &TempDir) -> Arc<NflData> {

@@ -1,6 +1,5 @@
 use crate::leagues::model::League;
 use sqlx::Sqlite;
-use time::PrimitiveDateTime;
 
 pub async fn first<'e, E>(ex: E) -> Result<Option<League>, sqlx::Error>
 where
@@ -9,9 +8,7 @@ where
     sqlx::query_as!(
         League,
         r#"SELECT id AS "id!: i64",
-                  name AS "name!: String",
-                  created_at AS "created_at!: PrimitiveDateTime",
-                  updated_at AS "updated_at!: PrimitiveDateTime"
+                  name AS "name!: String"
            FROM leagues
            ORDER BY id
            LIMIT 1"#,
@@ -27,9 +24,7 @@ where
     sqlx::query_as!(
         League,
         r#"SELECT id AS "id!: i64",
-                  name AS "name!: String",
-                  created_at AS "created_at!: PrimitiveDateTime",
-                  updated_at AS "updated_at!: PrimitiveDateTime"
+                  name AS "name!: String"
            FROM leagues
            WHERE id = ?1"#,
         id,
@@ -47,9 +42,7 @@ where
     sqlx::query_as!(
         League,
         r#"SELECT l.id AS "id!: i64",
-                  l.name AS "name!: String",
-                  l.created_at AS "created_at!: PrimitiveDateTime",
-                  l.updated_at AS "updated_at!: PrimitiveDateTime"
+                  l.name AS "name!: String"
            FROM leagues l
            JOIN fantasy_teams ft ON ft.league_id = l.id
            WHERE ft.user_id = ?1
@@ -68,9 +61,7 @@ where
         League,
         r#"INSERT INTO leagues (name) VALUES (?1)
            RETURNING id AS "id!: i64",
-                     name AS "name!: String",
-                     created_at AS "created_at!: PrimitiveDateTime",
-                     updated_at AS "updated_at!: PrimitiveDateTime""#,
+                     name AS "name!: String""#,
         name,
     )
     .fetch_one(ex)

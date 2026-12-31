@@ -1,8 +1,8 @@
 use serde::Deserialize;
 
-use crate::error::NflDataError;
+use crate::error::NflverseDataError;
 use crate::ingest::{optional_espn_id, parse_csv};
-use crate::model::{Player, TeamAbbr};
+use nfl_model::{Player, TeamAbbr};
 
 /// nflverse players.csv columns (subset we map).
 #[derive(Debug, Deserialize)]
@@ -17,7 +17,7 @@ struct RawPlayer {
     headshot: Option<String>,
 }
 
-pub(crate) fn parse(asset: &str, bytes: &[u8]) -> Result<Vec<Player>, NflDataError> {
+pub(crate) fn parse(asset: &str, bytes: &[u8]) -> Result<Vec<Player>, NflverseDataError> {
     parse_csv(asset, bytes, |raw: RawPlayer| {
         // gsis_id keys this dataset and joins it to rosters/stats; verified
         // always present upstream — treat absence as malformed, not skippable.

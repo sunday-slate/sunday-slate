@@ -2,9 +2,11 @@ use crate::salaried_players::{SalariedPlayer, ScoredStats, WeeklyStats};
 use crate::slates::{self, Slate, SlateId};
 use crate::store::player_link;
 use crate::{NflData, NflDataError, PlayerIdentity, scoring};
-use crate::{PlayerWeekStats, TeamWeekStats};
 use fanduel_data::{Matchup, SalariedPlayer as FdSalariedPlayer};
-use nfl_model::{DfsPosition, DfsPositionSlotType, Game, NflPlayerId, SeasonWeek, TeamAbbr};
+use nfl_model::{
+    DfsPosition, DfsPositionSlotType, Game, NflPlayerId, PlayerWeekStats, SeasonWeek, TeamAbbr,
+    TeamWeekStats,
+};
 use std::collections::{HashMap, HashSet};
 use std::iter;
 use std::sync::Arc;
@@ -342,7 +344,7 @@ mod tests {
 
     use super::*;
     use crate::test::factories::{buf_player_stats, game_at, player_stats, team_stats};
-    use crate::{Season, Week};
+    use nfl_model::{Season, Week};
 
     #[test]
     fn stats_are_available_once_both_teams_have_rows_from_the_slates_game() {

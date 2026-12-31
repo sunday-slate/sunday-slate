@@ -1,8 +1,8 @@
-use nfl_data::TeamAbbr;
 use nfl_data::slates::SlateId;
+use nfl_model::{NflPlayerId, PlayerOrDefenseId, TeamAbbr};
 use strum::IntoEnumIterator;
 
-use crate::entries::{NflPlayerId, PlayerOrDefenseId, RosterSlot};
+use crate::entries::RosterSlot;
 use crate::fantasy_teams::FantasyTeamId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, sqlx::Type)]

@@ -45,14 +45,6 @@ impl<P, R> Progress<P, R> {
             f(progress);
         }
     }
-
-    /// Build a `Progress` handle bound to `runner` outside of `try_start`,
-    /// for tests that need to drive `fetch_missing_with` directly against a
-    /// runner already placed in `Running`.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn for_test(runner: Arc<Runner<P, R>>) -> Self {
-        Self { runner }
-    }
 }
 
 impl<P, R> Default for Runner<P, R> {
@@ -117,19 +109,6 @@ impl<P: Clone + Send + 'static, R: Clone + Send + 'static> Runner<P, R> {
     pub fn snapshot(&self) -> RunnerState<P, R> {
         self.lock().clone()
     }
-
-    /// Poll until the runner is `Idle` and return its last run. Panics after
-    /// two seconds.
-    #[cfg(any(test, feature = "test-support"))]
-    pub async fn wait_idle(&self) -> Option<LastRun<R>> {
-        for _ in 0..400 {
-            if let RunnerState::Idle { last } = self.snapshot() {
-                return last;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-        panic!("runner did not go idle");
-    }
 }
 
 /// Resets the runner to `Idle` when the job ends, whether it returned or
@@ -161,6 +140,22 @@ mod tests {
 
     use super::*;
 
+    /// Poll until the runner is `Idle` and return its last run. Panics after
+    /// two seconds.
+    async fn wait_idle<P, R>(runner: &Runner<P, R>) -> Option<LastRun<R>>
+    where
+        P: Clone + Send + 'static,
+        R: Clone + Send + 'static,
+    {
+        for _ in 0..400 {
+            if let RunnerState::Idle { last } = runner.snapshot() {
+                return last;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("runner did not go idle");
+    }
+
     #[tokio::test]
     async fn second_start_is_refused_while_running() {
         let runner: Arc<Runner<u32, u32>> = Arc::new(Runner::new());
@@ -172,7 +167,7 @@ mod tests {
         assert!(!runner.try_start(0, |_| async { Ok(2) }));
         assert!(runner.is_running());
         tx.send(()).unwrap();
-        let last = runner.wait_idle().await.expect("last run");
+        let last = wait_idle(&runner).await.expect("last run");
         assert_eq!(last.outcome, Ok(1));
     }
 
@@ -196,14 +191,14 @@ mod tests {
             RunnerState::Running { progress: 7, .. }
         ));
         tx.send(()).unwrap();
-        runner.wait_idle().await;
+        wait_idle(&runner).await;
     }
 
     #[tokio::test]
     async fn error_outcome_is_kept() {
         let runner: Arc<Runner<(), ()>> = Arc::new(Runner::new());
         runner.try_start((), |_| async { Err("boom".to_string()) });
-        let last = runner.wait_idle().await.expect("last run");
+        let last = wait_idle(&runner).await.expect("last run");
         assert_eq!(last.outcome, Err("boom".to_string()));
     }
 
@@ -211,7 +206,7 @@ mod tests {
     async fn panic_leaves_idle_with_interrupted_message() {
         let runner: Arc<Runner<(), ()>> = Arc::new(Runner::new());
         runner.try_start((), |_| async { panic!("job died") });
-        let last = runner.wait_idle().await.expect("last run");
+        let last = wait_idle(&runner).await.expect("last run");
         assert_eq!(
             last.outcome,
             Err("interrupted before completion".to_string())

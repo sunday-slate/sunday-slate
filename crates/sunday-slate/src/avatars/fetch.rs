@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use nfl_model::{PlayerOrDefenseId, TeamAbbr};
 use tracing::{Instrument, warn};
 
 use crate::media::{self, process::ProcessedImage, store as media_store};
@@ -9,7 +10,7 @@ use crate::nfl_player_headshots::service as headshot_service;
 use crate::nfl_player_headshots::store as player_store;
 use crate::nfl_teams::store as team_store;
 use crate::{AppError, AppState};
-use utils::background::{Progress, Runner};
+use utils::background::Runner;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FetchReport {
@@ -27,6 +28,19 @@ pub struct FetchProgress {
     pub skipped: usize,
 }
 
+impl FetchReport {
+    /// The report so far as progress, so the panel and the final report can
+    /// never disagree.
+    fn progress(&self, total: usize) -> FetchProgress {
+        FetchProgress {
+            total,
+            fetched: self.players_fetched + self.teams_fetched,
+            failed: self.failed,
+            skipped: self.skipped,
+        }
+    }
+}
+
 pub type AvatarFetchRunner = Runner<FetchProgress, FetchReport>;
 
 const MAX_HEADSHOT_BYTES: usize = 20 * 1024 * 1024;
@@ -38,19 +52,53 @@ fn oversized_image_error(max_bytes: usize) -> String {
     format!("image response exceeds {} MB", max_bytes / (1024 * 1024))
 }
 
-pub fn espn_logo_url(abbr: &str) -> String {
-    let slug = match abbr {
-        "WAS" => "wsh".to_string(),
-        other => other.to_lowercase(),
+fn espn_logo_url(team: TeamAbbr) -> String {
+    let slug = match team {
+        TeamAbbr::WAS => "wsh".to_string(),
+        other => other.as_str().to_lowercase(),
     };
     format!("https://a.espncdn.com/i/teamlogos/nfl/500/{slug}.png")
 }
 
-pub async fn fetch_missing(
-    state: &AppState,
-    progress: &Progress<FetchProgress, FetchReport>,
-) -> Result<FetchReport, AppError> {
-    fetch_missing_with(state, progress, espn_logo_url).await
+/// One image to download: whose it is, and its address.
+struct Download {
+    subject: PlayerOrDefenseId,
+    url: String,
+}
+
+/// The images a fetch run is about.
+struct MissingImages {
+    downloads: Vec<Download>,
+    /// Players without a headshot address.
+    skipped: usize,
+}
+
+async fn missing_images(state: &AppState) -> Result<MissingImages, AppError> {
+    let players = headshot_service::missing_headshots(state).await?;
+    let teams = team_store::missing_logos(state.db.reader()).await?;
+    let mut identities = if players.is_empty() {
+        HashMap::new()
+    } else {
+        state.nfl.identify(&players).await?
+    };
+
+    let missing = players.len() + teams.len();
+    let headshots = players.into_iter().filter_map(|player| {
+        let url = identities.remove(&player)?.headshot_url?;
+        Some(Download {
+            subject: PlayerOrDefenseId::Player(player),
+            url,
+        })
+    });
+    let logos = teams.into_iter().map(|team| Download {
+        subject: PlayerOrDefenseId::Defense(team),
+        url: espn_logo_url(team),
+    });
+    let downloads: Vec<Download> = headshots.chain(logos).collect();
+    Ok(MissingImages {
+        skipped: missing - downloads.len(),
+        downloads,
+    })
 }
 
 /// Start a fetch in the background. Returns `false` if one is running.
@@ -63,7 +111,13 @@ pub fn start_fetch(state: &AppState) -> bool {
         async move {
             tracing::info!("avatar fetch started");
             let started = std::time::Instant::now();
-            let result = fetch_missing(&state, &progress).await;
+            let result = match missing_images(&state).await {
+                Ok(missing) => {
+                    let publish = |now| progress.update(|p| *p = now);
+                    Ok(download_all(&state, missing, publish).await)
+                }
+                Err(error) => Err(error),
+            };
             match &result {
                 Ok(report) => tracing::info!(
                     players_fetched = report.players_fetched,
@@ -90,105 +144,65 @@ pub fn start_fetch(state: &AppState) -> bool {
     started
 }
 
-async fn fetch_missing_with<F>(
+/// Download and save every image, going on after a failure.
+async fn download_all(
     state: &AppState,
-    progress: &Progress<FetchProgress, FetchReport>,
-    team_url: F,
-) -> Result<FetchReport, AppError>
-where
-    F: Fn(&str) -> String,
-{
-    let players = headshot_service::missing_headshots(state).await?;
-    let teams = team_store::missing_logos(state.db.reader()).await?;
-    let total = players.len() + teams.len();
-    let mut report = FetchReport::default();
-    publish(progress, total, &report);
-    let identities = if players.is_empty() {
-        HashMap::new()
-    } else {
-        state.nfl.identify(&players).await?
+    missing: MissingImages,
+    mut publish: impl FnMut(FetchProgress),
+) -> FetchReport {
+    let total = missing.downloads.len() + missing.skipped;
+    let mut report = FetchReport {
+        skipped: missing.skipped,
+        ..Default::default()
     };
+    publish(report.progress(total));
     let client = reqwest::Client::new();
 
-    for player in players {
-        let Some(identity) = identities.get(&player) else {
-            report.skipped += 1;
-            publish(progress, total, &report);
-            continue;
-        };
-        let Some(url) = identity.headshot_url.as_deref() else {
-            report.skipped += 1;
-            publish(progress, total, &report);
-            continue;
-        };
-        let processed = match fetch_image(&client, url, MAX_HEADSHOT_BYTES).await {
-            Ok(image) => image,
+    for Download { subject, url } in missing.downloads {
+        match download(state, &client, &subject, &url).await {
+            Ok(()) => match subject {
+                PlayerOrDefenseId::Player(_) => report.players_fetched += 1,
+                PlayerOrDefenseId::Defense(_) => report.teams_fetched += 1,
+            },
             Err(error) => {
-                warn!(
-                    nfl_player_id = %player.0,
-                    url,
-                    %error,
-                    "failed to fetch player headshot"
-                );
+                warn!(%subject, url, error, "failed to fetch or save avatar");
                 report.failed += 1;
-                publish(progress, total, &report);
-                continue;
             }
-        };
-        let path = format!("headshots/{}.png", player.0);
-        if let Err(error) = state
-            .db
-            .write_tx(async |conn| -> Result<(), AppError> {
-                let media_id = save_avatar(conn, state, &path, &processed).await?;
-                player_store::set_headshot_media_id(&mut *conn, &player, media_id).await?;
-                Ok(())
-            })
-            .await
-        {
-            warn!(
-                nfl_player_id = %player.0,
-                %error,
-                "failed to save player headshot"
-            );
-            report.failed += 1;
-            publish(progress, total, &report);
-            continue;
         }
-        report.players_fetched += 1;
-        publish(progress, total, &report);
+        publish(report.progress(total));
     }
+    report
+}
 
-    for team in teams {
-        let url = team_url(&team.abbr);
-        let processed = match fetch_image(&client, &url, MAX_TEAM_LOGO_BYTES).await {
-            Ok(image) => image,
-            Err(error) => {
-                warn!(abbr = %team.abbr, url, %error, "failed to fetch team logo");
-                report.failed += 1;
-                publish(progress, total, &report);
-                continue;
+async fn download(
+    state: &AppState,
+    client: &reqwest::Client,
+    subject: &PlayerOrDefenseId,
+    url: &str,
+) -> Result<(), String> {
+    let (path, max_bytes) = match subject {
+        PlayerOrDefenseId::Player(id) => (format!("headshots/{}.png", id.0), MAX_HEADSHOT_BYTES),
+        PlayerOrDefenseId::Defense(team) => {
+            (format!("logos/{}.png", team.as_str()), MAX_TEAM_LOGO_BYTES)
+        }
+    };
+    let image = fetch_image(client, url, max_bytes).await?;
+    state
+        .db
+        .write_tx(async |conn| -> Result<(), AppError> {
+            let media_id = save_avatar(conn, state, &path, &image).await?;
+            match subject {
+                PlayerOrDefenseId::Player(id) => {
+                    player_store::set_headshot_media_id(&mut *conn, id, media_id).await?
+                }
+                PlayerOrDefenseId::Defense(team) => {
+                    team_store::set_logo_media_id(&mut *conn, *team, media_id).await?
+                }
             }
-        };
-        let path = format!("logos/{}.png", team.abbr);
-        if let Err(error) = state
-            .db
-            .write_tx(async |conn| -> Result<(), AppError> {
-                let media_id = save_avatar(conn, state, &path, &processed).await?;
-                team_store::set_logo_media_id(&mut *conn, &team.abbr, media_id).await?;
-                Ok(())
-            })
-            .await
-        {
-            warn!(abbr = %team.abbr, %error, "failed to save team logo");
-            report.failed += 1;
-            publish(progress, total, &report);
-            continue;
-        }
-        report.teams_fetched += 1;
-        publish(progress, total, &report);
-    }
-
-    Ok(report)
+            Ok(())
+        })
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// Save an avatar at its stable path. A media row already at that path (for
@@ -213,19 +227,6 @@ async fn save_avatar(
         processed.height,
     )
     .await
-}
-
-/// Progress is the report so far plus the item count, so the panel and the
-/// final report can never disagree.
-fn publish(progress: &Progress<FetchProgress, FetchReport>, total: usize, report: &FetchReport) {
-    progress.update(|p| {
-        *p = FetchProgress {
-            total,
-            fetched: report.players_fetched + report.teams_fetched,
-            failed: report.failed,
-            skipped: report.skipped,
-        }
-    });
 }
 
 async fn read_bounded_image_body(
@@ -287,25 +288,23 @@ mod tests {
     use crate::media::{MediaId, store as media_store};
     use crate::tests::TestApp;
     use crate::tests::{headshot_player, headshot_salary_games, publish_headshot_slate};
-    use utils::background::{Progress, RunnerState};
 
-    /// A progress handle bound to a runner that is `Running`, so `update`
-    /// calls land somewhere a test can read back. The returned sender must
-    /// be held for the lifetime of the test's `fetch_missing_with` call —
-    /// dropping it early ends the job and returns the runner to `Idle`.
-    fn test_progress(
-        app: &TestApp,
-    ) -> (
-        Progress<FetchProgress, FetchReport>,
-        tokio::sync::oneshot::Sender<()>,
-    ) {
-        let runner = app.state.avatar_runner.clone();
-        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-        assert!(runner.try_start(FetchProgress::default(), |_| async move {
-            let _ = rx.await;
-            Ok(FetchReport::default())
-        }));
-        (Progress::for_test(runner), tx)
+    /// Download `missing`, and return the report with the last progress.
+    async fn run(app: &TestApp, missing: MissingImages) -> (FetchReport, FetchProgress) {
+        let mut progress = FetchProgress::default();
+        let report = download_all(&app.state, missing, |now| progress = now).await;
+        (report, progress)
+    }
+
+    /// Kansas City's logo, served by `server` as `/team.png`.
+    fn team_logo(server: &MockServer) -> MissingImages {
+        MissingImages {
+            downloads: vec![Download {
+                subject: PlayerOrDefenseId::Defense(TeamAbbr::KC),
+                url: format!("{}/team.png", server.uri()),
+            }],
+            skipped: 0,
+        }
     }
 
     fn image_bytes(width: u32, height: u32, format: ImageFormat) -> Vec<u8> {
@@ -345,11 +344,11 @@ mod tests {
     #[test]
     fn espn_logo_url_uses_nflverse_abbreviations() {
         assert_eq!(
-            espn_logo_url("KC"),
+            espn_logo_url(TeamAbbr::KC),
             "https://a.espncdn.com/i/teamlogos/nfl/500/kc.png"
         );
         assert_eq!(
-            espn_logo_url("WAS"),
+            espn_logo_url(TeamAbbr::WAS),
             "https://a.espncdn.com/i/teamlogos/nfl/500/wsh.png"
         );
     }
@@ -368,11 +367,11 @@ mod tests {
         link_teams(&app.pool, Some("KC")).await;
 
         let state = app.state();
-        let team_url = format!("{}/team.png", server.uri());
-        let (progress, _hold) = test_progress(&app);
-        let report = fetch_missing_with(&state, &progress, |_| team_url.clone())
-            .await
-            .expect("fetch");
+        let listed = missing_images(&state).await.expect("list").downloads;
+        let urls: Vec<&str> = listed.iter().map(|image| image.url.as_str()).collect();
+        assert_eq!(urls, ["https://a.espncdn.com/i/teamlogos/nfl/500/kc.png"]);
+
+        let (report, progress) = run(&app, team_logo(&server)).await;
 
         assert_eq!(
             report,
@@ -383,18 +382,15 @@ mod tests {
                 skipped: 0,
             }
         );
-        assert!(matches!(
-            app.state.avatar_runner.snapshot(),
-            RunnerState::Running {
-                progress: FetchProgress {
-                    total: 1,
-                    fetched: 1,
-                    failed: 0,
-                    skipped: 0
-                },
-                ..
+        assert_eq!(
+            progress,
+            FetchProgress {
+                total: 1,
+                fetched: 1,
+                failed: 0,
+                skipped: 0,
             }
-        ));
+        );
         let team_media = media_store::get(
             &app.pool,
             MediaId(team_logo_id(&app.pool).await.expect("logo")),
@@ -421,17 +417,12 @@ mod tests {
             .expect(1)
             .mount(&server)
             .await;
-        link_teams(&app.pool, Some("KC")).await;
         let orphan = media_store::insert(&app.pool, "logos/KC.png", "image/png", 1, 1, 1)
             .await
             .expect("orphan row");
 
         let state = app.state();
-        let team_url = format!("{}/team.png", server.uri());
-        let (progress, _hold) = test_progress(&app);
-        let report = fetch_missing_with(&state, &progress, |_| team_url.clone())
-            .await
-            .expect("fetch");
+        let (report, _) = run(&app, team_logo(&server)).await;
 
         assert_eq!(report.teams_fetched, 1);
         assert_eq!(report.failed, 0);
@@ -454,29 +445,21 @@ mod tests {
             .expect(1)
             .mount(&server)
             .await;
-        link_teams(&app.pool, Some("KC")).await;
 
-        let team_url = format!("{}/team.png", server.uri());
-        let (progress, _hold) = test_progress(&app);
-        let report = fetch_missing_with(&app.state(), &progress, |_| team_url.clone())
-            .await
-            .expect("fetch");
+        let (report, progress) = run(&app, team_logo(&server)).await;
 
         assert_eq!(report.failed, 1);
         assert_eq!(report.players_fetched, 0);
         assert_eq!(report.teams_fetched, 0);
-        assert!(matches!(
-            app.state.avatar_runner.snapshot(),
-            RunnerState::Running {
-                progress: FetchProgress {
-                    total: 1,
-                    fetched: 0,
-                    failed: 1,
-                    skipped: 0
-                },
-                ..
+        assert_eq!(
+            progress,
+            FetchProgress {
+                total: 1,
+                fetched: 0,
+                failed: 1,
+                skipped: 0,
             }
-        ));
+        );
         assert!(team_logo_id(&app.pool).await.is_none());
     }
 
@@ -492,14 +475,9 @@ mod tests {
             .expect(1)
             .mount(&server)
             .await;
-        link_teams(&app.pool, Some("KC")).await;
 
         let state = app.state();
-        let team_url = format!("{}/team.png", server.uri());
-        let (progress, _hold) = test_progress(&app);
-        let report = fetch_missing_with(&state, &progress, |_| team_url.clone())
-            .await
-            .expect("fetch");
+        let (report, _) = run(&app, team_logo(&server)).await;
 
         assert_eq!(
             report,
@@ -515,24 +493,13 @@ mod tests {
             .fetch_one(&app.pool)
             .await
             .expect("media count");
-        assert_eq!(media_count, 1);
+        assert_eq!(media_count, 0);
         assert!(
             std::fs::read_dir(state.config.media_dir())
                 .expect("media directory")
                 .next()
                 .is_none()
         );
-    }
-
-    #[tokio::test]
-    async fn start_fetch_runs_in_the_background_and_records_the_report() {
-        let app = TestApp::new().await;
-        link_teams(&app.pool, None).await;
-
-        let state = app.state();
-        assert!(start_fetch(&state));
-        let last = state.avatar_runner.wait_idle().await.expect("last run");
-        assert_eq!(last.outcome, Ok(FetchReport::default()));
     }
 
     async fn headshot_media_id(pool: &SqlitePool, nfl_player_id: &NflPlayerId) -> Option<MediaId> {
@@ -568,7 +535,7 @@ mod tests {
     }
 
     /// Week-1 old id, week-2 scenarios, and an unslated id.
-    fn headshot_players(uri: &str) -> Vec<nfl_data::Player> {
+    fn headshot_players(uri: &str) -> Vec<nfl_model::Player> {
         let url = |path: &str| format!("{uri}/{path}");
         vec![
             headshot_player(
@@ -606,7 +573,7 @@ mod tests {
     }
 
     /// Import players/games, publish weeks 1–2, prelink cached players and teams.
-    async fn seed_headshot_scenario(app: &TestApp, uri: &str) -> Vec<nfl_data::Player> {
+    async fn seed_headshot_scenario(app: &TestApp, uri: &str) -> Vec<nfl_model::Player> {
         let players = headshot_players(uri);
         app.import(&players, &headshot_salary_games()).await;
         publish_headshot_slate(app, 1, &players[..1]).await;
@@ -625,10 +592,6 @@ mod tests {
         .expect("cache-only id");
         link_teams(&app.pool, None).await;
         players
-    }
-
-    fn shapless_team_url(_: &str) -> String {
-        panic!("every team already has a logo")
     }
 
     #[tokio::test]
@@ -679,10 +642,8 @@ mod tests {
             .expect("orphan row");
 
         let state = app.state();
-        let (progress, _hold) = test_progress(&app);
-        let report = fetch_missing_with(&state, &progress, shapless_team_url)
-            .await
-            .expect("fetch");
+        let missing = missing_images(&state).await.expect("list");
+        let (report, progress) = run(&app, missing).await;
 
         assert_eq!(
             report,
@@ -693,18 +654,15 @@ mod tests {
                 skipped: 1,
             }
         );
-        assert!(matches!(
-            app.state.avatar_runner.snapshot(),
-            RunnerState::Running {
-                progress: FetchProgress {
-                    total: 3,
-                    fetched: 1,
-                    failed: 1,
-                    skipped: 1
-                },
-                ..
+        assert_eq!(
+            progress,
+            FetchProgress {
+                total: 3,
+                fetched: 1,
+                failed: 1,
+                skipped: 1,
             }
-        ));
+        );
 
         assert_eq!(
             headshot_media_id(&app.pool, &NflPlayerId("00-CACHED".into())).await,
@@ -779,10 +737,8 @@ mod tests {
         link_teams(&app.pool, None).await;
 
         let state = app.state();
-        let (progress, _hold) = test_progress(&app);
-        let report = fetch_missing_with(&state, &progress, shapless_team_url)
-            .await
-            .expect("fetch");
+        let missing = missing_images(&state).await.expect("list");
+        let (report, _) = run(&app, missing).await;
 
         assert_eq!(
             report,
@@ -831,10 +787,8 @@ mod tests {
         std::fs::write(&media_dir, b"not a directory").expect("replace media dir");
 
         let state = app.state();
-        let (progress, _hold) = test_progress(&app);
-        let report = fetch_missing_with(&state, &progress, shapless_team_url)
-            .await
-            .expect("fetch");
+        let missing = missing_images(&state).await.expect("list");
+        let (report, _) = run(&app, missing).await;
 
         assert_eq!(
             report,

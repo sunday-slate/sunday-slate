@@ -71,7 +71,7 @@ pub async fn players(
 
 pub(super) async fn unmatched_salary(
     state: &AdminState,
-    season_week: &crate::SeasonWeek,
+    season_week: &nfl_model::SeasonWeek,
     fd_player_id: u32,
 ) -> Result<fanduel_data::SalariedPlayer, SalaryAdminError> {
     let overview = salary_imports::salary_week_overview(state, *season_week).await?;

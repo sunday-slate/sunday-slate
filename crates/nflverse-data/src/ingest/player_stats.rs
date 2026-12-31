@@ -1,8 +1,8 @@
 use serde::Deserialize;
 
-use crate::error::NflDataError;
+use crate::error::NflverseDataError;
 use crate::ingest::{count, parse_csv, parse_season_type, yards};
-use crate::model::{PlayerWeekStats, Season, SeasonType, SeasonWeek, TeamAbbr, Week};
+use nfl_model::{PlayerWeekStats, Season, SeasonType, SeasonWeek, TeamAbbr, Week};
 
 /// nflverse stats_player_week_{season}.csv columns (subset we map). Counting
 /// stats are Option<f64>: upstream writes NA as an empty cell, meaning 0.
@@ -35,7 +35,7 @@ struct RawPlayerWeek {
     fumble_recovery_tds: Option<f64>,
 }
 
-pub(crate) fn parse(asset: &str, bytes: &[u8]) -> Result<Vec<PlayerWeekStats>, NflDataError> {
+pub(crate) fn parse(asset: &str, bytes: &[u8]) -> Result<Vec<PlayerWeekStats>, NflverseDataError> {
     parse_csv(asset, bytes, |raw: RawPlayerWeek| {
         let season_week = SeasonWeek::new(Season(raw.season), Week(raw.week))
             .ok_or_else(|| format!("invalid absolute week {}", raw.week))?;
@@ -176,7 +176,7 @@ passing_2pt_conversions,rushing_2pt_conversions,receiving_2pt_conversions\n\
             )
             .unwrap_err();
             assert!(
-                matches!(err, NflDataError::Parse { .. }),
+                matches!(err, NflverseDataError::Parse { .. }),
                 "expected a row parse error, got {err:?}"
             );
             assert!(err.to_string().contains("row 2"), "{err}");
@@ -192,7 +192,7 @@ passing_2pt_conversions,rushing_2pt_conversions,receiving_2pt_conversions\n\
             )
             .unwrap_err();
             assert!(
-                matches!(err, NflDataError::Parse { .. }),
+                matches!(err, NflverseDataError::Parse { .. }),
                 "expected a row parse error, got {err:?}"
             );
             assert!(err.to_string().contains("row 2"), "{err}");

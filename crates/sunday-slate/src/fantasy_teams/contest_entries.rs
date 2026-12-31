@@ -3,7 +3,7 @@
 
 use nfl_data::slates::{Slate, SlateId};
 
-use crate::scoring::format_points;
+use crate::format::format_points;
 use crate::standings::standings::{COUNTING_SCORES, by_points_desc, top_n_sum_sorted};
 
 /// One scored contest on the team detail page.
@@ -77,9 +77,9 @@ mod tests {
     fn contest(id: i64, name: &str) -> Slate {
         Slate {
             id: SlateId(id),
-            season_week: nfl_data::SeasonWeek {
-                season: nfl_data::Season(2026),
-                week: nfl_data::Week(1),
+            season_week: nfl_model::SeasonWeek {
+                season: nfl_model::Season(2026),
+                week: nfl_model::Week(1),
             },
             name: name.to_string(),
             kickoff: None,

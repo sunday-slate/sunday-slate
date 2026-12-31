@@ -28,8 +28,8 @@ impl Slate {
         let Some(kickoff) = self.kickoff else {
             return SlateStatus::Upcoming;
         };
-        let kickoff = crate::to_eastern(kickoff);
-        let now = crate::to_eastern(now);
+        let kickoff = nfl_model::to_eastern(kickoff);
+        let now = nfl_model::to_eastern(now);
         if (now.date() - kickoff.date()).whole_days() > i64::from(self.multiday) {
             SlateStatus::Finished
         } else if now >= kickoff {
@@ -85,7 +85,7 @@ pub(crate) struct SlateProposal {
 pub(crate) fn spans_multiple_days(kickoffs: impl IntoIterator<Item = OffsetDateTime>) -> bool {
     let mut dates = kickoffs
         .into_iter()
-        .map(|kickoff| crate::to_eastern(kickoff).date());
+        .map(|kickoff| nfl_model::to_eastern(kickoff).date());
     let Some(first) = dates.next() else {
         return false;
     };
@@ -97,7 +97,7 @@ mod tests {
     use time::macros::datetime;
 
     use super::{Slate, SlateId, SlateStatus};
-    use crate::{Season, SeasonWeek, Week};
+    use nfl_model::{Season, SeasonWeek, Week};
 
     fn slate(kickoff: Option<time::OffsetDateTime>, multiday: bool) -> Slate {
         Slate {

@@ -1,46 +1,19 @@
-//! Contest views over the published NFL snapshot, plus pure contest-list
-//! assembly.
+//! What the contest list and a contest's page show.
 
-use crate::entries::Lineup;
-#[cfg(test)]
-use crate::tests as test_support;
-use nfl_data::{ScoreStatus, SeasonWeek, SlateScores, Snapshot};
-use std::cmp::Ordering;
+use nfl_data::{ScoreStatus, SlateScores};
+use nfl_model::{Game, SeasonWeek};
 use std::cmp::Reverse;
 use std::collections::HashSet;
-use std::sync::Arc;
-use time::{Date, format_description::BorrowedFormatItem};
 
-use nfl_data::Game;
 use nfl_data::slates::{Slate, SlateId, SlateStatus};
 use time::OffsetDateTime;
 
-use crate::entries::store as entries_store;
-use crate::entries::{ContestEntry, EntryId};
-use crate::fantasy_teams::store as fantasy_teams_store;
+use crate::contests::ranking::{ContestEntrant, winners};
+use crate::entries::EntryId;
 use crate::fantasy_teams::{self, FantasyTeamId, LeagueTeam};
-use crate::live::{self, Coverage, LineupScore};
-use crate::scoring;
-use crate::standings::standings::{self, ScoredFantasyTeam};
-use crate::{AppError, AppState};
-
-pub struct OfficialResults {
-    pub snapshot: Arc<Snapshot>,
-    pub slates: HashSet<SlateId>,
-}
-
-pub async fn official_contest_weeks(
-    state: &AppState,
-    now: OffsetDateTime,
-) -> Result<OfficialResults, AppError> {
-    let snapshot = state.nfl.snapshot();
-    let slates = snapshot
-        .slates()
-        .filter(|slate| snapshot.score_status(&slate.id, now) == ScoreStatus::Official)
-        .map(|slate| slate.id)
-        .collect();
-    Ok(OfficialResults { snapshot, slates })
-}
+use crate::format::{format_dates, format_kickoff, format_points, time_until};
+use crate::live::{self, Coverage};
+use crate::standings::standings::ScoredFantasyTeam;
 
 pub fn listed_contests<'a>(
     contests: impl Iterator<Item = &'a Slate>,
@@ -62,7 +35,7 @@ pub struct WinnerRow {
 
 impl WinnerRow {
     pub fn points_str(&self) -> String {
-        scoring::format_points(self.points)
+        format_points(self.points)
     }
 }
 
@@ -78,7 +51,7 @@ impl Kickoff {
     /// this correct for inputs with any stored offset.
     fn new(kickoff: OffsetDateTime) -> Self {
         use time::macros::format_description;
-        let k = nfl_data::to_eastern(kickoff);
+        let k = nfl_model::to_eastern(kickoff);
         let time = k
             .format(format_description!(
                 "[hour repr:12 padding:none]:[minute][period case:lower]"
@@ -107,38 +80,9 @@ pub struct ContestRow {
     pub pending_official: bool,
 }
 impl ContestRow {
-    pub fn is_live(&self) -> bool {
-        self.state == SlateStatus::Live
-    }
-
     pub fn is_finished(&self) -> bool {
         self.state == SlateStatus::Finished
     }
-}
-
-/// The winners of a finished contest: every entered team tied at the top
-/// score. Empty when no entry scored above zero, which also covers a contest
-/// with no entries at all.
-fn winners(contest: SlateId, teams: &[ScoredFantasyTeam]) -> Vec<WinnerRow> {
-    let scored: Vec<(&ScoredFantasyTeam, f64)> = teams
-        .iter()
-        .filter_map(|t| {
-            let (_, points) = t.scores.iter().find(|(cid, _)| *cid == contest)?;
-            Some((t, *points))
-        })
-        .collect();
-    let Some(top) = scoring::winning_score(scored.iter().map(|(_, p)| *p)) else {
-        return Vec::new();
-    };
-    scored
-        .iter()
-        .filter(|(_, p)| scoring::ties(*p, top))
-        .map(|(t, p)| WinnerRow {
-            name: t.name.clone(),
-            owner_name: t.owner_name.clone(),
-            points: *p,
-        })
-        .collect()
 }
 
 /// Fold contests and scored fantasy teams into display rows, newest first.
@@ -152,7 +96,7 @@ pub fn contest_list(
         .iter()
         .map(|slate| {
             let state = slate.status(now);
-            let first = slate.kickoff.map(nfl_data::to_eastern);
+            let first = slate.kickoff.map(nfl_model::to_eastern);
             let dates = first.map_or_else(String::new, |first| {
                 let day = first.date();
                 let last = if slate.multiday {
@@ -190,29 +134,11 @@ pub fn contest_list(
     dated.into_iter().map(|(_, row)| row).collect()
 }
 
-/// "Sep 7" for one day, "Jan 10–11" within a month, "Nov 30 – Dec 1" across.
-fn format_dates(first: Date, last: Date) -> String {
-    use time::macros::format_description;
-    let month_day = format_description!("[month repr:short] [day padding:none]");
-    let day = format_description!("[day padding:none]");
-    // Both descriptions ask only for components a `Date` carries, so
-    // formatting cannot fail.
-    let fmt =
-        |d: Date, desc: &[BorrowedFormatItem<'_>]| d.format(desc).expect("date components only");
-    let f = fmt(first, month_day);
-    if first == last {
-        f
-    } else if first.month() == last.month() {
-        format!("{f}–{}", fmt(last, day))
-    } else {
-        format!("{f} – {}", fmt(last, month_day))
-    }
-}
-
 #[cfg(test)]
 mod contest_list_tests {
     use super::*;
-    use nfl_data::{Season, SeasonWeek, Week};
+    use nfl_model::{Season, SeasonWeek, Week};
+    use time::Date;
     use time::macros::{date, datetime};
 
     /// A fixed "now" late enough that every Sept 2025 contest is finished.
@@ -224,7 +150,7 @@ mod contest_list_tests {
     fn kickoff(date: Date) -> OffsetDateTime {
         date.with_hms(13, 0, 0)
             .expect("valid time")
-            .assume_offset(nfl_data::eastern_offset(date))
+            .assume_offset(nfl_model::eastern_offset(date))
     }
 
     fn contest(id: i64, name: &str, kickoff: Option<OffsetDateTime>, multiday: bool) -> Slate {
@@ -295,7 +221,7 @@ mod contest_list_tests {
             &[team("Alpha", &[1], &[(1, 13.0)])],
             datetime!(2025 - 09 - 14 20:00 UTC),
         );
-        assert!(rows[0].is_live());
+        assert_eq!(rows[0].state, SlateStatus::Live);
         assert!(rows[0].winners.is_empty(), "live shows no winner");
         assert!(rows[0].kickoff.is_none());
     }
@@ -316,7 +242,7 @@ mod contest_list_tests {
             )
         };
         let monday = list_at(datetime!(2025-09-16 03:59:59 UTC));
-        assert!(monday[0].is_live());
+        assert_eq!(monday[0].state, SlateStatus::Live);
         assert_eq!(monday[0].dates, "Sep 14–15");
         let tuesday = list_at(datetime!(2025-09-16 04:00 UTC));
         assert!(tuesday[0].is_finished());
@@ -480,16 +406,6 @@ mod contest_list_tests {
     }
 }
 
-/// A league fantasy team entered in one contest. `points` is `Some` when the
-/// contest's NFL week resolves.
-pub struct ContestEntrant {
-    pub id: EntryId,
-    pub name: String,
-    pub owner_name: String,
-    pub logo: Option<String>,
-    pub points: Option<f64>,
-}
-
 /// A rendered contest entry row. Pre-results, `rank` and `points` are `None`
 /// and `winner` is false on every row.
 pub struct EntryRow {
@@ -514,7 +430,7 @@ pub struct EntryRow {
 impl EntryRow {
     /// An entrant as an unranked, unscored row — the shared base for both
     /// list states.
-    fn unscored(e: ContestEntrant) -> EntryRow {
+    pub(super) fn unscored(e: ContestEntrant) -> EntryRow {
         EntryRow {
             id: e.id,
             rank: None,
@@ -537,12 +453,12 @@ impl EntryRow {
 
     /// The points as `"1,247.50"`, or `None` pre-results.
     pub fn points_str(&self) -> Option<String> {
-        self.points.map(scoring::format_points)
+        self.points.map(format_points)
     }
 
     /// The projected final as `"152.10"`, or `None` off the live path.
     pub fn projected_str(&self) -> Option<String> {
-        self.projected.map(scoring::format_points)
+        self.projected.map(format_points)
     }
 
     pub fn projected_tone(&self) -> &'static str {
@@ -550,121 +466,7 @@ impl EntryRow {
     }
 }
 
-pub fn entrants(
-    entries: &[ContestEntry],
-    points: impl Fn(&Lineup) -> Option<f64>,
-) -> Vec<ContestEntrant> {
-    entries
-        .iter()
-        .map(|e| ContestEntrant {
-            id: e.id,
-            name: e.team_name.clone(),
-            owner_name: e.owner_name.clone(),
-            logo: e.logo.as_ref().map(|m| m.url()),
-            points: points(&e.lineup),
-        })
-        .collect()
-}
-
-/// Rank one contest's entrants. Results show only when every entrant scored
-/// and some score beat zero — the gate the contest list applies to its winner
-/// column. Otherwise rows keep case-insensitive name order with no rank,
-/// points, or winner.
-pub fn rank_contest_entries(entrants: Vec<ContestEntrant>) -> Vec<EntryRow> {
-    let all_scored = !entrants.is_empty() && entrants.iter().all(|e| e.points.is_some());
-    let top = all_scored
-        .then(|| scoring::winning_score(entrants.iter().filter_map(|e| e.points)))
-        .flatten();
-
-    let mut rows: Vec<EntryRow> = entrants
-        .into_iter()
-        .map(|e| {
-            let has_score = e.points.is_some();
-            let points = top.and(e.points);
-            let mut row = EntryRow::unscored(e);
-            row.points = points;
-            row.coverage = if has_score {
-                Coverage::Complete
-            } else {
-                Coverage::Unavailable
-            };
-            row
-        })
-        .collect();
-
-    let Some(top) = top else {
-        rows.sort_by_key(|r| r.name.to_lowercase());
-        return rows;
-    };
-
-    // `top` is Some only when every entrant scored, so every row has points.
-    let points = |r: &EntryRow| r.points.expect("resolved: every entrant scored");
-    rows.sort_by(|a, b| {
-        standings::by_points_desc(&points(a), &points(b))
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-    });
-    let ranks = standings::shared_ranks(rows.iter().map(|r| r.points));
-    for (r, rank) in rows.iter_mut().zip(ranks) {
-        r.rank = rank;
-        r.winner = scoring::ties(points(r), top);
-    }
-    rows
-}
-
-/// Rank a contest's entries by their lineup scores. Only official results
-/// crown winners; live totals rank as they stand, partial ones included.
-pub fn rank_entries(
-    entries: &[ContestEntry],
-    snapshot: &Snapshot,
-    slate: SlateId,
-    status: ScoreStatus,
-    now: OffsetDateTime,
-) -> Vec<EntryRow> {
-    let score = |lineup: &Lineup| live::score_lineup(snapshot, slate, lineup, now);
-    if status == ScoreStatus::Live {
-        let scores: Vec<LineupScore> = entries.iter().map(|entry| score(&entry.lineup)).collect();
-        rank_live_entries(entries, &scores)
-    } else {
-        rank_contest_entries(entrants(entries, |lineup| score(lineup).points))
-    }
-}
-
-/// Partial totals participate in numeric ordering but never crown a winner.
-fn rank_live_entries(entries: &[ContestEntry], scores: &[LineupScore]) -> Vec<EntryRow> {
-    let mut rows: Vec<EntryRow> = entries
-        .iter()
-        .zip(scores)
-        .map(|(entry, score)| EntryRow {
-            id: entry.id,
-            rank: None,
-            name: entry.team_name.clone(),
-            owner_name: entry.owner_name.clone(),
-            logo: entry.logo.as_ref().map(|logo| logo.url()),
-            points: score.points,
-            coverage: score.coverage,
-            winner: false,
-            mine: false,
-            projected: score.projected,
-            original_projected: score.original_projected,
-        })
-        .collect();
-    rows.sort_by(|a, b| {
-        match (a.points, b.points) {
-            (Some(a), Some(b)) => standings::by_points_desc(&a, &b),
-            (Some(_), None) => Ordering::Less,
-            (None, Some(_)) => Ordering::Greater,
-            (None, None) => Ordering::Equal,
-        }
-        .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-    });
-    let ranks = standings::shared_ranks(rows.iter().map(|row| row.points));
-    for (row, rank) in rows.iter_mut().zip(ranks) {
-        row.rank = rank;
-    }
-    rows
-}
-
-fn mark_my_entry(rows: &mut [EntryRow], mine: Option<EntryId>) -> Option<usize> {
+pub(super) fn mark_my_entry(rows: &mut [EntryRow], mine: Option<EntryId>) -> Option<usize> {
     let mine = mine?;
     rows.iter_mut().enumerate().find_map(|(index, row)| {
         (row.id == mine).then(|| {
@@ -677,7 +479,10 @@ fn mark_my_entry(rows: &mut [EntryRow], mine: Option<EntryId>) -> Option<usize> 
 /// Entrants as rows in the order given (entry order), never scored: the
 /// pre-kickoff roll call. The viewer's own entry, when given, is pinned first
 /// and marked `mine`, so the page leads with "you're in".
-fn rows_in_entry_order(entrants: Vec<ContestEntrant>, mine: Option<EntryId>) -> Vec<EntryRow> {
+pub(super) fn rows_in_entry_order(
+    entrants: Vec<ContestEntrant>,
+    mine: Option<EntryId>,
+) -> Vec<EntryRow> {
     let mut rows: Vec<EntryRow> = entrants.into_iter().map(EntryRow::unscored).collect();
     if let Some(i) = mark_my_entry(&mut rows, mine)
         && i > 0
@@ -688,31 +493,10 @@ fn rows_in_entry_order(entrants: Vec<ContestEntrant>, mine: Option<EntryId>) -> 
     rows
 }
 
-/// A slate game for display: its id, matchup, and Eastern kickoff.
+/// A slate game for display: its matchup and Eastern kickoff.
 pub struct GameRow {
-    pub id: String,
     pub matchup: String,
     pub kickoff: Option<String>,
-}
-
-/// A day for display: `"Sun, Oct 5"`. Formats in whatever offset `dt` carries,
-/// so callers pass Eastern.
-pub fn format_day(dt: OffsetDateTime) -> String {
-    use time::macros::format_description;
-    let fmt = format_description!("[weekday repr:short], [month repr:short] [day padding:none]");
-    dt.format(fmt).unwrap_or_default()
-}
-
-/// A kickoff for display: `"Sun, Oct 5 · 1:00 PM"`. Formats in whatever offset
-/// `et` carries, so callers pass Eastern.
-pub fn format_kickoff(et: OffsetDateTime) -> String {
-    use time::macros::format_description;
-    let time_fmt = format_description!("[hour repr:12 padding:none]:[minute] [period]");
-    format!(
-        "{} · {}",
-        format_day(et),
-        et.format(time_fmt).unwrap_or_default()
-    )
 }
 
 /// Display rows for a slate, chronological; games with no kickoff sort last.
@@ -724,7 +508,6 @@ pub fn game_rows(games: &[Game]) -> Vec<GameRow> {
             (
                 et,
                 GameRow {
-                    id: g.game_id.clone(),
                     matchup: format!("{} @ {}", g.away_team.as_str(), g.home_team.as_str()),
                     kickoff: et.map(format_kickoff),
                 },
@@ -760,7 +543,7 @@ impl WaitingRow {
 /// The league's teams with no entry in this contest, in the store's name
 /// order. The viewer's own team, when it is one of them, is pinned first and
 /// marked `mine`, so the page leads with "you're not in yet".
-fn waiting_rows(
+pub(super) fn waiting_rows(
     teams: Vec<LeagueTeam>,
     entered: &HashSet<FantasyTeamId>,
     viewer: Option<FantasyTeamId>,
@@ -795,39 +578,13 @@ pub struct Upcoming {
 
 impl Upcoming {
     /// `None` once `contest` has kicked off, and while its kickoff is unknown.
-    fn new(contest: &Slate, now: OffsetDateTime) -> Option<Self> {
+    pub(super) fn new(contest: &Slate, now: OffsetDateTime) -> Option<Self> {
         let kickoff = contest.kickoff.filter(|_| contest.upcoming(now))?;
         Some(Self {
-            kickoff: format!("{} ET", format_kickoff(nfl_data::to_eastern(kickoff))),
+            kickoff: format!("{} ET", format_kickoff(nfl_model::to_eastern(kickoff))),
             countdown: time_until(now, kickoff),
         })
     }
-}
-
-/// How far away `to` is, at the coarsest sensible unit: minutes under an hour,
-/// hours under 36 hours, calendar days thereafter. Calendar-day counts use
-/// Eastern dates. Kickoff is a deadline, so once it arrives the answer stops
-/// counting rather than going negative.
-pub fn time_until(from: OffsetDateTime, to: OffsetDateTime) -> String {
-    let d = to - from;
-    let minutes = d.whole_minutes();
-    if minutes < 1 {
-        return "now".to_string();
-    }
-    let (n, unit) = if minutes < 60 {
-        (minutes, "minute")
-    } else if d.whole_hours() < 36 {
-        (d.whole_hours(), "hour")
-    } else {
-        let from_date = nfl_data::to_eastern(from).date();
-        let to_date = nfl_data::to_eastern(to).date();
-        (
-            i64::from(to_date.to_julian_day() - from_date.to_julian_day()),
-            "day",
-        )
-    };
-    let s = if n == 1 { "" } else { "s" };
-    format!("in {n} {unit}{s}")
 }
 
 /// Everything the contest details page shows.
@@ -889,97 +646,20 @@ pub(super) fn contest_score_meta(
     }
 }
 
-pub async fn details_for_league(
-    state: &AppState,
-    league_id: i64,
-    viewer: Option<FantasyTeamId>,
-    id: SlateId,
-    now: OffsetDateTime,
-) -> Result<Option<ContestDetails>, AppError> {
-    let snapshot = state.nfl.snapshot();
-    let Some(slate) = snapshot.slate(&id) else {
-        return Ok(None);
-    };
-    let name = slate.name.clone();
-    let games = snapshot.games_for_slate(&id);
-
-    let entries = entries_store::by_contest(state.db.reader(), id, league_id).await?;
-
-    let upcoming = slate.upcoming(now);
-
-    let scores = snapshot.slate_scores(&id, now);
-    let stream_eligible = live::stream_eligible(state, &snapshot, id, now);
-    let my_entry = viewer.and_then(|team| {
-        entries
-            .iter()
-            .find(|e| e.fantasy_team == team)
-            .map(|e| e.id)
-    });
-    let mut rows = if upcoming {
-        rows_in_entry_order(entrants(&entries, |_| None), my_entry)
-    } else {
-        rank_entries(&entries, &snapshot, id, scores.status, now)
-    };
-    if !upcoming {
-        let _ = mark_my_entry(&mut rows, my_entry);
-    }
-
-    let waiting = if upcoming {
-        let entered: HashSet<FantasyTeamId> = entries.iter().map(|e| e.fantasy_team).collect();
-        let teams = fantasy_teams_store::by_league(state.db.reader(), league_id).await?;
-        waiting_rows(teams, &entered, viewer)
-    } else {
-        Vec::new()
-    };
-
-    let events_url =
-        stream_eligible.then(|| format!("/contests/{}/events?league_id={league_id}", id.0));
-    let coverage: Vec<Coverage> = rows.iter().map(|row| row.coverage).collect();
-    let score = contest_score_meta(scores, &coverage, events_url);
-    Ok(Some(ContestDetails {
-        name,
-        entries_open: upcoming,
-        games: if upcoming {
-            game_rows(games)
-        } else {
-            Vec::new()
-        },
-        rows,
-        waiting,
-        upcoming: Upcoming::new(slate, now),
-        my_entry,
-        score,
-    }))
-}
-
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
 
     use super::*;
-    use crate::entries::Lineup;
-    use crate::entries::NflPlayerId;
-    use crate::tests::TestApp;
-    use crate::tests::factories::{self, TeamOptions};
-    use nfl_data::{Game, Season, TeamAbbr, Week};
+    use nfl_model::{Game, Season, Week};
     use time::OffsetDateTime;
     use time::macros::datetime;
 
-    /// `id` is the entry the row must keep as `rank_contest_entries` reorders.
-    fn entrant_with_id(id: i64, name: &str, points: Option<f64>) -> ContestEntrant {
-        ContestEntrant {
-            id: EntryId(id),
-            name: name.to_string(),
-            owner_name: "Owner".to_string(),
-            logo: None,
-            points,
-        }
-    }
-
-    fn entrant(name: &str, points: Option<f64>) -> ContestEntrant {
-        entrant_with_id(1, name, points)
-    }
-
-    fn game(id: &str, away: &str, home: &str, kickoff: Option<OffsetDateTime>) -> Game {
+    pub(in crate::contests) fn game(
+        id: &str,
+        away: &str,
+        home: &str,
+        kickoff: Option<OffsetDateTime>,
+    ) -> Game {
         Game {
             game_id: id.into(),
             season_week: SeasonWeek {
@@ -992,132 +672,6 @@ mod tests {
             home_score: None,
             away_score: None,
         }
-    }
-    #[test]
-    fn time_until_picks_the_coarsest_sensible_unit() {
-        let at = datetime!(2025 - 11 - 23 12:00 -5);
-        let case = |later, expect: &str| assert_eq!(time_until(at, later), expect);
-        case(datetime!(2025 - 11 - 23 12:00:30 -5), "now");
-        case(datetime!(2025 - 11 - 23 11:00 -5), "now"); // past: stop counting
-        case(datetime!(2025 - 11 - 23 12:01 -5), "in 1 minute");
-        case(datetime!(2025 - 11 - 23 12:45 -5), "in 45 minutes");
-        case(datetime!(2025 - 11 - 23 13:30 -5), "in 1 hour");
-        case(datetime!(2025 - 11 - 24 12:00 -5), "in 24 hours");
-        case(datetime!(2025 - 11 - 26 12:00 -5), "in 3 days");
-        case(datetime!(2025 - 11 - 24 23:59 -5), "in 35 hours");
-        case(datetime!(2025 - 11 - 25 00:00 -5), "in 2 days");
-    }
-    #[test]
-    fn time_until_uses_eastern_dates_for_transition_instants() {
-        assert_eq!(
-            time_until(
-                datetime!(2025 - 11 - 02 04:30 UTC),
-                datetime!(2025 - 11 - 06 18:00 UTC),
-            ),
-            "in 4 days"
-        );
-        assert_eq!(
-            time_until(
-                datetime!(2025 - 11 - 01 23:30 -5),
-                datetime!(2025 - 11 - 06 13:00 -5),
-            ),
-            "in 4 days"
-        );
-    }
-
-    #[test]
-    fn time_until_normalizes_utc_midnight_before_counting_days() {
-        assert_eq!(
-            time_until(
-                datetime!(2025 - 11 - 23 12:00 UTC),
-                datetime!(2025 - 11 - 25 00:00 UTC),
-            ),
-            "in 1 day"
-        );
-    }
-
-    #[test]
-    fn time_until_uses_calendar_days_for_multi_day_deadlines() {
-        // Thursday afternoon to Sunday's kickoff spans three calendar dates,
-        // although fewer than 72 hours elapse.
-        let at = datetime!(2025 - 09 - 04 16:00 -4);
-        let kickoff = datetime!(2025 - 09 - 07 13:00 -4);
-        assert_eq!(time_until(at, kickoff), "in 3 days");
-    }
-
-    #[test]
-    fn resolved_entrants_rank_desc_with_shared_ties_and_winners() {
-        let rows = rank_contest_entries(vec![
-            entrant("Ccc", Some(10.0)),
-            entrant("Aaa", Some(50.0)),
-            entrant("Bbb", Some(50.0)),
-        ]);
-        assert_eq!(rows[0].name, "Aaa");
-        assert_eq!(rows[0].rank, Some(1));
-        assert!(rows[0].winner);
-        assert_eq!(rows[1].name, "Bbb");
-        assert_eq!(rows[1].rank, Some(1), "ties share a rank");
-        assert!(rows[1].winner, "ties all win");
-        assert_eq!(rows[2].rank, Some(3));
-        assert!(!rows[2].winner);
-        assert_eq!(rows[2].points_str().as_deref(), Some("10.00"));
-    }
-
-    #[test]
-    fn each_row_keeps_its_own_entry_id_through_the_sort() {
-        // The rows come in name order and leave in score order, so a row that
-        // kept its neighbour's id would link every reader to the wrong entry.
-        let rows = rank_contest_entries(vec![
-            entrant_with_id(10, "Ccc", Some(10.0)),
-            entrant_with_id(50, "Aaa", Some(50.0)),
-            entrant_with_id(30, "Bbb", Some(30.0)),
-        ]);
-        let pairs: Vec<(&str, EntryId)> = rows.iter().map(|r| (r.name.as_str(), r.id)).collect();
-        assert_eq!(
-            pairs,
-            [
-                ("Aaa", EntryId(50)),
-                ("Bbb", EntryId(30)),
-                ("Ccc", EntryId(10))
-            ]
-        );
-    }
-
-    #[test]
-    fn co_winners_survive_a_sub_cent_scoring_difference() {
-        // Two lineups whose sums land a bit apart display the same figure, so
-        // both must take rank 1 and a trophy.
-        let rows = rank_contest_entries(vec![
-            entrant("Aaa", Some(50.0)),
-            entrant("Bbb", Some(50.0 + 1e-12)),
-        ]);
-        assert_eq!(rows[0].points_str(), rows[1].points_str());
-        assert_eq!(rows[0].rank, Some(1));
-        assert_eq!(rows[1].rank, Some(1), "ties share a rank");
-        assert!(rows[0].winner && rows[1].winner, "ties all win");
-    }
-
-    #[test]
-    fn zero_top_score_keeps_the_pre_results_state() {
-        // Week stats exist but the slate's games are unplayed: everyone
-        // scores 0.0. The gate must hide points, ranks, and winners.
-        let rows = rank_contest_entries(vec![
-            entrant("Zebra", Some(0.0)),
-            entrant("Apple", Some(0.0)),
-        ]);
-        assert_eq!(rows[0].name, "Apple", "name order pre-results");
-        assert_eq!(rows[0].rank, None);
-        assert_eq!(rows[0].points, None);
-        assert!(!rows[0].winner);
-        assert_eq!(rows[0].points_str(), None);
-    }
-
-    #[test]
-    fn unresolved_week_keeps_name_order_without_points() {
-        let rows = rank_contest_entries(vec![entrant("zebra", None), entrant("Apple", None)]);
-        assert_eq!(rows[0].name, "Apple", "case-insensitive name order");
-        assert_eq!(rows[1].name, "zebra");
-        assert!(rows.iter().all(|r| r.rank.is_none() && r.points.is_none()));
     }
     #[test]
     fn live_entry_row_colors_projection_against_original_projection() {
@@ -1148,61 +702,6 @@ mod tests {
     }
 
     #[test]
-    fn provisional_rows_rank_numeric_totals_without_winners() {
-        let id = NflPlayerId("a".into());
-        let lineup = Lineup {
-            qb: id.clone(),
-            rb1: id.clone(),
-            rb2: id.clone(),
-            wr1: id.clone(),
-            wr2: id.clone(),
-            wr3: id.clone(),
-            te: id.clone(),
-            flex: id,
-            def: TeamAbbr::KC,
-        };
-        let entry = |id: i64, name: &str| ContestEntry {
-            id: EntryId(id),
-            fantasy_team: FantasyTeamId(id),
-            team_name: name.into(),
-            owner_name: format!("Owner {name}"),
-            logo: None,
-            lineup: lineup.clone(),
-        };
-        let entries = vec![entry(1, "B"), entry(2, "A")];
-        let scores = [
-            LineupScore {
-                points: Some(20.0),
-                coverage: Coverage::Complete,
-                minutes_remaining: 0.0,
-                projected: Some(20.0),
-                original_projected: Some(20.0),
-            },
-            LineupScore {
-                points: Some(30.0),
-                coverage: Coverage::Partial,
-                minutes_remaining: 120.0,
-                projected: Some(55.0),
-                original_projected: Some(45.0),
-            },
-        ];
-
-        let rows = rank_live_entries(&entries, &scores);
-
-        assert_eq!(rows[0].id, EntryId(2));
-        assert_eq!(rows[0].projected_str().as_deref(), Some("55.00"));
-        assert_eq!(rows[0].projected_tone(), "over");
-        assert_eq!(rows[1].projected_tone(), "");
-        assert!(rows.iter().all(|row| !row.winner));
-        assert!(rows.iter().all(|row| row.rank.is_some()));
-    }
-
-    #[test]
-    fn no_entrants_is_fine() {
-        assert!(rank_contest_entries(vec![]).is_empty());
-    }
-
-    #[test]
     fn game_rows_are_chronological_with_eastern_kickoffs() {
         let rows = game_rows(&[
             game("b", "BUF", "JAX", Some(datetime!(2026-01-11 18:00 UTC))),
@@ -1218,7 +717,7 @@ mod tests {
         assert_eq!(rows[2].kickoff, None);
     }
 
-    const KICKOFF: OffsetDateTime = datetime!(2026 - 09 - 13 17:00 UTC);
+    pub(in crate::contests) const KICKOFF: OffsetDateTime = datetime!(2026 - 09 - 13 17:00 UTC);
 
     #[test]
     fn upcoming_header_shows_the_eastern_kickoff_and_counts_down_to_it() {
@@ -1239,66 +738,5 @@ mod tests {
             Upcoming::new(&contest, KICKOFF).is_none(),
             "gone at kickoff"
         );
-    }
-
-    async fn publish_week1(app: &TestApp) -> SlateId {
-        let week = SeasonWeek {
-            season: Season(2026),
-            week: Week(1),
-        };
-        let game = Game {
-            season_week: week,
-            ..game("2026_01_BUF_KC", "BUF", "KC", Some(KICKOFF))
-        };
-        test_support::publish_slate(app, week, &[game], &[]).await
-    }
-
-    #[tokio::test]
-    async fn details_none_for_unknown_contest() {
-        let app = TestApp::new().await;
-        let pool = app.pool.clone();
-        let fixture = factories::team(&pool, TeamOptions::default()).await;
-        let details =
-            details_for_league(&app.state(), fixture.league.id, None, SlateId(999), KICKOFF)
-                .await
-                .expect("assemble");
-        assert!(details.is_none());
-    }
-
-    #[tokio::test]
-    async fn details_excludes_other_leagues() {
-        let app = TestApp::new().await;
-        let pool = app.pool.clone();
-        let mine = factories::team(&pool, TeamOptions::default()).await;
-        let other = factories::team(&pool, TeamOptions::default()).await;
-        let wk1 = publish_week1(&app).await;
-        factories::full_entry(&pool, wk1, other.team.id, "00-B").await;
-
-        let details = details_for_league(&app.state(), mine.league.id, None, wk1, KICKOFF)
-            .await
-            .expect("assemble")
-            .expect("contest exists");
-        assert!(details.rows.is_empty(), "other league's entries invisible");
-    }
-
-    #[tokio::test]
-    async fn entries_close_and_the_score_stream_opens_at_the_same_instant() {
-        let app = TestApp::live().await;
-        let team = factories::team(&app.pool, TeamOptions::default()).await;
-        let wk1 = publish_week1(&app).await;
-        let details = async |now| {
-            details_for_league(&app.state(), team.league.id, None, wk1, now)
-                .await
-                .expect("assemble")
-                .expect("contest exists")
-        };
-
-        let before = details(KICKOFF - time::Duration::SECOND).await;
-        assert!(before.entries_open);
-        assert_eq!(before.score.events_url, None);
-
-        let kickoff = details(KICKOFF).await;
-        assert!(!kickoff.entries_open);
-        assert!(kickoff.score.events_url.is_some());
     }
 }

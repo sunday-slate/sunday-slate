@@ -4,7 +4,7 @@ async fn main() -> anyhow::Result<()> {
         .nth(1)
         .is_some_and(|arg| arg == "healthcheck")
     {
-        return sunday_slate::health::probe(&sunday_slate::Config::load()?.bind_addr).await;
+        return sunday_slate::probe(&sunday_slate::Config::load()?.bind_addr).await;
     }
 
     sunday_slate::init_tracing()?;

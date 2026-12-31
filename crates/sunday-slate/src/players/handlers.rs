@@ -5,12 +5,13 @@ use serde::Deserialize;
 use time::OffsetDateTime;
 
 use crate::chrome::Chrome;
-use crate::entries::{NflPlayerId, RosterSlot};
+use crate::entries::RosterSlot;
 use crate::fantasy_teams::{FantasyTeamId, MaybeTeam};
 use crate::players::service::{self, PlayerPage, SlateWeek};
 use crate::web::local_path;
 use crate::{AppError, AppState};
 use nfl_data::slates::SlateId;
+use nfl_model::NflPlayerId;
 
 #[derive(Template)]
 #[template(path = "players/show.html")]

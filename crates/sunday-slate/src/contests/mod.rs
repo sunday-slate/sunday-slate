@@ -1,7 +1,9 @@
 mod frame_pace;
 mod handlers;
+pub mod load;
 mod players;
-pub mod service;
+pub mod ranking;
+pub mod view;
 
 use crate::AppState;
 use axum::Router;

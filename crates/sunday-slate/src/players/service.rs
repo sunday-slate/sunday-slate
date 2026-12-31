@@ -6,23 +6,21 @@ use nfl_data::salaried_players::SalariedPlayer;
 use nfl_data::scoring::{MatchupRank, PositionRanks};
 use nfl_data::slates::SlateId;
 use nfl_data::snapshot::Snapshot;
-use nfl_data::{
-    Appearance, DfsPosition, Game, PickScore, PlayerInsights, PlayerNews, ScoreStatus, Season,
-    TeamAbbr, Week, to_eastern,
-};
-use time::macros::format_description;
-use time::{Date, OffsetDateTime};
+use nfl_data::{Appearance, PickScore, PlayerInsights, PlayerNews, ScoreStatus};
+use nfl_model::{DfsPosition, Game, NflPlayerId, PlayerOrDefenseId, Season, TeamAbbr, Week};
+use time::OffsetDateTime;
 
 use crate::draft_entry;
-use crate::entries::service::{PickInfo, compute_ownership, share_str, silhouette_url};
+use crate::entries::RosterSlot;
+use crate::entries::lineup_view::{PickInfo, silhouette_url};
+use crate::entries::ownership::{compute_ownership, share_str};
 use crate::entries::store as entries_store;
-use crate::entries::{NflPlayerId, PlayerOrDefenseId, RosterSlot};
 use crate::fantasy_teams::FantasyTeamId;
+use crate::format::{displayed_projection, format_points, month_day, short_date};
 use crate::injuries::InjuryChip;
 use crate::nfl_teams::colors;
 use crate::players::chart::PointsChart;
 use crate::players::game_log::{self, GameRow, LogSources, WeekPrice};
-use crate::scoring::{self, format_points};
 use crate::{AppError, AppState, assets, avatars, live};
 
 const RECENT_GAMES: usize = 4;
@@ -347,7 +345,7 @@ impl WeekResult {
 
 /// Points against the projection as the pick rows display it.
 fn result_tone(points: Option<f64>, projected: Option<f64>) -> &'static str {
-    live::projection_tone(points, projected.map(scoring::displayed_projection))
+    live::projection_tone(points, projected.map(displayed_projection))
 }
 
 /// The official points, kept as a zero only when the snap counts show the
@@ -402,17 +400,6 @@ fn latest_note(insights: &PlayerInsights) -> Option<LatestNote> {
         date: note.published.map(short_date),
         link: insights.rotowire_url.clone(),
     })
-}
-
-/// `"Dec 13"`, Eastern.
-pub(crate) fn short_date(instant: OffsetDateTime) -> String {
-    month_day(to_eastern(instant).date())
-}
-
-/// `"Dec 13"`.
-fn month_day(date: Date) -> String {
-    date.format(format_description!("[month repr:short] [day padding:none]"))
-        .unwrap_or_default()
 }
 
 fn ordinal(n: usize) -> String {

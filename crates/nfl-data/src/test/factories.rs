@@ -1,6 +1,6 @@
 //! Game, player and stats fixtures.
 
-use crate::{Game, Player, PlayerWeekStats, Season, SeasonWeek, TeamAbbr, TeamWeekStats, Week};
+use nfl_model::{Game, Player, PlayerWeekStats, Season, SeasonWeek, TeamAbbr, TeamWeekStats, Week};
 
 /// A KC home game against BUF kicking off at `kickoff`.
 pub(crate) fn game_at(id: &str, week: u8, kickoff: time::OffsetDateTime) -> Game {

@@ -4,14 +4,14 @@ use sqlx::Sqlite;
 use time::PrimitiveDateTime;
 
 use crate::auth::password;
-use crate::invites::model::{InviteToken, PendingInvite};
+use crate::invites::model::PendingInvite;
+use crate::link_token::LinkToken;
 use crate::{AppError, Db};
 
 /// Row returned when verifying a token: the live invite plus its league name.
 #[derive(sqlx::FromRow)]
 struct ActiveInviteRow {
     id: i64,
-    league_id: i64,
     email: String,
     token_hash: String,
     league_name: String,
@@ -21,7 +21,6 @@ struct ActiveInviteRow {
 #[derive(Debug, Clone)]
 pub struct VerifiedInvite {
     pub invite_id: i64,
-    pub league_id: i64,
     pub email: String,
     pub league_name: String,
 }
@@ -113,7 +112,6 @@ where
         PendingInvite,
         r#"SELECT id AS "id!: i64",
                   email AS "email!: String",
-                  expires_at AS "expires_at!: PrimitiveDateTime",
                   accepted_at AS "accepted_at: PrimitiveDateTime"
            FROM invites
            WHERE league_id = ?1
@@ -231,7 +229,6 @@ where
     sqlx::query_as!(
         ActiveInviteRow,
         r#"SELECT i.id AS "id!: i64",
-                  i.league_id AS "league_id!: i64",
                   i.email AS "email!: String",
                   i.token_hash AS "token_hash!: String",
                   l.name AS "league_name!: String"
@@ -251,7 +248,7 @@ static DUMMY_HASH: LazyLock<String> = LazyLock::new(|| password::hash("dummy"));
 
 /// Verify a raw `"{id}.{secret}"` token. Constant-time: always one argon2 verify.
 pub async fn verify(db: &Db, raw: &str) -> Result<Option<VerifiedInvite>, AppError> {
-    let parsed = raw.parse::<InviteToken>().ok();
+    let parsed = raw.parse::<LinkToken>().ok();
     let row = match &parsed {
         Some(token) => find_active(db.reader(), token.id).await?,
         None => None,
@@ -266,7 +263,6 @@ pub async fn verify(db: &Db, raw: &str) -> Result<Option<VerifiedInvite>, AppErr
     {
         return Ok(Some(VerifiedInvite {
             invite_id: row.id,
-            league_id: row.league_id,
             email: row.email,
             league_name: row.league_name,
         }));

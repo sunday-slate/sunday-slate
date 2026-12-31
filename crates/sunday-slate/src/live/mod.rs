@@ -6,7 +6,9 @@ use nfl_data::{GAME_REGULATION_MINUTES, PickScore, ScoreStatus, Snapshot};
 use time::OffsetDateTime;
 
 use crate::AppState;
-use crate::entries::{Lineup, PlayerOrDefenseId, RosterSlot};
+use crate::entries::{Lineup, RosterSlot};
+use crate::format::{format_points, format_projection};
+use nfl_model::PlayerOrDefenseId;
 
 pub use nfl_data::Coverage;
 
@@ -45,7 +47,7 @@ pub fn projection_tone(projected: Option<f64>, original: Option<f64>) -> &'stati
 impl LineupScore {
     /// `"152.10"`, or `None` without a projection.
     pub fn projected_str(&self) -> Option<String> {
-        self.projected.map(crate::scoring::format_points)
+        self.projected.map(format_points)
     }
 
     pub fn projected_tone(&self) -> &'static str {
@@ -90,21 +92,13 @@ impl PregameProjection {
 
     /// `"Proj 112.40"`, starred when some picks have no projection.
     pub fn caption(&self) -> String {
-        format!(
-            "Proj {}{}",
-            crate::scoring::format_points(self.points),
-            self.star()
-        )
+        format!("Proj {}{}", format_points(self.points), self.star())
     }
 
     /// `"142.6"` at the rows' precision, starred when some picks have no
     /// projection.
     pub fn total_str(&self) -> String {
-        format!(
-            "{}{}",
-            crate::scoring::format_projection(self.points),
-            self.star()
-        )
+        format!("{}{}", format_projection(self.points), self.star())
     }
 
     pub fn title(&self) -> String {

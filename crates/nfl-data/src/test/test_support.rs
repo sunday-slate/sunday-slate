@@ -11,9 +11,8 @@ use wiremock::{
 };
 
 use crate::store::Store;
-use crate::{
-    Game, NflData, NflDataConfig, Player, PlayerWeekStats, Season, TeamWeekStats, WeeklyRosterEntry,
-};
+use crate::{NflData, NflDataConfig};
+use nfl_model::{Game, Player, PlayerWeekStats, Season, TeamWeekStats, WeeklyRosterEntry};
 
 /// `NflData` with databases of its own, which imports its data from a fake nflverse.
 pub(crate) struct TestNfl {

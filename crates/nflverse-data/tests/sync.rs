@@ -1,6 +1,6 @@
+use nfl_model::{Season, SeasonWeek, TeamAbbr, Week};
 use nflverse_data::{
-    AssetUpdate, Dataset, DatasetReport, DatasetStatus, NflverseData, NflverseDataConfig, Season,
-    SeasonWeek, SyncEvent, TeamAbbr, Week,
+    AssetUpdate, Dataset, DatasetReport, DatasetStatus, NflverseData, NflverseDataConfig, SyncEvent,
 };
 use time::macros::datetime;
 

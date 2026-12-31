@@ -16,18 +16,6 @@ where
     .await
 }
 
-pub async fn count<'e, E>(ex: E, league_id: i64) -> Result<i64, sqlx::Error>
-where
-    E: sqlx::Executor<'e, Database = Sqlite>,
-{
-    sqlx::query_scalar!(
-        r#"SELECT COUNT(*) AS "count!: i64" FROM fantasy_teams WHERE league_id = ?1"#,
-        league_id,
-    )
-    .fetch_one(ex)
-    .await
-}
-
 /// Every fantasy team in a league, logo resolved, ordered by name.
 pub async fn by_league<'e, E>(ex: E, league_id: i64) -> Result<Vec<LeagueTeam>, sqlx::Error>
 where
@@ -91,13 +79,10 @@ where
            VALUES (?1, ?2, ?3, ?4, ?5)
            RETURNING id AS "id!: i64",
                      league_id AS "league_id!: i64",
-                     user_id AS "user_id!: i64",
                      name AS "name!: String",
                      owner_name AS "owner_name!: String",
                      logo_media_id AS "logo_media_id: MediaId",
-                     is_commissioner AS "is_commissioner!: bool",
-                     created_at AS "created_at!: PrimitiveDateTime",
-                     updated_at AS "updated_at!: PrimitiveDateTime""#,
+                     is_commissioner AS "is_commissioner!: bool""#,
         league_id,
         user_id,
         name,
@@ -141,40 +126,16 @@ where
         FantasyTeam,
         r#"SELECT id AS "id!: i64",
                   league_id AS "league_id!: i64",
-                  user_id AS "user_id!: i64",
                   name AS "name!: String",
                   owner_name AS "owner_name!: String",
                   logo_media_id AS "logo_media_id: MediaId",
-                  is_commissioner AS "is_commissioner!: bool",
-                  created_at AS "created_at!: PrimitiveDateTime",
-                  updated_at AS "updated_at!: PrimitiveDateTime"
+                  is_commissioner AS "is_commissioner!: bool"
            FROM fantasy_teams
            WHERE league_id = ?1 AND user_id = ?2"#,
         league_id,
         user_id,
     )
     .fetch_optional(ex)
-    .await
-}
-
-/// True when the user owns the commissioner team in the league.
-pub async fn is_commissioner<'e, E>(
-    ex: E,
-    league_id: i64,
-    user_id: i64,
-) -> Result<bool, sqlx::Error>
-where
-    E: sqlx::Executor<'e, Database = Sqlite>,
-{
-    sqlx::query_scalar!(
-        r#"SELECT EXISTS(
-               SELECT 1 FROM fantasy_teams
-               WHERE league_id = ?1 AND user_id = ?2 AND is_commissioner = 1
-           ) AS "exists!: bool""#,
-        league_id,
-        user_id,
-    )
-    .fetch_one(ex)
     .await
 }
 
@@ -426,42 +387,6 @@ mod tests {
             .await
             .expect("team_for_user");
         assert!(result.is_none(), "user2 has no team, should be None");
-    }
-
-    #[sqlx::test]
-    async fn is_commissioner_true_for_commissioner(pool: SqlitePool) {
-        let (league_id, user_id) = seed_league_and_user(&pool).await;
-        create(&pool, league_id, user_id, "Champs", "Mike", true)
-            .await
-            .expect("create team");
-        assert!(
-            is_commissioner(&pool, league_id, user_id)
-                .await
-                .expect("is_commissioner")
-        );
-    }
-
-    #[sqlx::test]
-    async fn is_commissioner_false_for_non_commissioner(pool: SqlitePool) {
-        let (league_id, user_id) = seed_league_and_user(&pool).await;
-        create(&pool, league_id, user_id, "Champs", "Mike", false)
-            .await
-            .expect("create team");
-        assert!(
-            !is_commissioner(&pool, league_id, user_id)
-                .await
-                .expect("is_commissioner")
-        );
-    }
-
-    #[sqlx::test]
-    async fn is_commissioner_false_when_no_team(pool: SqlitePool) {
-        let (league_id, user_id) = seed_league_and_user(&pool).await;
-        assert!(
-            !is_commissioner(&pool, league_id, user_id)
-                .await
-                .expect("is_commissioner")
-        );
     }
 
     #[sqlx::test]

@@ -1,22 +1,11 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT e.id            AS \"id!: EntryId\",\n                  ft.league_id    AS \"league_id!: i64\",\n                  e.slate_id      AS \"slate_id!: SlateId\",\n                  ft.id           AS \"team_id!: FantasyTeamId\",\n                  ft.user_id      AS \"user_id!: i64\",\n                  ft.name         AS \"team_name!: String\",\n                  ft.owner_name   AS \"owner_name!: String\",\n                  m.id            AS \"media_id?: MediaId\",\n                  m.path          AS \"media_path?: String\",\n                  m.content_type  AS \"media_content_type?: String\",\n                  m.byte_size     AS \"media_byte_size?: i64\",\n                  m.width         AS \"media_width?: i64\",\n                  m.height        AS \"media_height?: i64\",\n                  m.created_at    AS \"media_created_at?: PrimitiveDateTime\",\n                  m.updated_at    AS \"media_updated_at?: PrimitiveDateTime\"\n           FROM entries e\n           JOIN fantasy_teams ft ON ft.id = e.fantasy_team_id\n           LEFT JOIN media m ON m.id = ft.logo_media_id\n           WHERE e.id = ?1",
+  "query": "SELECT ft.league_id    AS \"league_id!: i64\",\n                  e.slate_id      AS \"slate_id!: SlateId\",\n                  ft.user_id      AS \"user_id!: i64\",\n                  ft.name         AS \"team_name!: String\",\n                  ft.owner_name   AS \"owner_name!: String\",\n                  m.id            AS \"media_id?: MediaId\",\n                  m.path          AS \"media_path?: String\",\n                  m.content_type  AS \"media_content_type?: String\",\n                  m.byte_size     AS \"media_byte_size?: i64\",\n                  m.width         AS \"media_width?: i64\",\n                  m.height        AS \"media_height?: i64\",\n                  m.created_at    AS \"media_created_at?: PrimitiveDateTime\",\n                  m.updated_at    AS \"media_updated_at?: PrimitiveDateTime\"\n           FROM entries e\n           JOIN fantasy_teams ft ON ft.id = e.fantasy_team_id\n           LEFT JOIN media m ON m.id = ft.logo_media_id\n           WHERE e.id = ?1",
   "describe": {
     "columns": [
       {
-        "name": "id!: EntryId",
-        "ordinal": 0,
-        "type_info": "Integer",
-        "origin": {
-          "Table": {
-            "table": "entries",
-            "name": "id"
-          }
-        }
-      },
-      {
         "name": "league_id!: i64",
-        "ordinal": 1,
+        "ordinal": 0,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -27,7 +16,7 @@
       },
       {
         "name": "slate_id!: SlateId",
-        "ordinal": 2,
+        "ordinal": 1,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -37,19 +26,8 @@
         }
       },
       {
-        "name": "team_id!: FantasyTeamId",
-        "ordinal": 3,
-        "type_info": "Integer",
-        "origin": {
-          "Table": {
-            "table": "fantasy_teams",
-            "name": "id"
-          }
-        }
-      },
-      {
         "name": "user_id!: i64",
-        "ordinal": 4,
+        "ordinal": 2,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -60,7 +38,7 @@
       },
       {
         "name": "team_name!: String",
-        "ordinal": 5,
+        "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -71,7 +49,7 @@
       },
       {
         "name": "owner_name!: String",
-        "ordinal": 6,
+        "ordinal": 4,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -82,7 +60,7 @@
       },
       {
         "name": "media_id?: MediaId",
-        "ordinal": 7,
+        "ordinal": 5,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -93,7 +71,7 @@
       },
       {
         "name": "media_path?: String",
-        "ordinal": 8,
+        "ordinal": 6,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -104,7 +82,7 @@
       },
       {
         "name": "media_content_type?: String",
-        "ordinal": 9,
+        "ordinal": 7,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -115,7 +93,7 @@
       },
       {
         "name": "media_byte_size?: i64",
-        "ordinal": 10,
+        "ordinal": 8,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -126,7 +104,7 @@
       },
       {
         "name": "media_width?: i64",
-        "ordinal": 11,
+        "ordinal": 9,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -137,7 +115,7 @@
       },
       {
         "name": "media_height?: i64",
-        "ordinal": 12,
+        "ordinal": 10,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -148,7 +126,7 @@
       },
       {
         "name": "media_created_at?: PrimitiveDateTime",
-        "ordinal": 13,
+        "ordinal": 11,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -159,7 +137,7 @@
       },
       {
         "name": "media_updated_at?: PrimitiveDateTime",
-        "ordinal": 14,
+        "ordinal": 12,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -179,8 +157,6 @@
       false,
       false,
       false,
-      false,
-      false,
       true,
       true,
       true,
@@ -190,5 +166,5 @@
       true
     ]
   },
-  "hash": "257f67451e3c18d9c3a56a650813273e692495fd62c3fb3c0025839760c4d6ef"
+  "hash": "2a640dc63ed874e6b65e9c1030bf2622ec844e705ac15a0f292491e351887634"
 }

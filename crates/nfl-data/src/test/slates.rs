@@ -1,10 +1,11 @@
 use time::OffsetDateTime;
 use time::macros::datetime;
 
+use crate::NflData;
 use crate::slates;
 use crate::slates::{Slate, SlateId};
 use crate::test::test_support::TestNfl;
-use crate::{Game, NflData, Season, SeasonWeek, Week};
+use nfl_model::{Game, Season, SeasonWeek, Week};
 
 const WEEK_13: SeasonWeek = SeasonWeek {
     season: Season(2025),

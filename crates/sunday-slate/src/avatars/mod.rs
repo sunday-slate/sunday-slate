@@ -2,15 +2,13 @@ mod fetch;
 
 use std::collections::HashMap;
 
-use crate::entries::PlayerOrDefenseId;
 use crate::media::Media;
 use crate::nfl_player_headshots::store as player_store;
 use crate::nfl_teams::store as team_store;
 use crate::{AppError, Db};
+use nfl_model::PlayerOrDefenseId;
 
-pub use fetch::{
-    AvatarFetchRunner, FetchProgress, FetchReport, espn_logo_url, fetch_missing, start_fetch,
-};
+pub use fetch::{AvatarFetchRunner, FetchProgress, FetchReport, start_fetch};
 
 /// The local headshot or logo for each pick, keyed by what the slot holds.
 pub type Avatars = HashMap<PlayerOrDefenseId, Media>;

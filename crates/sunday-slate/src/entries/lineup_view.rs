@@ -1,8 +1,8 @@
-//! The entry page's data: the structs the template renders and their
-//! construction.
+//! How a lineup's rows, stat lines and scores look on the lineup, draft,
+//! contest and player pages.
 
+use crate::assets;
 use crate::injuries::{self, InjuryChip};
-use crate::{assets, avatars};
 use std::collections::HashMap;
 #[cfg(test)]
 use std::sync::Arc;
@@ -11,42 +11,23 @@ use time::macros::datetime;
 
 use nfl_data::salaried_players::SalariedPlayer;
 use nfl_data::slates::SlateId;
-use nfl_data::{
-    Game, InjuryDesignation, LiveGamePhase, PickScore, PlayerIdentity,
-    PlayerWeekStats as NflPlayerWeekStats, ScoreSource, SlateScores, TeamAbbr,
+use nfl_data::{PickScore, PlayerIdentity, ScoreSource, SlateScores};
+use nfl_model::{
+    Game, InjuryDesignation, LiveGamePhase, NflPlayerId, PlayerOrDefenseId,
+    PlayerWeekStats as NflPlayerWeekStats,
 };
 
 use crate::avatars::Avatars;
-use crate::contests::service as contests;
-use crate::entries::EntryId;
-use crate::entries::store;
-use crate::entries::{Lineup, NflPlayerId, PlayerOrDefenseId, RosterSlot};
-use crate::fantasy_teams as fantasy_teams_module;
-use crate::fantasy_teams::store as fantasy_teams;
+use crate::entries::ownership::{Ownership, share_str};
+use crate::entries::{Lineup, RosterSlot};
+use crate::fantasy_teams;
+use crate::format::{
+    displayed_projection, format_points, format_projection, format_thousands, short_kickoff,
+};
 use crate::live::{self, Coverage, LineupScore, PregameProjection};
 use crate::media::Media;
 use crate::scoring;
-use crate::{AppError, AppState, User};
 use nfl_data::scoring::{Score, ScoreLine};
-use time::OffsetDateTime;
-
-/// Which lineup page a viewer gets.
-pub enum EntryView {
-    /// Scores: after kickoff, or the locked shell a non-owner sees before it.
-    Scored(EntryPage),
-    /// The owner's pre-kickoff review: salaries and schedule, no scores.
-    Preview(EntryPreview),
-}
-
-impl EntryView {
-    /// The `/contests/{id}` back target, shared by both pages.
-    pub fn contest_id(&self) -> SlateId {
-        match self {
-            EntryView::Scored(p) => p.contest_id,
-            EntryView::Preview(p) => p.contest_id,
-        }
-    }
-}
 
 pub struct EntryPage {
     pub team_name: String,
@@ -62,7 +43,7 @@ pub struct EntryPage {
 impl EntryPage {
     /// Up to two initials from the fantasy team name, for the logo fallback.
     pub fn monogram(&self) -> String {
-        fantasy_teams_module::monogram(&self.team_name)
+        fantasy_teams::monogram(&self.team_name)
     }
 
     /// The entry's total, or `None` while the picks stay hidden.
@@ -91,7 +72,7 @@ pub struct ScoreMeta {
 impl ScoreMeta {
     /// The page's scoring state; `lineup` is the entry's own score, and its
     /// live projection is toned against a complete `pregame_projection`.
-    fn new(
+    pub(super) fn new(
         scores: SlateScores,
         mut lineup: LineupScore,
         pregame_projection: Option<PregameProjection>,
@@ -120,10 +101,10 @@ pub struct Picks {
 impl Picks {
     /// The entry's total as `"20.00"`.
     pub fn total_str(&self) -> Option<String> {
-        self.total.map(scoring::format_points)
+        self.total.map(format_points)
     }
 
-    fn pregame_projection(&self) -> Option<PregameProjection> {
+    pub(super) fn pregame_projection(&self) -> Option<PregameProjection> {
         PregameProjection::sum(self.rows.iter().map(|row| row.pregame_projection))
     }
 }
@@ -285,7 +266,7 @@ impl PickInfo {
 
     /// `"$5,700"` for the pick's slate price.
     pub fn salary_str(&self) -> String {
-        format!("${}", scoring::format_thousands(self.salary()))
+        format!("${}", format_thousands(self.salary()))
     }
 
     /// The picker's position caption: `"QB"`, `"DST"`, ...
@@ -311,15 +292,13 @@ impl PickInfo {
     pub fn projected_str(&self) -> String {
         self.salaried
             .projected_points
-            .map_or_else(|| "—".into(), scoring::format_projection)
+            .map_or_else(|| "—".into(), format_projection)
     }
 
     /// The projection at the precision `projected_str` shows, so totals add up
     /// to the rows.
     pub fn displayed_projection(&self) -> Option<f64> {
-        self.salaried
-            .projected_points
-            .map(scoring::displayed_projection)
+        self.salaried.projected_points.map(displayed_projection)
     }
 
     /// `"18.4"` for the info column.
@@ -435,11 +414,6 @@ impl SlotRow {
         &self.top_stats
     }
 
-    /// The compact fantasy-scoring line.
-    pub fn stat_line_str(&self) -> String {
-        or_dash(self.score.stat_line())
-    }
-
     /// The per-stat scoring lines, for the expand panel.
     pub fn breakdown(&self) -> &[ScoreLine] {
         &self.score.lines
@@ -449,7 +423,7 @@ impl SlotRow {
         let Some(points) = self.points else {
             return ("—".into(), String::new());
         };
-        let formatted = scoring::format_points(points);
+        let formatted = format_points(points);
         let (whole, dec) = formatted.rsplit_once('.').expect("format_points is n.nn");
         (whole.to_string(), format!(".{dec}"))
     }
@@ -488,7 +462,7 @@ impl SlotRow {
         } else {
             self.live_projection.or(self.pregame_projection)
         };
-        projection.map(scoring::format_points)
+        projection.map(format_points)
     }
 
     /// `"final"` for a final game's pregame projection; live projections are
@@ -535,7 +509,7 @@ impl SlotRow {
     /// The changed-frame delta under the score: `"+2.00"`, `"-1.75"`, or `""`.
     pub fn score_delta(&self) -> String {
         self.score_delta.map_or_else(String::new, |delta| {
-            let formatted = scoring::format_points(delta);
+            let formatted = format_points(delta);
             if formatted.starts_with('-') {
                 formatted
             } else {
@@ -546,7 +520,7 @@ impl SlotRow {
 
     pub fn salary_str(&self) -> String {
         match self.salary {
-            Some(v) => format!("${}", scoring::format_thousands(v)),
+            Some(v) => format!("${}", format_thousands(v)),
             None => "—".into(),
         }
     }
@@ -831,94 +805,6 @@ fn score_direction(previous: f64, current: f64) -> Option<ScoreDirection> {
     }
 }
 
-/// The owner's pre-kickoff lineup review: the scored page's skeleton carrying
-/// what matters before play — salaries and the slate schedule.
-pub struct EntryPreview {
-    pub team_name: String,
-    pub owner_name: String,
-    pub logo_url: Option<String>,
-    pub contest_id: SlateId,
-    /// Names the page: "Week 12 Lineup".
-    pub contest_name: String,
-    pub rows: Vec<PreviewRow>,
-    spent: i64,
-}
-
-impl EntryPreview {
-    /// Up to two initials from the fantasy team name, for the logo fallback.
-    pub fn monogram(&self) -> String {
-        fantasy_teams_module::monogram(&self.team_name)
-    }
-
-    /// What the lineup left under the cap, `"$600"`.
-    pub fn remaining_str(&self) -> String {
-        format!("${}", scoring::format_thousands(SALARY_CAP - self.spent))
-    }
-
-    pub fn projection(&self) -> Option<PregameProjection> {
-        picks_projection(self.rows.iter().map(|row| row.info.as_ref()))
-    }
-}
-
-/// The picks' displayed projections summed over those that have one, so the
-/// total adds up to the rows; a pick with no priced row counts as unprojected.
-pub fn picks_projection<'a>(
-    picks: impl IntoIterator<Item = Option<&'a PickInfo>>,
-) -> Option<PregameProjection> {
-    PregameProjection::sum(
-        picks
-            .into_iter()
-            .map(|pick| pick.and_then(PickInfo::displayed_projection)),
-    )
-}
-
-/// One preview row: the slot and who fills it, `None` when the slate has no
-/// priced row for the pick.
-pub struct PreviewRow {
-    pub slot: &'static str,
-    pub info: Option<PickInfo>,
-}
-
-/// Preview rows in roster order, plus the total salary spent. Game scores are
-/// stripped: nothing has been played from this entry's point of view.
-pub fn build_preview(
-    lineup: &Lineup,
-    player: impl Fn(&NflPlayerId) -> Option<SalariedPlayer>,
-    defense: impl Fn(&TeamAbbr) -> Option<SalariedPlayer>,
-    avatars: &Avatars,
-) -> (Vec<PreviewRow>, i64) {
-    let mut rows: Vec<PreviewRow> = lineup
-        .player_slots()
-        .into_iter()
-        .map(|(slot, id)| PreviewRow {
-            slot: slot.position_label(),
-            info: player(id).map(|salaried| {
-                PickInfo::new(
-                    salaried,
-                    avatars.get(&PlayerOrDefenseId::Player(id.clone())),
-                )
-            }),
-        })
-        .collect();
-
-    rows.push(PreviewRow {
-        slot: RosterSlot::Def.position_label(),
-        info: defense(&lineup.def).map(|salaried| {
-            PickInfo::new(
-                salaried,
-                avatars.get(&PlayerOrDefenseId::Defense(lineup.def)),
-            )
-        }),
-    });
-
-    let spent = rows
-        .iter()
-        .filter_map(|row| row.info.as_ref())
-        .map(PickInfo::salary)
-        .sum();
-    (rows, spent)
-}
-
 /// A content heuristic for long names; CSS handles narrow containers.
 pub(crate) const LONG_NAME_CHARS: usize = 15;
 
@@ -952,189 +838,19 @@ pub(crate) fn team_kickoff(slate: &[Game], team: &str) -> Option<String> {
         .map(short_kickoff)
 }
 
-/// `"Sun 11/23 1:00pm"`, in the offset `et` carries (callers pass Eastern).
-fn short_kickoff(et: OffsetDateTime) -> String {
-    use time::macros::format_description;
-    et.format(format_description!(
-        "[weekday repr:short] [month padding:none]/[day padding:none] [hour repr:12 padding:none]:[minute][period case:lower]"
-    ))
-    .unwrap_or_default()
-}
-
-/// `"12.5%"`.
-pub fn share_str(share: f64) -> String {
-    format!("{:.1}%", share * 100.0)
-}
-
-/// Roster ownership across a contest's lineups: the fraction of lineups that
-/// include each player and each team defense.
-#[derive(Default)]
-pub struct Ownership {
-    shares: HashMap<PlayerOrDefenseId, f64>,
-}
-
-impl Ownership {
-    pub fn pick(&self, id: &PlayerOrDefenseId) -> Option<f64> {
-        self.shares.get(id).copied()
-    }
-    pub fn player(&self, id: &NflPlayerId) -> Option<f64> {
-        self.shares
-            .get(&PlayerOrDefenseId::Player(id.clone()))
-            .copied()
-    }
-    pub fn defense(&self, team: &TeamAbbr) -> Option<f64> {
-        self.shares.get(&PlayerOrDefenseId::Defense(*team)).copied()
-    }
-}
-
-/// Count each pick across all lineups and divide by the lineup count.
-pub fn compute_ownership<'a>(lineups: impl IntoIterator<Item = &'a Lineup>) -> Ownership {
-    let mut total = 0.0;
-    let mut counts: HashMap<PlayerOrDefenseId, u32> = HashMap::new();
-    for lineup in lineups {
-        total += 1.0;
-        for id in lineup.player_ids() {
-            *counts
-                .entry(PlayerOrDefenseId::Player(id.clone()))
-                .or_insert(0) += 1;
-        }
-        *counts
-            .entry(PlayerOrDefenseId::Defense(lineup.def))
-            .or_insert(0) += 1;
-    }
-    let frac = |c: u32| c as f64 / total;
-    Ownership {
-        shares: counts
-            .into_iter()
-            .map(|(value, count)| (value, frac(count)))
-            .collect(),
-    }
-}
-pub async fn page(
-    state: &AppState,
-    viewer: &User,
-    id: EntryId,
-    now: OffsetDateTime,
-) -> Result<EntryView, AppError> {
-    let reader = state.db.reader();
-    let entry = store::by_id(reader, id).await?.ok_or(AppError::NotFound)?;
-    fantasy_teams::team_for_user(reader, entry.league_id, viewer.id)
-        .await?
-        .ok_or(AppError::NotFound)?;
-
-    let snapshot_ref = state.nfl.snapshot();
-    let slate = snapshot_ref
-        .slate(&entry.slate_id)
-        .ok_or(AppError::NotFound)?;
-    let contest_name = slate.name.clone();
-
-    let is_owner = entry.team.user_id == viewer.id;
-    let kicked_off = slate.locked(now);
-
-    if is_owner && !kicked_off {
-        let values: Vec<PlayerOrDefenseId> = entry
-            .lineup
-            .to_slots()
-            .into_iter()
-            .map(|slot| slot.value)
-            .collect();
-        let avatars = avatars::by_id(&state.db, &values).await?;
-        let (rows, spent) = build_preview(
-            &entry.lineup,
-            |id| snapshot_ref.player(&entry.slate_id, id).cloned(),
-            |team| snapshot_ref.defense(&entry.slate_id, team).cloned(),
-            &avatars,
-        );
-        return Ok(EntryView::Preview(EntryPreview {
-            team_name: entry.team.name,
-            owner_name: entry.team.owner_name,
-            logo_url: entry.team.logo.map(|m| m.url()),
-            contest_id: entry.slate_id,
-            contest_name,
-            rows,
-            spent,
-        }));
-    }
-
-    let (picks, rank, score) = if kicked_off {
-        let ids = entry.lineup.player_ids().map(Clone::clone);
-        let scores = snapshot_ref.slate_scores(&entry.slate_id, now);
-        let stream_eligible = live::stream_eligible(state, &snapshot_ref, entry.slate_id, now);
-        let names = state.nfl.identify(&ids).await?;
-        let values: Vec<PlayerOrDefenseId> = entry
-            .lineup
-            .to_slots()
-            .into_iter()
-            .map(|slot| slot.value)
-            .collect();
-        let avatars = avatars::by_id(&state.db, &values).await?;
-        let contest_entries = store::by_contest(reader, entry.slate_id, entry.league_id).await?;
-
-        let ownership = compute_ownership(contest_entries.iter().map(|e| &e.lineup));
-        let rank = contests::rank_entries(
-            &contest_entries,
-            &snapshot_ref,
-            entry.slate_id,
-            scores.status,
-            now,
-        )
-        .into_iter()
-        .find(|row| row.id == id)
-        .and_then(|row| row.rank);
-
-        let pick_scores = live::lineup_picks(&snapshot_ref, entry.slate_id, &entry.lineup, now);
-        let picks = build_picks(
-            &entry.lineup,
-            &names,
-            &pick_scores,
-            &snapshot_ref.scored_games(&entry.slate_id, now),
-            |value| snapshot_ref.salaried_player(&entry.slate_id, value),
-            &ownership,
-            &avatars,
-        );
-        let lineup = live::sum_picks(pick_scores.iter().map(|(_, pick)| pick));
-        let events_url = stream_eligible.then(|| format!("/entries/{}/events", id.0));
-        let score = ScoreMeta::new(scores, lineup, picks.pregame_projection(), events_url);
-        (Some(picks), rank, score)
-    } else {
-        (
-            None,
-            None,
-            ScoreMeta {
-                coverage: Coverage::Unavailable,
-                events_url: None,
-                active: false,
-                delayed: false,
-                official: false,
-                live: None,
-                pregame_projection: None,
-            },
-        )
-    };
-
-    Ok(EntryView::Scored(EntryPage {
-        team_name: entry.team.name,
-        owner_name: entry.team.owner_name,
-        logo_url: entry.team.logo.map(|m| m.url()),
-        contest_id: entry.slate_id,
-        contest_name,
-        rank,
-        score,
-        picks,
-    }))
-}
-
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+    use crate::entries::ownership::compute_ownership;
     use crate::tests::factories;
+    use nfl_data::ScoreSource;
     use nfl_data::scoring::{score_defense, score_player};
-    use nfl_data::{
-        DfsPosition, Game, PlayerWeekStats as NflPlayerWeekStats, ScoreSource, TeamAbbr,
+    use nfl_model::{
+        DfsPosition, Game, PlayerWeekStats as NflPlayerWeekStats, TeamAbbr,
         TeamWeekStats as NflTeamWeekStats,
     };
 
-    fn lineup() -> Lineup {
+    pub(in crate::entries) fn lineup() -> Lineup {
         Lineup {
             qb: NflPlayerId("00-QB".into()),
             rb1: NflPlayerId("00-RB1".into()),
@@ -1618,7 +1334,7 @@ mod tests {
         // RB1's collapsed line is the natural box score (the fixture sets no
         // carries), distinct from its fantasy-scoring line.
         assert_eq!(picks.rows[1].top_stats(), "0 CAR, 100 YDS");
-        assert_eq!(picks.rows[1].stat_line_str(), "100 RuY, 100+ RuY Gm");
+        assert_eq!(picks.rows[1].score.stat_line(), "100 RuY, 100+ RuY Gm");
         assert_eq!(picks.rows[0].top_stats(), "");
     }
 
@@ -1627,7 +1343,7 @@ mod tests {
         let picks = picks();
         let qb = &picks.rows[0];
         assert_eq!(qb.top_stats(), "");
-        assert_eq!(qb.stat_line_str(), "—");
+        assert!(qb.breakdown().is_empty());
         assert_eq!(qb.points_whole(), "0");
         assert_eq!(qb.points_dec(), ".00");
         assert_eq!(qb.matchup_str(), "KC");
@@ -1637,7 +1353,7 @@ mod tests {
     fn defense_row_scores_points_allowed_tier() {
         let picks = picks();
         let def = &picks.rows[8];
-        assert_eq!(def.stat_line_str(), "3 DE/PA");
+        assert_eq!(def.top_stats(), "3 DE/PA");
         assert_eq!(def.matchup_str(), "KC vs LA");
         assert_eq!(def.points_whole(), "7");
         assert_eq!(def.points_dec(), ".00");
@@ -1650,7 +1366,7 @@ mod tests {
         let picks = f.picks();
         let def = &picks.rows[8];
         assert_eq!(def.top_stats(), "");
-        assert_eq!(def.stat_line_str(), "—");
+        assert!(def.breakdown().is_empty());
         assert_eq!(def.points_whole(), "0");
         assert_eq!(def.points_dec(), ".00");
         assert_eq!(def.matchup_str(), "KC");
@@ -1671,7 +1387,6 @@ mod tests {
         let def = &picks.rows[8];
         assert_eq!(def.matchup_str(), "KC vs LA");
         assert_eq!(def.top_stats(), "—");
-        assert_eq!(def.stat_line_str(), "—");
     }
 
     #[test]
@@ -1701,7 +1416,7 @@ mod tests {
     }
 
     /// A priced slate row on the KC game, kicking off at 1:00pm Eastern.
-    fn salaried(
+    pub(in crate::entries) fn salaried(
         id: Option<&str>,
         name: &str,
         position: DfsPosition,
@@ -1747,68 +1462,6 @@ mod tests {
     fn is_long_name_starts_after_fifteen_characters() {
         assert!(!is_long_name("Patrick Mahomes"), "15 chars stays short");
         assert!(is_long_name("Jameson Williams"), "16 chars is long");
-    }
-
-    #[test]
-    fn preview_rows_carry_salary_and_schedule_never_scores() {
-        let players: HashMap<NflPlayerId, SalariedPlayer> = lineup()
-            .player_slots()
-            .into_iter()
-            .map(|(_, id)| {
-                let (fppg, games) = if id.as_ref() == "00-RB1" {
-                    (11.0, 2)
-                } else {
-                    (0.0, 0)
-                };
-                (
-                    id.clone(),
-                    salaried(
-                        Some(id.as_ref()),
-                        id.as_ref(),
-                        DfsPosition::Rb,
-                        5_000,
-                        fppg,
-                        games,
-                    ),
-                )
-            })
-            .collect();
-        let defense = salaried(None, "KC DST", DfsPosition::Dst, 3_000, 6.5, 2);
-        let (rows, spent) = build_preview(
-            &lineup(),
-            |id| players.get(id).cloned(),
-            |team| (*team == TeamAbbr::KC).then(|| defense.clone()),
-            &Avatars::default(),
-        );
-        assert_eq!(rows.len(), 9, "all nine slots");
-        assert_eq!(
-            spent,
-            rows.iter()
-                .filter_map(|r| r.info.as_ref())
-                .map(PickInfo::salary)
-                .sum::<i64>(),
-            "spent is the sum of known salaries"
-        );
-        for row in &rows {
-            let g = row.info.as_ref().expect("priced row").game();
-            assert_eq!(g.away_score, None, "no game scores before kickoff");
-            assert_eq!(g.home_score, None);
-        }
-        // Season pace flows to both position groups.
-        let rb1 = rows
-            .iter()
-            .find(|r| r.slot == RosterSlot::Rb1.position_label())
-            .expect("RB1 row")
-            .info
-            .as_ref()
-            .expect("priced row");
-        assert_eq!(rb1.fppg_str(), "11.0");
-        assert_eq!(rb1.played_str(), "2");
-        let def = &rows[8];
-        assert_eq!(def.slot, RosterSlot::Def.position_label());
-        let def = def.info.as_ref().expect("priced row");
-        assert_eq!(def.fppg_str(), "6.5");
-        assert_eq!(def.played_str(), "2");
     }
 
     #[test]
@@ -1991,20 +1644,5 @@ mod tests {
         assert_eq!(picks.rows[1].projection_str().as_deref(), Some("18.40"));
         assert_eq!(picks.rows[1].projection_tone(), "final");
         assert_eq!(picks.rows[8].projection_str().as_deref(), Some("7.50"));
-    }
-
-    #[test]
-    fn ownership_is_the_share_of_lineups_rostering_a_pick() {
-        let a = lineup(); // rb1 = 00-RB1, def = KC
-        let mut b = lineup();
-        b.rb1 = NflPlayerId("00-OTHER".into());
-        b.def = TeamAbbr::SF;
-        let own = compute_ownership(&[a.clone(), b]);
-        // 00-QB is in both lineups -> 1.0; 00-RB1 in one of two -> 0.5.
-        assert_eq!(own.player(&NflPlayerId("00-QB".into())), Some(1.0));
-        assert_eq!(own.player(&NflPlayerId("00-RB1".into())), Some(0.5));
-        // KC defense in one of two -> 0.5; a team nobody has -> None.
-        assert_eq!(own.defense(&TeamAbbr::KC), Some(0.5));
-        assert_eq!(own.defense(&TeamAbbr::DEN), None);
     }
 }

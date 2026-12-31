@@ -1,4 +1,4 @@
-use nfl_data::TeamAbbr;
+use nfl_model::TeamAbbr;
 
 /// A team color dark enough for white text (at least 4.5:1), so some teams get
 /// a shade darker than, or the second of, their official colors.

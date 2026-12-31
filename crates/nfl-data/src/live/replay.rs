@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use tank01_data::{PollEvent, ProviderOutcome};
 
-use crate::{LiveGame, LiveSlate};
+use nfl_model::{LiveGame, LiveSlate};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FeedTerminal {

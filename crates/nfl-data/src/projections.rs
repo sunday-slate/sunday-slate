@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
-use nfl_model::{NflPlayerId, ProjectionReport, SeasonWeek};
+use nfl_model::{NflPlayerId, ProjectionReport, SeasonWeek, TeamAbbr};
 use tank01_data::{ProjectionPoller, ProviderOutcome, Tank01Client};
 use time::OffsetDateTime;
 use tokio::sync::{Notify, watch};
@@ -19,7 +19,7 @@ use tracing::field::Empty;
 use crate::polled::PolledFeed;
 use crate::store::player_link;
 use crate::store::projections::{self, ProjectionSubject, ProjectionUpdate};
-use crate::{NflData, NflDataError, TeamAbbr, scoring};
+use crate::{NflData, NflDataError, scoring};
 
 /// How often the backfill retries weeks that are still missing, polled week
 /// or not.

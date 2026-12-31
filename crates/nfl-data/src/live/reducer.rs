@@ -4,7 +4,10 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-use nfl_model::NflPlayerId;
+use nfl_model::{
+    Game, InjuryDesignation, LiveGame, LiveGamePhase, LiveGameSnapshot, LivePlayerStats,
+    LiveTeamStats, NflPlayerId, PlayerWeekStats, TeamAbbr,
+};
 use tank01_data::{PollEvent, ProviderOutcome, ProviderResponse};
 use time::OffsetDateTime;
 
@@ -12,10 +15,6 @@ use super::identity::{IdentityMatch, IdentityRecord, LiveIdentityIndex, normaliz
 use super::{Coverage, GAME_REGULATION_MINUTES, GameClock, PickScore, ScoreSource};
 use crate::scoring;
 use crate::slates::SlateId;
-use crate::{
-    Game, InjuryDesignation, LiveGame, LiveGamePhase, LiveGameSnapshot, LivePlayerStats,
-    LiveTeamStats, PlayerWeekStats, TeamAbbr,
-};
 
 /// How long an in-progress game's last observation stays fresh.
 const OBSERVATION_FRESHNESS: time::Duration = time::Duration::seconds(60);
@@ -595,7 +594,7 @@ impl SnapshotReducer {
 
     fn apply_scoreboard(
         &mut self,
-        response: &ProviderResponse<crate::LiveScoreboard>,
+        response: &ProviderResponse<nfl_model::LiveScoreboard>,
         feed_games: &[LiveGame],
     ) {
         match &response.outcome {

@@ -138,20 +138,20 @@ async fn contest_detail_lights_contests_tab_when_not_current() {
     let app = TestApp::new().await;
     let gen_team = factories::team(&app.pool, TeamOptions::default()).await;
     app.login_as(&gen_team.owner).await;
-    let week1 = nfl_data::SeasonWeek {
-        season: nfl_data::Season(2026),
-        week: nfl_data::Week(1),
+    let week1 = nfl_model::SeasonWeek {
+        season: nfl_model::Season(2026),
+        week: nfl_model::Week(1),
     };
-    let week2 = nfl_data::SeasonWeek {
-        week: nfl_data::Week(2),
+    let week2 = nfl_model::SeasonWeek {
+        week: nfl_model::Week(2),
         ..week1
     };
-    let game = |id: &str, week: nfl_data::SeasonWeek, kickoff| nfl_data::Game {
+    let game = |id: &str, week: nfl_model::SeasonWeek, kickoff| nfl_model::Game {
         game_id: id.into(),
         season_week: week,
         kickoff: Some(kickoff),
-        home_team: nfl_data::TeamAbbr::KC,
-        away_team: nfl_data::TeamAbbr::BUF,
+        home_team: nfl_model::TeamAbbr::KC,
+        away_team: nfl_model::TeamAbbr::BUF,
         home_score: None,
         away_score: None,
     };

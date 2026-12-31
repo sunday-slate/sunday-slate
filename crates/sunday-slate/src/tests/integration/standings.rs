@@ -11,9 +11,9 @@ use crate::tests::test_app::TestApp;
 
 #[tokio::test]
 async fn pre_week_one_lists_every_team_without_scores_or_ranks() {
-    let week = nfl_data::SeasonWeek {
-        season: nfl_data::Season(2025),
-        week: nfl_data::Week(1),
+    let week = nfl_model::SeasonWeek {
+        season: nfl_model::Season(2025),
+        week: nfl_model::Week(1),
     };
     let app = TestApp::in_season(week.season).await;
     let pool = app.pool.clone();

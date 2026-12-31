@@ -5,7 +5,7 @@ use crate::tests::factories::{self, LeagueOptions, TeamOptions, UserOptions};
 use crate::tests::publish_slate;
 use crate::tests::test_app::TestApp;
 use http::StatusCode;
-use nfl_data::Game;
+use nfl_model::Game;
 use time::OffsetDateTime;
 use time::macros::datetime;
 
@@ -264,7 +264,7 @@ const KICKOFF: OffsetDateTime = datetime!(2025-09-07 17:00 UTC);
 /// user is not currently in switches the active league.
 #[tokio::test]
 async fn entry_page_sticky_switches_the_active_league() {
-    let app = TestApp::in_season(nfl_data::Season(2025)).await;
+    let app = TestApp::in_season(nfl_model::Season(2025)).await;
     let pool = app.pool.clone();
 
     // Created first, so it holds the lower id and is where the fallback starts.
@@ -283,9 +283,9 @@ async fn entry_page_sticky_switches_the_active_league() {
         kickoff: Some(KICKOFF),
         ..factories::game(SLATE_GAME, 1)
     };
-    let week = nfl_data::SeasonWeek {
-        season: nfl_data::Season(2025),
-        week: nfl_data::Week(1),
+    let week = nfl_model::SeasonWeek {
+        season: nfl_model::Season(2025),
+        week: nfl_model::Week(1),
     };
     let slate = publish_slate(&app, week, &[scheduled], &[]).await;
     let entry_id = factories::full_entry(&pool, slate, owner.team.id, "00-A").await;

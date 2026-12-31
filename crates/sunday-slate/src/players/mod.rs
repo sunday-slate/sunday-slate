@@ -7,10 +7,10 @@ mod handlers;
 pub mod service;
 
 use crate::AppState;
-use crate::entries::NflPlayerId;
 use axum::Router;
 use axum::routing::get;
 use nfl_data::slates::SlateId;
+use nfl_model::NflPlayerId;
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/contests/{id}/players/{gsis_id}", get(handlers::show))

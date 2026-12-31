@@ -9,7 +9,7 @@ use crate::sessions;
 use crate::state::Shutdown;
 use crate::{AppState, Config, Db};
 pub struct App {
-    pub router: Router,
+    pub(crate) router: Router,
     pub(crate) state: AppState,
 }
 
@@ -19,7 +19,7 @@ impl App {
         Self::build_with_mailer(config, mailer).await
     }
 
-    pub async fn build_with_mailer(config: Config, mailer: Mailer) -> anyhow::Result<Self> {
+    pub(crate) async fn build_with_mailer(config: Config, mailer: Mailer) -> anyhow::Result<Self> {
         create_private_dir(&config.storage_dir).with_context(|| {
             format!(
                 "creating the storage directory {}",

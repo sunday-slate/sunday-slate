@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::{Player, WeeklyRosterEntry};
+use nfl_model::{Player, WeeklyRosterEntry};
 
 /// Lowercase, drop non-alphanumerics, collapse whitespace. Must match
 /// sunday-slate's live identity normalization exactly.
@@ -221,7 +221,7 @@ mod tests {
 
     fn weekly(gsis: Option<&str>, name: &str, pos: Option<&str>, team: &str) -> WeeklyRosterEntry {
         WeeklyRosterEntry {
-            season_week: crate::SeasonWeek::new(crate::Season(2025), crate::Week(1))
+            season_week: nfl_model::SeasonWeek::new(nfl_model::Season(2025), nfl_model::Week(1))
                 .expect("valid fixture week"),
             team: team.parse().unwrap(),
             gsis_id: gsis.map(Into::into),

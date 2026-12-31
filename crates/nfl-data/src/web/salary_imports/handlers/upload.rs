@@ -109,11 +109,10 @@ async fn read_upload(season: Season, mut mp: Multipart) -> Result<SalaryUpload, 
 mod tests {
     use std::collections::HashMap;
 
-    use crate::DfsPosition;
     use crate::web::tests::salary_fixture::{admin_slate_id, admin_state, upload_form};
     use axum::http::StatusCode;
     use axum_test::multipart::{MultipartForm, Part};
-    use nfl_model::{DfsPositionSlotType, NflPlayerId};
+    use nfl_model::{DfsPosition, DfsPositionSlotType, NflPlayerId};
 
     #[tokio::test]
     async fn upload_uses_the_configured_season_and_posted_week() {
@@ -164,11 +163,11 @@ mod tests {
             .nfl
             .import(
                 &[],
-                &[crate::Game {
+                &[nfl_model::Game {
                     game_id: "2025_21_BUF_NYJ".into(),
-                    season_week: crate::SeasonWeek {
-                        season: crate::Season(2025),
-                        week: crate::Week(21),
+                    season_week: nfl_model::SeasonWeek {
+                        season: nfl_model::Season(2025),
+                        week: nfl_model::Week(21),
                     },
                     kickoff: None,
                     home_team: "NYJ".parse().unwrap(),

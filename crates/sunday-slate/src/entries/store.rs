@@ -4,13 +4,13 @@ use itertools::Itertools;
 
 use crate::entries::model::{
     ContestEntry, EntryDetails, EntryId, EntrySlot, EntryTeam, FantasyTeamEntries,
-    FantasyTeamEntry, Lineup, LineupError, NflPlayerId, PlayerOrDefenseId, RosterSlot,
+    FantasyTeamEntry, Lineup, LineupError, RosterSlot,
 };
 use crate::fantasy_teams::FantasyTeamId;
 use crate::media::MediaId;
 use crate::media::store::{LogoColumns, build_logo};
-use nfl_data::TeamAbbr;
 use nfl_data::slates::SlateId;
+use nfl_model::{NflPlayerId, PlayerOrDefenseId, TeamAbbr};
 use sqlx::{Sqlite, SqliteConnection};
 use time::PrimitiveDateTime;
 
@@ -323,10 +323,8 @@ where
     E: sqlx::Executor<'e, Database = Sqlite> + Copy,
 {
     let Some(h) = sqlx::query!(
-        r#"SELECT e.id            AS "id!: EntryId",
-                  ft.league_id    AS "league_id!: i64",
+        r#"SELECT ft.league_id    AS "league_id!: i64",
                   e.slate_id      AS "slate_id!: SlateId",
-                  ft.id           AS "team_id!: FantasyTeamId",
                   ft.user_id      AS "user_id!: i64",
                   ft.name         AS "team_name!: String",
                   ft.owner_name   AS "owner_name!: String",
@@ -371,11 +369,9 @@ where
     })?;
 
     Ok(Some(EntryDetails {
-        id: h.id,
         league_id: h.league_id,
         slate_id: h.slate_id,
         team: EntryTeam {
-            id: h.team_id,
             user_id: h.user_id,
             name: h.team_name,
             owner_name: h.owner_name,
@@ -829,11 +825,9 @@ mod tests {
             .await
             .expect("load")
             .expect("found");
-        assert_eq!(entry.id, EntryId(entry_id));
         assert_eq!(entry.league_id, fixture.league.id);
         assert_eq!(entry.slate_id, slate(5));
-        assert_eq!(entry.team.id, FantasyTeamId(fixture.team.id));
-        assert_eq!(entry.team.user_id, fixture.team.user_id);
+        assert_eq!(entry.team.user_id, fixture.owner.id);
         assert_eq!(entry.team.name, fixture.team.name);
         assert_eq!(entry.team.owner_name, fixture.team.owner_name);
         assert!(entry.team.logo.is_none());

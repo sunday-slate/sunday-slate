@@ -1,9 +1,7 @@
 use crate::fantasy_teams::FantasyTeamId;
 use crate::media::Media;
 use nfl_data::slates::SlateId;
-use nfl_data::{DfsPosition, TeamAbbr};
-
-pub use nfl_model::NflPlayerId;
+use nfl_model::{DfsPosition, NflPlayerId, PlayerOrDefenseId, TeamAbbr};
 
 /// A lineup's nine roster slots. Stored as TEXT (`"QB"`, `"RB1"`, ...) in
 /// `entry_slots.roster_slot`; the sqlx derive decodes that column directly.
@@ -111,8 +109,6 @@ impl RosterSlot {
         }
     }
 }
-
-pub use nfl_model::PlayerOrDefenseId;
 
 /// One `entry_slots` row, typed: which slot and what it holds.
 #[derive(Debug, Clone, PartialEq)]
@@ -279,7 +275,6 @@ pub struct EntryId(pub i64);
 /// slate, league, and owning fantasy team.
 #[derive(Debug, Clone)]
 pub struct EntryDetails {
-    pub id: EntryId,
     pub league_id: i64,
     pub slate_id: SlateId,
     pub team: EntryTeam,
@@ -289,7 +284,6 @@ pub struct EntryDetails {
 /// The owning fantasy team, as the entry page needs it.
 #[derive(Debug, Clone)]
 pub struct EntryTeam {
-    pub id: FantasyTeamId,
     /// Who owns the entry — the page shows unplayed picks to this user alone.
     pub user_id: i64,
     pub name: String,

@@ -32,10 +32,6 @@ impl FormErrors {
         self.0.get(name).map(Vec::as_slice).unwrap_or(&[])
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
     /// Build a one-field, one-message error set (for checks garde can't express,
     /// e.g. a database uniqueness rule).
     pub fn single(field: &str, message: &str) -> Self {
@@ -58,7 +54,6 @@ pub fn form_response(htmx: bool, view: &impl FormView) -> Result<Response, AppEr
     Ok(Html(html).into_response())
 }
 
-#[macro_export]
 macro_rules! form_view {
     ($t:ty) => {
         impl $crate::web::FormView for $t {
@@ -68,6 +63,7 @@ macro_rules! form_view {
         }
     };
 }
+pub(crate) use form_view;
 
 pub trait FormInput: DeserializeOwned + garde::Validate<Context = ()> + Send {
     type View: FormView;
@@ -120,7 +116,6 @@ mod tests {
             panic!("expected error")
         };
         let fe = FormErrors::from(&report);
-        assert!(!fe.is_empty());
         let msgs = fe.field("email");
         assert_eq!(msgs.len(), 1);
         assert!(msgs[0].contains("not a valid email"));

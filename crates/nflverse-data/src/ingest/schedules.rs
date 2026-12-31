@@ -2,9 +2,9 @@ use serde::Deserialize;
 use time::macros::format_description;
 use time::{Date, PrimitiveDateTime, Time, UtcOffset};
 
-use crate::error::NflDataError;
+use crate::error::NflverseDataError;
 use crate::ingest::{parse_csv, parse_season_type};
-use crate::model::{Game, Season, SeasonWeek, TeamAbbr, Week};
+use nfl_model::{Game, Season, SeasonWeek, TeamAbbr, Week};
 
 /// nflverse games.csv columns (subset we map). Names must match upstream.
 #[derive(Debug, Deserialize)]
@@ -21,7 +21,11 @@ struct RawGame {
     home_score: Option<i32>,
 }
 
-pub(crate) fn parse(asset: &str, bytes: &[u8], season: Season) -> Result<Vec<Game>, NflDataError> {
+pub(crate) fn parse(
+    asset: &str,
+    bytes: &[u8],
+    season: Season,
+) -> Result<Vec<Game>, NflverseDataError> {
     parse_csv(asset, bytes, |raw: RawGame| {
         if Season(raw.season) != season {
             return Ok(None);
@@ -39,7 +43,7 @@ pub(crate) fn parse(asset: &str, bytes: &[u8], season: Season) -> Result<Vec<Gam
                 // transition window.
                 Some(
                     PrimitiveDateTime::new(gameday, hm)
-                        .assume_offset(crate::eastern::eastern_offset(gameday))
+                        .assume_offset(nfl_model::eastern_offset(gameday))
                         .to_offset(UtcOffset::UTC),
                 )
             }
@@ -70,7 +74,7 @@ mod tests {
     use time::macros::{date, datetime};
 
     use super::*;
-    use crate::model::{Season, Week};
+    use nfl_model::{Season, Week};
 
     // Header + rows verbatim from nflverse games.csv (2026-07-01).
     const GAMES_CSV: &str = "\
@@ -126,7 +130,7 @@ game_id,season,game_type,week,gameday,weekday,gametime,away_team,away_score,home
 
     #[test]
     fn us_eastern_dst_boundaries() {
-        use crate::eastern::eastern_offset;
+        use nfl_model::eastern_offset;
 
         // 2026: DST starts Sun Mar 8, ends Sun Nov 1.
         assert_eq!(eastern_offset(date!(2026 - 03 - 07)).whole_hours(), -5);

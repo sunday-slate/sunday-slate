@@ -38,12 +38,6 @@ impl Flash {
         }
     }
 
-    /// Build a success flash directly, bypassing the session message store.
-    /// Used for one-off htmx toast fragments where there's no redirect.
-    pub fn success(text: impl Into<String>) -> Self {
-        Self::from_level(Level::Success, text.into())
-    }
-
     /// Build an info flash directly, bypassing the session message store.
     pub fn info(text: impl Into<String>) -> Self {
         Self::from_level(Level::Info, text.into())
@@ -160,7 +154,7 @@ mod tests {
     #[test]
     fn flash_oob_renders_oob_swap_with_message() {
         let html = FlashOob {
-            flashes: vec![Flash::success("Saved.")],
+            flashes: vec![Flash::from_level(Level::Success, "Saved.".into())],
         }
         .render()
         .expect("render oob");

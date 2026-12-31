@@ -16,8 +16,9 @@ use sqlx::{
     },
 };
 
-use crate::error::NflDataError;
-use crate::model::{Dataset, Season};
+use crate::error::NflverseDataError;
+use crate::model::Dataset;
+use nfl_model::Season;
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
@@ -27,7 +28,7 @@ pub(crate) struct Store {
 }
 
 impl Store {
-    pub(crate) async fn open(database_url: &str) -> Result<Self, NflDataError> {
+    pub(crate) async fn open(database_url: &str) -> Result<Self, NflverseDataError> {
         let base = SqliteConnectOptions::from_str(database_url)?
             .create_if_missing(true)
             .journal_mode(SqliteJournalMode::Wal)
@@ -62,7 +63,7 @@ impl Store {
 
     /// Rebuilds the file, then truncates the WAL, which VACUUM fills with a
     /// copy of the whole database.
-    pub(crate) async fn compact(&self) -> Result<(), NflDataError> {
+    pub(crate) async fn compact(&self) -> Result<(), NflverseDataError> {
         sqlx::query("VACUUM").execute(&self.write).await?;
         sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
             .execute(&self.write)
@@ -77,8 +78,8 @@ impl Store {
     /// Run a write inside a BEGIN IMMEDIATE transaction. Commits on Ok, rolls back on Err.
     pub(crate) async fn write_tx<T>(
         &self,
-        f: impl AsyncFnOnce(&mut SqliteConnection) -> Result<T, NflDataError>,
-    ) -> Result<T, NflDataError> {
+        f: impl AsyncFnOnce(&mut SqliteConnection) -> Result<T, NflverseDataError>,
+    ) -> Result<T, NflverseDataError> {
         let mut tx = self.write.begin_with("BEGIN IMMEDIATE").await?;
         let value = f(&mut *tx).await?;
         tx.commit().await?;
@@ -92,7 +93,7 @@ impl Store {
 pub(crate) async fn prune_other_seasons(
     conn: &mut SqliteConnection,
     season: Season,
-) -> Result<u64, NflDataError> {
+) -> Result<u64, NflverseDataError> {
     let games = sqlx::query("DELETE FROM games WHERE season != ? AND NOT kickoff_override")
         .bind(season)
         .execute(&mut *conn)
@@ -155,7 +156,7 @@ mod tests {
             .unwrap();
 
         let (inserted, wait_for_insert) = tokio::sync::oneshot::channel();
-        let abandoned = store.write_tx(async |conn| -> Result<(), NflDataError> {
+        let abandoned = store.write_tx(async |conn| -> Result<(), NflverseDataError> {
             sync_state::record(conn, &asset("abandoned.csv")).await?;
             inserted.send(()).unwrap();
             std::future::pending().await

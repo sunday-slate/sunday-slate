@@ -1,4 +1,4 @@
-{# A tap-to-expand player card. `row` is an `entries::service::SlotRow`; `id`
+{# A tap-to-expand player card. `row` is an `entries::lineup_view::SlotRow`; `id`
    prefixes the ids live updates swap by, and is empty when the list swaps whole.
    `detail` is the player page link, `None` for a DST. #}
 {% import "draft_entry/info_columns.html" as info %}
@@ -68,7 +68,7 @@
 {% macro breakdown(id, row) %}
 <div{% call part_id(id, "breakdown") %}{% endcall %}>
   {% for line in row.breakdown() %}
-  <div class="score-line"><span>{{ line.label() }}</span><b>{{ line.points_str() }}</b></div>
+  <div class="score-line"><span>{{ line.label() }}</span><b>{{ crate::format::format_points(*line.points) }}</b></div>
   {% endfor %}
 </div>
 {% endmacro %}

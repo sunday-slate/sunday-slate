@@ -1,7 +1,7 @@
 use sqlx::{SqliteConnection, SqlitePool};
 use time::OffsetDateTime;
 
-use crate::error::NflDataError;
+use crate::error::NflverseDataError;
 
 /// Identity of one release asset being written; recorded with the data in the
 /// same transaction so cache state can never drift from table contents.
@@ -16,7 +16,7 @@ pub(crate) struct FreshnessRow {
     pub last_synced_at: OffsetDateTime,
 }
 
-pub(crate) async fn freshness(pool: &SqlitePool) -> Result<Vec<FreshnessRow>, NflDataError> {
+pub(crate) async fn freshness(pool: &SqlitePool) -> Result<Vec<FreshnessRow>, NflverseDataError> {
     Ok(sqlx::query_as!(
         FreshnessRow,
         r#"SELECT release_tag AS "release_tag!: String",
@@ -35,7 +35,7 @@ pub(crate) async fn is_current(
     release_tag: &str,
     asset_name: &str,
     updated_at: &str,
-) -> Result<bool, NflDataError> {
+) -> Result<bool, NflverseDataError> {
     let stored = sqlx::query_scalar!(
         r#"SELECT upstream_updated_at FROM sync_state WHERE release_tag = ? AND asset_name = ?"#,
         release_tag,
@@ -49,7 +49,7 @@ pub(crate) async fn is_current(
 pub(crate) async fn record(
     conn: &mut SqliteConnection,
     asset: &SyncedAsset<'_>,
-) -> Result<(), NflDataError> {
+) -> Result<(), NflverseDataError> {
     sqlx::query!(
         r#"INSERT INTO sync_state (release_tag, asset_name, upstream_updated_at)
            VALUES (?, ?, ?)
@@ -65,7 +65,7 @@ pub(crate) async fn record(
     Ok(())
 }
 
-pub(crate) async fn record_check(conn: &mut SqliteConnection) -> Result<(), NflDataError> {
+pub(crate) async fn record_check(conn: &mut SqliteConnection) -> Result<(), NflverseDataError> {
     sqlx::query(
         "INSERT INTO sync_check (id, checked_at) VALUES (1, datetime('now', 'subsec'))
          ON CONFLICT (id) DO UPDATE SET checked_at = excluded.checked_at",
@@ -75,7 +75,9 @@ pub(crate) async fn record_check(conn: &mut SqliteConnection) -> Result<(), NflD
     Ok(())
 }
 
-pub(crate) async fn last_check(pool: &SqlitePool) -> Result<Option<OffsetDateTime>, NflDataError> {
+pub(crate) async fn last_check(
+    pool: &SqlitePool,
+) -> Result<Option<OffsetDateTime>, NflverseDataError> {
     Ok(sqlx::query_scalar(
         "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', checked_at) FROM sync_check WHERE id = 1",
     )

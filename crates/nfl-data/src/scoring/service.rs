@@ -1,8 +1,8 @@
 //! Scoring assembly a handler can call: load the stats a set of contests
 //! needs, then score each fantasy team's entries against them.
 
-use crate::{NflData, NflDataError, SeasonWeek, TeamAbbr, Week};
-use nfl_model::NflPlayerId;
+use crate::{NflData, NflDataError};
+use nfl_model::{NflPlayerId, SeasonWeek, TeamAbbr, Week};
 use std::collections::{HashMap, HashSet};
 
 use crate::scoring::{self, PointsPerGame};
@@ -80,7 +80,7 @@ mod tests {
 
     use crate::test::factories::game_at;
     use crate::test::test_support::TestNfl;
-    use crate::{Game, PlayerWeekStats, Season, SeasonWeek, TeamWeekStats};
+    use nfl_model::{Game, PlayerWeekStats, Season, SeasonWeek, TeamWeekStats};
 
     fn week(season: u16, week: u8) -> SeasonWeek {
         SeasonWeek::new(Season(season), Week(week)).expect("valid fixture week")

@@ -8,7 +8,8 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use anyhow::{Context, anyhow, bail};
-use nfl_data::{ESPN_API_BASE, NflDataConfig, Season, Tank01Config};
+use nfl_data::{ESPN_API_BASE, NflDataConfig, Tank01Config};
+use nfl_model::Season;
 use serde::Deserialize;
 use time::OffsetDateTime;
 
@@ -41,11 +42,11 @@ const TOOLING_VARS: [&str; 2] = ["PORT", "CONTAINER"];
 #[derive(Debug, Clone)]
 pub struct Config {
     pub bind_addr: String,
-    pub base_url: String,
-    pub mail_from: String,
-    pub storage_dir: PathBuf,
-    pub smtp: Option<SmtpConfig>,
-    pub nfl: NflDataConfig,
+    pub(crate) base_url: String,
+    pub(crate) mail_from: String,
+    pub(crate) storage_dir: PathBuf,
+    pub(crate) smtp: Option<SmtpConfig>,
+    pub(crate) nfl: NflDataConfig,
 }
 
 /// Non-secret settings as `config.toml` and the environment give them.
@@ -372,7 +373,7 @@ mod tests {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
 
-    use nfl_data::Season;
+    use nfl_model::Season;
     use time::OffsetDateTime;
 
     use super::Config;

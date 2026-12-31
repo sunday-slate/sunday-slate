@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use crate::error::NflDataError;
+use crate::error::NflverseDataError;
 use crate::ingest::{parse_csv, parse_season_type};
-use crate::model::{Season, SeasonType, SeasonWeek, TeamAbbr, TeamWeekStats, Week};
+use nfl_model::{Season, SeasonType, SeasonWeek, TeamAbbr, TeamWeekStats, Week};
 
 /// pbp columns we read. serde-csv matches by header name and ignores the
 /// feed's other ~350 columns. Counting flags arrive as "1"/"0"/"" floats.
@@ -75,7 +75,7 @@ struct GameAccum {
 }
 
 /// Aggregate one season's play-by-play into per-team-week DST rows.
-pub(crate) fn parse(asset: &str, bytes: &[u8]) -> Result<Vec<TeamWeekStats>, NflDataError> {
+pub(crate) fn parse(asset: &str, bytes: &[u8]) -> Result<Vec<TeamWeekStats>, NflverseDataError> {
     // Keyed by game_id; each game accumulates both teams. parse_csv gives strict
     // row errors (a malformed play fails the asset, as with every other feed).
     let plays = parse_csv(asset, bytes, |raw: RawPlay| {
@@ -307,7 +307,7 @@ mod tests {
         for week in [0, 23] {
             let err = parse("play_by_play_2025.csv", one_play(week, "REG").as_bytes()).unwrap_err();
             assert!(
-                matches!(err, NflDataError::Parse { .. }),
+                matches!(err, NflverseDataError::Parse { .. }),
                 "expected a row parse error, got {err:?}"
             );
             assert!(err.to_string().contains("row 2"), "{err}");
@@ -323,7 +323,7 @@ mod tests {
             )
             .unwrap_err();
             assert!(
-                matches!(err, NflDataError::Parse { .. }),
+                matches!(err, NflverseDataError::Parse { .. }),
                 "expected a row parse error, got {err:?}"
             );
             assert!(err.to_string().contains("row 2"), "{err}");

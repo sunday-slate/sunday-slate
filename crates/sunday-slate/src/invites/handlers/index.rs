@@ -64,14 +64,11 @@ mod tests {
 
     use crate::tests::{TestApp, factories};
     use http::StatusCode;
-    use time::macros::datetime;
 
     fn pending(id: i64) -> PendingInvite {
-        let ts = datetime!(2026-09-05 12:00:00);
         PendingInvite {
             id,
             email: "friend@example.com".to_string(),
-            expires_at: ts,
             accepted_at: None,
         }
     }

@@ -264,7 +264,7 @@ mod tests {
             if succeeds {
                 assert!(
                     !nfl.nflverse
-                        .games(crate::Season(2025))
+                        .games(nfl_model::Season(2025))
                         .await
                         .unwrap()
                         .is_empty()

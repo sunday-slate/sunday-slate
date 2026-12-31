@@ -1,8 +1,8 @@
 use axum::Router;
 use axum_test::multipart::{MultipartForm, Part};
-use nfl_data::{
-    Game, NflData, NflDataConfig, Player, PlayerWeekStats, Season, SeasonWeek, Snapshot,
-    Tank01Config, TeamAbbr, TeamWeekStats, Week, slates::SlateId,
+use nfl_data::{NflData, NflDataConfig, Snapshot, Tank01Config, slates::SlateId};
+use nfl_model::{
+    Game, NflPlayerId, Player, PlayerWeekStats, Season, SeasonWeek, TeamAbbr, TeamWeekStats, Week,
 };
 use std::path::Path;
 use std::sync::Arc;
@@ -13,7 +13,6 @@ use time::macros::datetime;
 use axum::http::StatusCode;
 use axum_test::{TestResponse, TestServer};
 use nfl_fakes::{FakeNflverse, FakeTank01, LiveWeek};
-use nfl_model::NflPlayerId;
 use sqlx::SqlitePool;
 use utils::Secret;
 

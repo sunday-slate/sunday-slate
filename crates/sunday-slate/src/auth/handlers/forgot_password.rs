@@ -1,6 +1,6 @@
 use crate::auth::reset;
-use crate::web::{FormErrors, FormInput, Valid, redirect};
-use crate::{AppError, AppState, form_view};
+use crate::web::{FormErrors, FormInput, Valid, form_view, redirect};
+use crate::{AppError, AppState};
 use askama::Template;
 use axum::extract::State;
 use axum::response::{Html, IntoResponse};

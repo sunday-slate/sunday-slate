@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "INSERT INTO leagues (name) VALUES (?1)\n           RETURNING id AS \"id!: i64\",\n                     name AS \"name!: String\",\n                     created_at AS \"created_at!: PrimitiveDateTime\",\n                     updated_at AS \"updated_at!: PrimitiveDateTime\"",
+  "query": "SELECT i.id AS \"id!: i64\",\n                  i.email AS \"email!: String\",\n                  i.token_hash AS \"token_hash!: String\",\n                  l.name AS \"league_name!: String\"\n           FROM invites i\n           JOIN leagues l ON l.id = i.league_id\n           WHERE i.id = ?1\n             AND i.accepted_at IS NULL\n             AND i.expires_at > datetime('now','subsec')",
   "describe": {
     "columns": [
       {
@@ -9,41 +9,41 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "leagues",
+            "table": "invites",
             "name": "id"
           }
         }
       },
       {
-        "name": "name!: String",
+        "name": "email!: String",
         "ordinal": 1,
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "leagues",
-            "name": "name"
+            "table": "invites",
+            "name": "email"
           }
         }
       },
       {
-        "name": "created_at!: PrimitiveDateTime",
+        "name": "token_hash!: String",
         "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "leagues",
-            "name": "created_at"
+            "table": "invites",
+            "name": "token_hash"
           }
         }
       },
       {
-        "name": "updated_at!: PrimitiveDateTime",
+        "name": "league_name!: String",
         "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "leagues",
-            "name": "updated_at"
+            "name": "name"
           }
         }
       }
@@ -58,5 +58,5 @@
       false
     ]
   },
-  "hash": "2ad04e56f40b222c1c0d8b41291ce7c46773d7429e6c20d547f320c045a5363a"
+  "hash": "9b69f3448ee9603552286a559f6d228939df69c4826a01c019330c55695c5e0a"
 }

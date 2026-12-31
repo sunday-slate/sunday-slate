@@ -1,8 +1,8 @@
 //! `GET /` dispatch and shell-level home behavior, exercised through HTTP.
 
 use axum::http::StatusCode;
-use nfl_data::{Game, Season, SeasonWeek, TeamAbbr, Week};
 use nfl_fakes::LiveWeek;
+use nfl_model::{Game, Season, SeasonWeek, TeamAbbr, Week};
 use time::macros::datetime;
 use time::{Duration, OffsetDateTime};
 

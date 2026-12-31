@@ -1,12 +1,12 @@
 pub mod handlers;
+pub mod lineup_view;
+mod load;
 pub mod model;
-pub mod service;
+pub mod ownership;
+pub mod preview;
 pub mod store;
 
-pub use model::{
-    ContestEntry, EntryDetails, EntryId, EntrySlot, EntryTeam, FantasyTeamEntries,
-    FantasyTeamEntry, Lineup, LineupError, NflPlayerId, PlayerOrDefenseId, RosterSlot,
-};
+pub use model::{ContestEntry, EntryId, EntrySlot, FantasyTeamEntry, Lineup, RosterSlot};
 pub use store::EntriesError;
 
 use crate::AppState;
