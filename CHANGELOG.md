@@ -20,6 +20,7 @@ What changed in each release of Sunday Slate, newest first.
 ### Fixed
 
 - Live projections for defenses account for the points they are expected to allow.
+- Players lose 2 points for a fumble lost on a return, in past contests too.
 
 ## 0.3.0 - 2026-12-26
 

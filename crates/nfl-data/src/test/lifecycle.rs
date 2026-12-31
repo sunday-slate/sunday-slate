@@ -287,7 +287,7 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
     const MOCK_PLAYERS_HEADER: &str =
         "gsis_id,espn_id,display_name,first_name,last_name,position,latest_team,headshot";
     /// The nflverse stats_player_week columns the ingest maps.
-    const MOCK_STATS_HEADER: &str = "player_id,season,week,season_type,team,opponent_team,completions,attempts,passing_yards,passing_tds,passing_interceptions,passing_2pt_conversions,carries,rushing_yards,rushing_tds,rushing_fumbles_lost,rushing_2pt_conversions,receptions,targets,receiving_yards,receiving_tds,receiving_fumbles_lost,receiving_2pt_conversions,sack_fumbles_lost,special_teams_tds,fumble_recovery_tds";
+    const MOCK_STATS_HEADER: &str = "player_id,season,week,season_type,team,opponent_team,completions,attempts,passing_yards,passing_tds,passing_interceptions,passing_2pt_conversions,carries,rushing_yards,rushing_tds,rushing_2pt_conversions,receptions,targets,receiving_yards,receiving_tds,receiving_2pt_conversions,fumbles_lost_total,special_teams_tds,fumble_recovery_tds";
 
     /// The nflverse week-14 schedule row with a fixed kickoff. `gametime` is
     /// US Eastern, so the fixture kickoff sits in the Sunday slate window.
@@ -313,7 +313,7 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
         format!(
             "{MOCK_STATS_HEADER}\n\
              {player_id},{season},{week},REG,{team},{opponent},\
-             0,0,0,0,0,0,1,{rushing_yards},1,0,0,0,0,0,0,0,0,0,0,0\n"
+             0,0,0,0,0,0,1,{rushing_yards},1,0,0,0,0,0,0,0,0,0\n"
         )
     }
 
