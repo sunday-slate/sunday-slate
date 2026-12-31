@@ -1,11 +1,10 @@
 // ── Free helpers ──
 
-use std::str::FromStr;
 use std::time::Duration;
 
 use sqlx::SqlitePool;
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 
+use crate::Db;
 use crate::mail::Mailer;
 use axum_test::multipart::{MultipartForm, Part};
 use image::{DynamicImage, ImageFormat, RgbImage};
@@ -57,6 +56,26 @@ pub fn as_rendered(value: &str) -> String {
         .to_string()
 }
 
+/// The text of every element that matches the CSS selector, in page order, with
+/// whitespace collapsed. Select by id or attribute: classes change with the design.
+pub fn texts(html: &str, selector: &str) -> Vec<String> {
+    let parsed = scraper::Selector::parse(selector).expect("a valid selector");
+    scraper::Html::parse_document(html)
+        .select(&parsed)
+        .map(|element| {
+            let text: String = element.text().collect();
+            text.split_whitespace().collect::<Vec<_>>().join(" ")
+        })
+        .collect()
+}
+
+/// The text of the only element that matches.
+pub fn text_of(html: &str, selector: &str) -> String {
+    let mut found = texts(html, selector);
+    assert_eq!(found.len(), 1, "{selector} finds {found:?} in {html}");
+    found.remove(0)
+}
+
 /// Return the rendered list item containing `needle`.
 pub fn list_item_containing<'a>(html: &'a str, needle: &str) -> &'a str {
     let marker = html
@@ -101,29 +120,13 @@ pub fn form_body(pairs: &[(&str, &str)]) -> String {
         .finish()
 }
 
-/// A migrated, shared in-memory SQLite pool (one connection, so every query
-/// sees the same database). Mirrors the pragmas used by `db.rs`.
-pub(crate) async fn in_memory_pool() -> SqlitePool {
-    let options = SqliteConnectOptions::from_str("sqlite::memory:")
-        .expect("parse in-memory sqlite url")
-        .create_if_missing(true)
-        .journal_mode(SqliteJournalMode::Wal)
-        .synchronous(SqliteSynchronous::Normal)
-        .foreign_keys(true)
-        .busy_timeout(Duration::from_secs(10));
-
-    let pool = SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect_with(options)
+/// The app's own database handle on the file `#[sqlx::test]` made.
+pub async fn open_db(pool: &SqlitePool) -> Db {
+    let options = pool.connect_options();
+    let file = options.get_filename().display();
+    Db::open(&format!("sqlite://{file}"))
         .await
-        .expect("connect in-memory db");
-
-    sqlx::migrate!("./migrations")
-        .run(&pool)
-        .await
-        .expect("run migrations");
-
-    pool
+        .expect("open the test database")
 }
 
 /// A solid PNG of the given size.

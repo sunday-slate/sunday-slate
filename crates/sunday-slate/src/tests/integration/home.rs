@@ -5,6 +5,7 @@ use axum::http::StatusCode;
 use crate::tests::TestApp;
 use crate::tests::factories::{self, TeamOptions};
 use crate::tests::publish_slate;
+use crate::tests::utils::text_of;
 
 fn week(week: u8) -> nfl_data::SeasonWeek {
     nfl_data::SeasonWeek {
@@ -45,15 +46,10 @@ async fn a_contest_less_preseason_lands_on_standings() {
     );
 }
 
-#[sqlx::test]
-async fn current_redirects_to_the_latest_populated_week(pool: sqlx::SqlitePool) {
-    let nfl = std::sync::Arc::new(nfl_data::NflData::in_memory().await.unwrap());
-    let app = TestApp::from_pool_with_nfl_at(
-        pool.clone(),
-        nfl,
-        time::macros::datetime!(2026-09-14 12:00 UTC),
-    )
-    .await;
+#[tokio::test]
+async fn current_redirects_to_the_latest_populated_week() {
+    let app = TestApp::at(time::macros::datetime!(2026-09-14 12:00 UTC)).await;
+    let pool = app.pool.clone();
     let team = factories::team(&pool, TeamOptions::default()).await;
     app.login_as(&team.owner).await;
 
@@ -92,12 +88,10 @@ async fn current_redirects_to_the_latest_populated_week(pool: sqlx::SqlitePool) 
 
     let current = app.get(&format!("/contests/{}", wk2.0)).await;
     current.assert_status_ok();
-    assert!(
-        current.text().contains(
-            "href=\"/\" class=\"flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] font-semibold text-primary\" aria-current=\"page\""
-        ),
-        "the Current tab lights on the current slate's page: {}",
-        current.text()
+    assert_eq!(
+        text_of(&current.text(), r#"a[href="/"][aria-current="page"]"#),
+        "Current",
+        "the Current tab lights on the current slate's page"
     );
 
     let list = app.get("/contests").await;
@@ -116,11 +110,11 @@ async fn current_redirects_to_the_latest_populated_week(pool: sqlx::SqlitePool) 
 /// A two-day postseason slate is live, locked, and range-formatted; at the
 /// next Eastern midnight the owner's open row disappears and the finished
 /// contest awaits official stats instead of inventing zeros.
-#[sqlx::test]
-async fn multiday_slate_status_drives_catalog_details_and_open_rows(pool: sqlx::SqlitePool) {
-    let nfl = std::sync::Arc::new(nfl_data::NflData::in_memory().await.unwrap());
+#[tokio::test]
+async fn multiday_slate_status_drives_catalog_details_and_open_rows() {
     let sunday = time::macros::datetime!(2027-01-10 20:00 UTC);
-    let app = TestApp::from_pool_with_nfl_at(pool.clone(), nfl.clone(), sunday).await;
+    let app = TestApp::live_at(sunday).await;
+    let pool = app.pool.clone();
     let team = factories::team(&pool, TeamOptions::default()).await;
     app.login_as(&team.owner).await;
 
@@ -198,12 +192,9 @@ async fn multiday_slate_status_drives_catalog_details_and_open_rows(pool: sqlx::
         "no waiting section: {body}"
     );
 
-    let monday = TestApp::from_pool_with_nfl_at(
-        pool.clone(),
-        nfl,
-        time::macros::datetime!(2027-01-11 05:00 UTC),
-    )
-    .await;
+    let monday = app
+        .restart_at(time::macros::datetime!(2027-01-11 05:00 UTC))
+        .await;
     monday.login_as(&team.owner).await;
 
     let team_page = monday.get(&format!("/teams/{}", team.team.id)).await;
@@ -230,15 +221,10 @@ async fn multiday_slate_status_drives_catalog_details_and_open_rows(pool: sqlx::
 
 /// An upcoming slate's stored UTC kickoff renders as its Eastern wall clock in
 /// both the details header and the owner's open-row countdown.
-#[sqlx::test]
-async fn upcoming_utc_kickoff_renders_eastern_header_and_countdown(pool: sqlx::SqlitePool) {
-    let nfl = std::sync::Arc::new(nfl_data::NflData::in_memory().await.unwrap());
-    let app = TestApp::from_pool_with_nfl_at(
-        pool.clone(),
-        nfl,
-        time::macros::datetime!(2026-09-10 12:00 UTC),
-    )
-    .await;
+#[tokio::test]
+async fn upcoming_utc_kickoff_renders_eastern_header_and_countdown() {
+    let app = TestApp::at(time::macros::datetime!(2026-09-10 12:00 UTC)).await;
+    let pool = app.pool.clone();
     let team = factories::team(&pool, TeamOptions::default()).await;
     app.login_as(&team.owner).await;
 
@@ -276,15 +262,10 @@ async fn upcoming_utc_kickoff_renders_eastern_header_and_countdown(pool: sqlx::S
     );
 }
 
-#[sqlx::test]
-async fn catalog_keeps_started_slates_and_shows_the_current_week(pool: sqlx::SqlitePool) {
-    let nfl = std::sync::Arc::new(nfl_data::NflData::in_memory().await.unwrap());
-    let app = TestApp::from_pool_with_nfl_at(
-        pool.clone(),
-        nfl.clone(),
-        time::macros::datetime!(2027-01-20 12:00 UTC),
-    )
-    .await;
+#[tokio::test]
+async fn catalog_keeps_started_slates_and_shows_the_current_week() {
+    let app = TestApp::live_at(time::macros::datetime!(2026-11-26 16:00 UTC)).await;
+    let pool = app.pool.clone();
     let team = factories::team(&pool, TeamOptions::default()).await;
     app.login_as(&team.owner).await;
 
@@ -305,14 +286,7 @@ async fn catalog_keeps_started_slates_and_shows_the_current_week(pool: sqlx::Sql
     );
     publish_slate(&app, holiday_week, &[thanksgiving, sunday], &[]).await;
 
-    let before_kickoff = TestApp::from_pool_with_nfl_at(
-        pool.clone(),
-        nfl,
-        time::macros::datetime!(2026-11-26 16:00 UTC),
-    )
-    .await;
-    before_kickoff.login_as(&team.owner).await;
-    let list = before_kickoff.get("/contests").await;
+    let list = app.get("/contests").await;
     list.assert_status_ok();
     let body = list.text();
     for name in ["Week 12", "Thanksgiving"] {
@@ -337,14 +311,25 @@ async fn catalog_keeps_started_slates_and_shows_the_current_week(pool: sqlx::Sql
     };
     publish_slate(&app, wild_card, &[saturday], &[]).await;
 
-    let list = before_kickoff.get("/contests").await;
+    let list = app.get("/contests").await;
     list.assert_status_ok();
     let body = list.text();
     assert!(body.contains("Wild Card"), "the new current week is listed");
+    let after_wild_card = time::macros::datetime!(2027-01-20 12:00 UTC);
     for name in ["Week 12", "Thanksgiving"] {
         assert!(!body.contains(name), "{name} is still upcoming: {body}");
+        // Checked before the restart below, which reads the slates from disk again.
+        assert!(
+            app.nfl
+                .snapshot()
+                .slates()
+                .any(|slate| slate.name == name && !slate.upcoming(after_wild_card)),
+            "the running app keeps {name} and its kickoff"
+        );
     }
 
+    let app = app.restart_at(after_wild_card).await;
+    app.login_as(&team.owner).await;
     let list = app.get("/contests").await;
     list.assert_status_ok();
     let body = list.text();

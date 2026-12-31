@@ -237,9 +237,10 @@ async fn assert_cannot_edit(app: &TestApp, pool: &SqlitePool, team: &FantasyTeam
     assert!(stored_logo(pool, team_id).await.is_none());
 }
 
-#[sqlx::test]
-async fn mismatched_commissioner_cannot_edit_member_team(pool: SqlitePool) {
-    let app = TestApp::from_pool(pool.clone()).await;
+#[tokio::test]
+async fn mismatched_commissioner_cannot_edit_member_team() {
+    let app = TestApp::new().await;
+    let pool = app.pool.clone();
     let league = factories::league(&pool, LeagueOptions::default()).await;
     let member = factories::team(
         &pool,
@@ -256,9 +257,10 @@ async fn mismatched_commissioner_cannot_edit_member_team(pool: SqlitePool) {
 
 /// The site admin can view any league, with no team of their own there.
 /// The editing routes treat that like any other mismatch: 404, not 401.
-#[sqlx::test]
-async fn admin_without_a_team_in_the_league_gets_not_found(pool: SqlitePool) {
-    let app = TestApp::from_pool(pool.clone()).await;
+#[tokio::test]
+async fn admin_without_a_team_in_the_league_gets_not_found() {
+    let app = TestApp::new().await;
+    let pool = app.pool.clone();
     let admin = factories::user(
         &pool,
         UserOptions {

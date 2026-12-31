@@ -1,8 +1,5 @@
 //! Draft-entry editor: SlateId identity, save-by-slate, and write gates.
 
-use std::sync::Arc;
-
-use sqlx::SqlitePool;
 use time::OffsetDateTime;
 use time::macros::datetime;
 
@@ -46,19 +43,13 @@ fn players() -> Vec<nfl_data::Player> {
     ]
 }
 
-async fn app_at(pool: &SqlitePool, nfl: Arc<nfl_data::NflData>, now: OffsetDateTime) -> TestApp {
-    TestApp::from_pool_with_nfl_at(pool.clone(), nfl, now).await
-}
-
 /// Publish the fixture slate, create a team, and sign its owner in.
 async fn setup(
-    pool: &SqlitePool,
     now: OffsetDateTime,
     games: &[nfl_data::Game],
 ) -> (TestApp, i64, nfl_data::slates::SlateId) {
-    let nfl = Arc::new(nfl_data::NflData::in_memory().await.unwrap());
-    let app = app_at(pool, Arc::clone(&nfl), now).await;
-    let team = factories::team(pool, TeamOptions::default()).await;
+    let app = TestApp::at(now).await;
+    let team = factories::team(&app.pool, TeamOptions::default()).await;
     let slate = publish_slate(&app, week(), games, &players()).await;
     app.login_as(&team.owner).await;
     (app, team.team.id, slate)
@@ -75,9 +66,10 @@ const PICKS: [(&str, &str); 8] = [
     ("FLEX", "00-F"),
 ];
 
-#[sqlx::test]
-async fn resume_and_save_a_draft_by_slate_id(pool: SqlitePool) {
-    let (app, team_id, slate) = setup(&pool, BEFORE_KICKOFF, &[game()]).await;
+#[tokio::test]
+async fn resume_and_save_a_draft_by_slate_id() {
+    let (app, team_id, slate) = setup(BEFORE_KICKOFF, &[game()]).await;
+    let pool = app.pool.clone();
     assert_eq!(slate.0, 20260011);
 
     let editor_path = format!("/contests/{}/draft-entry", slate.0);
@@ -159,8 +151,8 @@ async fn resume_and_save_a_draft_by_slate_id(pool: SqlitePool) {
     );
 }
 
-#[sqlx::test]
-async fn picker_offers_slate_games_even_without_candidates_for_the_slot(pool: SqlitePool) {
+#[tokio::test]
+async fn picker_offers_slate_games_even_without_candidates_for_the_slot() {
     let early = nfl_data::Game {
         game_id: "2026_01_LV_DEN".into(),
         home_team: nfl_data::TeamAbbr::DEN,
@@ -171,7 +163,7 @@ async fn picker_offers_slate_games_even_without_candidates_for_the_slot(pool: Sq
         kickoff: Some(datetime!(2026-09-13 20:25 UTC)),
         ..game()
     };
-    let (app, _, slate) = setup(&pool, BEFORE_KICKOFF, &[late, early]).await;
+    let (app, _, slate) = setup(BEFORE_KICKOFF, &[late, early]).await;
 
     let response = app
         .get(&format!("/contests/{}/draft-entry/QB", slate.0))
@@ -190,9 +182,10 @@ async fn picker_offers_slate_games_even_without_candidates_for_the_slot(pool: Sq
     assert!(all < early && early < late, "games follow kickoff order");
 }
 
-#[sqlx::test]
-async fn unknown_slate_write_is_404_and_inserts_nothing(pool: SqlitePool) {
-    let (app, _team_id, _slate) = setup(&pool, BEFORE_KICKOFF, &[game()]).await;
+#[tokio::test]
+async fn unknown_slate_write_is_404_and_inserts_nothing() {
+    let (app, _team_id, _slate) = setup(BEFORE_KICKOFF, &[game()]).await;
+    let pool = app.pool.clone();
 
     let response = app
         .post("/contests/20260099/draft-entry/QB", "value=00-Q")
@@ -210,10 +203,10 @@ async fn unknown_slate_write_is_404_and_inserts_nothing(pool: SqlitePool) {
     assert_eq!((drafts, entries), (0, 0));
 }
 
-#[sqlx::test]
-async fn locked_slate_mutations_are_forbidden_and_keep_stored_picks(pool: SqlitePool) {
-    let nfl = Arc::new(nfl_data::NflData::in_memory().await.unwrap());
-    let before = app_at(&pool, Arc::clone(&nfl), BEFORE_KICKOFF).await;
+#[tokio::test]
+async fn locked_slate_mutations_are_forbidden_and_keep_stored_picks() {
+    let before = TestApp::at(BEFORE_KICKOFF).await;
+    let pool = before.pool.clone();
     let team = factories::team(&pool, TeamOptions::default()).await;
     let slate = publish_slate(&before, week(), &[game()], &players()).await;
     before.login_as(&team.owner).await;
@@ -225,7 +218,7 @@ async fn locked_slate_mutations_are_forbidden_and_keep_stored_picks(pool: Sqlite
         .await
         .assert_status(axum::http::StatusCode::SEE_OTHER);
 
-    let after = app_at(&pool, nfl, AFTER_KICKOFF).await;
+    let after = before.restart_at(AFTER_KICKOFF).await;
     after.login_as(&team.owner).await;
     for (slot, body) in [
         ("QB", "value=00-R1".to_string()),

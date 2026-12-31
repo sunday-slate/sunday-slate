@@ -114,6 +114,7 @@ mod tests {
     use crate::leagues;
     use crate::tests::factories;
     use crate::tests::factories::InviteOptions;
+    use crate::tests::utils::open_db;
     use sqlx::SqlitePool;
 
     #[sqlx::test]
@@ -122,7 +123,7 @@ mod tests {
             .await
             .expect("seed league");
         let mailer = Mailer::capture("Sunday Slate <no-reply@example.com>");
-        let db = Db::test(pool.clone());
+        let db = open_db(&pool).await;
 
         send_invite(
             &db,
@@ -151,7 +152,7 @@ mod tests {
             },
         )
         .await;
-        let db = Db::test(pool.clone());
+        let db = open_db(&pool).await;
         let mailer = Mailer::capture("Sunday Slate <no-reply@example.com>");
         let outcome = invite_link(&db, &mailer, "http://localhost:3000", &league, existing.id)
             .await
@@ -196,7 +197,7 @@ mod tests {
             },
         )
         .await;
-        let db = Db::test(pool.clone());
+        let db = open_db(&pool).await;
 
         assert!(
             invite_link(
@@ -219,7 +220,7 @@ mod tests {
             .expect("seed league");
         let mailer = Mailer::capture("Sunday Slate <no-reply@example.com>");
 
-        let db = Db::test(pool.clone());
+        let db = open_db(&pool).await;
         send_invite(
             &db,
             &mailer,

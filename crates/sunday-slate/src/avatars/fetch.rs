@@ -605,13 +605,10 @@ mod tests {
         ]
     }
 
-    /// Seed players/games, publish weeks 1–2, prelink cached players and teams.
+    /// Import players/games, publish weeks 1–2, prelink cached players and teams.
     async fn seed_headshot_scenario(app: &TestApp, uri: &str) -> Vec<nfl_data::Player> {
         let players = headshot_players(uri);
-        app.nfl
-            .seed_for_test(&players, &headshot_salary_games())
-            .await
-            .expect("seed nflverse");
+        app.import(&players, &headshot_salary_games()).await;
         publish_headshot_slate(app, 1, &players[..1]).await;
         publish_headshot_slate(app, 2, &players[1..5]).await;
 
@@ -776,10 +773,8 @@ mod tests {
             "Image",
             Some(&format!("{}/bad.png", server.uri())),
         );
-        app.nfl
-            .seed_for_test(std::slice::from_ref(&player), &headshot_salary_games())
-            .await
-            .expect("seed nflverse");
+        app.import(std::slice::from_ref(&player), &headshot_salary_games())
+            .await;
         publish_headshot_slate(&app, 1, std::slice::from_ref(&player)).await;
         link_teams(&app.pool, None).await;
 
@@ -825,10 +820,8 @@ mod tests {
             "Failure",
             Some(&format!("{}/save.png", server.uri())),
         );
-        app.nfl
-            .seed_for_test(std::slice::from_ref(&player), &headshot_salary_games())
-            .await
-            .expect("seed nflverse");
+        app.import(std::slice::from_ref(&player), &headshot_salary_games())
+            .await;
         publish_headshot_slate(&app, 1, std::slice::from_ref(&player)).await;
         link_teams(&app.pool, None).await;
 

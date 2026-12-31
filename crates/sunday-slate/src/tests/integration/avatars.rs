@@ -1,13 +1,12 @@
-use sqlx::SqlitePool;
-
 use crate::media::store as media_store;
 use crate::tests::TestApp;
 use crate::tests::factories::{self, UserOptions};
 use crate::tests::utils::attr_before;
 
-#[sqlx::test]
-async fn admin_fetches_missing_images_from_rendered_links(pool: SqlitePool) {
-    let app = TestApp::from_pool(pool.clone()).await;
+#[tokio::test]
+async fn admin_fetches_missing_images_from_rendered_links() {
+    let app = TestApp::new().await;
+    let pool = app.pool.clone();
     let admin = factories::user(
         &pool,
         UserOptions {

@@ -1,4 +1,3 @@
-use crate::Db;
 use crate::tests::factories::{ResetTokenOptions, TeamOptions, UserOptions};
 use crate::tests::utils::*;
 use crate::tests::{TestApp, factories};
@@ -59,7 +58,7 @@ async fn reset_get_token_invalidated_by_new_request() {
     let gen_reset = factories::reset_token(&app.pool, ResetTokenOptions::default()).await;
     let old_token = gen_reset.token();
 
-    let db = Db::test(app.pool.clone());
+    let db = app.state.db.clone();
 
     crate::auth::reset::send_reset_email(
         &db,

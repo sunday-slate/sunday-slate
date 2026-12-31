@@ -14,12 +14,10 @@ use std::collections::HashMap;
 use std::{slice, sync::Arc};
 use time::OffsetDateTime;
 use time::macros::datetime;
-use wiremock::MockServer;
 
 use crate::tests::factories::{self, GeneratedTeam, TeamOptions};
-use crate::tests::nfl::mocked_nfl;
 use crate::tests::test_app::TestApp;
-use crate::tests::utils::{as_rendered, card_points, text_after};
+use crate::tests::utils::{as_rendered, text_of, texts};
 use crate::tests::{publish_slate, upload_slate};
 
 /// The one game on the contest's slate.
@@ -44,14 +42,6 @@ fn week1() -> SeasonWeek {
         season: Season(2025),
         week: Week(1),
     }
-}
-
-/// A 2025-season test app around mocked nfl-data. The returned mock keeps the
-/// nflverse mocks alive for the test's lifetime.
-async fn app_at(pool: &SqlitePool, now: OffsetDateTime) -> (TestApp, MockServer) {
-    let (nfl, server) = mocked_nfl(Season(2025)).await;
-    let app = TestApp::from_pool_with_nfl_at(pool.clone(), nfl, now).await;
-    (app, server)
 }
 
 /// Every lineup pick as a priced KC player: `rb1` at RB1 plus the seven
@@ -139,17 +129,14 @@ async fn setup(pool: &SqlitePool, app: &TestApp) -> (GeneratedTeam, GeneratedTea
         game_id: SLATE_GAME.into(),
         ..factories::scoreless_defense_stats("BUF", "KC", 1)
     };
-    app.nfl
-        .seed_week_stats_for_test(
-            Season(2025),
-            &[rb, qb, buf_player],
-            &[
-                factories::scoreless_defense_stats("KC", "BUF", 1),
-                buf_defense,
-            ],
-        )
-        .await
-        .unwrap();
+    app.import_stats(
+        &[rb, qb, buf_player],
+        &[
+            factories::scoreless_defense_stats("KC", "BUF", 1),
+            buf_defense,
+        ],
+    )
+    .await;
     (a, b, entry_id)
 }
 
@@ -157,9 +144,10 @@ async fn setup(pool: &SqlitePool, app: &TestApp) -> (GeneratedTeam, GeneratedTea
 /// Current Contest — so the Current tab lights.
 /// A second, sooner-kicking-off contest steals Current from the entry's
 /// contest, so the entry page lights Contests instead.
-#[sqlx::test]
-async fn unknown_entry_is_404(pool: SqlitePool) {
-    let (app, _mock) = app_at(&pool, KICKOFF).await;
+#[tokio::test]
+async fn unknown_entry_is_404() {
+    let app = TestApp::at(KICKOFF).await;
+    let pool = app.pool.clone();
     let (a, _b, _entry_id) = setup(&pool, &app).await;
 
     app.login_as(&a.owner).await;
@@ -167,9 +155,10 @@ async fn unknown_entry_is_404(pool: SqlitePool) {
     resp.assert_status_not_found();
 }
 
-#[sqlx::test]
-async fn user_outside_the_league_gets_404(pool: SqlitePool) {
-    let (app, _mock) = app_at(&pool, KICKOFF).await;
+#[tokio::test]
+async fn user_outside_the_league_gets_404() {
+    let app = TestApp::at(KICKOFF).await;
+    let pool = app.pool.clone();
     let (_a, _b, entry_id) = setup(&pool, &app).await;
     // A fantasy team in a different league (the factory default creates one).
     let outsider = factories::team(&pool, TeamOptions::default()).await;
@@ -179,9 +168,10 @@ async fn user_outside_the_league_gets_404(pool: SqlitePool) {
     resp.assert_status_not_found();
 }
 
-#[sqlx::test]
-async fn unauthenticated_request_is_redirected_to_login(pool: SqlitePool) {
-    let (app, _mock) = app_at(&pool, KICKOFF).await;
+#[tokio::test]
+async fn unauthenticated_request_is_redirected_to_login() {
+    let app = TestApp::at(KICKOFF).await;
+    let pool = app.pool.clone();
     let (_a, _b, entry_id) = setup(&pool, &app).await;
 
     // No login_as call: this request carries no session cookie.
@@ -189,9 +179,10 @@ async fn unauthenticated_request_is_redirected_to_login(pool: SqlitePool) {
     assert_eq!(resp.status_code(), StatusCode::TEMPORARY_REDIRECT);
 }
 
-#[sqlx::test]
-async fn non_owner_before_kickoff_sees_note_not_picks(pool: SqlitePool) {
-    let (app, _mock) = app_at(&pool, BEFORE_KICKOFF).await;
+#[tokio::test]
+async fn non_owner_before_kickoff_sees_note_not_picks() {
+    let app = TestApp::at(BEFORE_KICKOFF).await;
+    let pool = app.pool.clone();
     let (a, b, entry_id) = setup(&pool, &app).await;
 
     app.login_as(&b.owner).await;
@@ -211,14 +202,14 @@ async fn non_owner_before_kickoff_sees_note_not_picks(pool: SqlitePool) {
     );
 }
 
-#[sqlx::test]
-async fn current_injury_reaches_the_saved_lineup_preview(pool: SqlitePool) {
-    use nfl_data::{InjuryDesignation, NflData, NflDataConfig, Tank01Config};
+#[tokio::test]
+async fn current_injury_reaches_the_saved_lineup_preview() {
+    use nfl_data::{InjuryDesignation, Tank01Config};
     use nfl_model::NflPlayerId;
     use std::time::Duration;
     use utils::Secret;
     use wiremock::{
-        Mock, ResponseTemplate,
+        Mock, MockServer, ResponseTemplate,
         matchers::{method, path},
     };
 
@@ -229,7 +220,7 @@ async fn current_injury_reaches_the_saved_lineup_preview(pool: SqlitePool) {
             "statusCode": 200,
             "body": {
                 "injList": [{
-                    "playerID": "ESPN-ALPHA",
+                    "playerID": "1001",
                     "longName": "Alpha Runner",
                     "team": "KC",
                     "pos": "RB",
@@ -240,27 +231,20 @@ async fn current_injury_reaches_the_saved_lineup_preview(pool: SqlitePool) {
         })))
         .mount(&server)
         .await;
-    let nfl = Arc::new(
-        NflData::connect(NflDataConfig {
-            nflverse_database_url: "sqlite::memory:".into(),
-            fanduel_database_url: "sqlite::memory:".into(),
-            database_url: "sqlite::memory:".into(),
-            season: Season(2025),
-            github_api_base: server.uri(),
-            tank01: Some(
-                Tank01Config::new(Secret::new("test-injury-key"))
-                    .with_base_url(server.uri())
-                    .with_rapidapi_host("mock.rapidapi.example"),
-            ),
-            ..Default::default()
-        })
-        .await
-        .unwrap(),
-    );
-    let app = TestApp::from_pool_with_nfl_at(pool.clone(), nfl, BEFORE_KICKOFF).await;
+    let app = TestApp::new_with(|config| {
+        config.nfl.season = Season(2025);
+        config.nfl.now_override = Some(BEFORE_KICKOFF);
+        config.nfl.tank01 = Some(
+            Tank01Config::new(Secret::new("test-injury-key"))
+                .with_base_url(server.uri())
+                .with_rapidapi_host("mock.rapidapi.example"),
+        );
+    })
+    .await;
+    let pool = app.pool.clone();
     let owner = factories::team(&pool, TeamOptions::default()).await;
     let mut players = lineup_players("00-A");
-    players[0].espn_id = Some("ESPN-ALPHA".into());
+    players[0].espn_id = Some("1001".into());
     let slate = publish_slate(&app, week1(), &[scheduled_game()], &players).await;
     let entry = factories::full_entry(&pool, slate, owner.team.id, "00-A").await;
     app.login_as(&owner.owner).await;
@@ -301,24 +285,30 @@ async fn current_injury_reaches_the_saved_lineup_preview(pool: SqlitePool) {
     }
 }
 
-#[sqlx::test]
-async fn rank_badge_hidden_before_results(pool: SqlitePool) {
+#[tokio::test]
+async fn rank_badge_hidden_before_results() {
     // Rank and picks come from one branch, so the only viewer without a rank
     // is the one without picks: a non-owner before kickoff.
-    let (app, _mock) = app_at(&pool, BEFORE_KICKOFF).await;
+    let app = TestApp::at(BEFORE_KICKOFF).await;
+    let pool = app.pool.clone();
     let (_a, b, entry_id) = setup(&pool, &app).await;
 
     app.login_as(&b.owner).await;
     let body = app.get(&format!("/entries/{entry_id}")).await.text();
+    let first = text_of(
+        &body,
+        &format!("#entry-{entry_id}-score-summary > :first-child"),
+    );
     assert!(
-        !body.contains(r#"class="w-6 text-center text-xl font-bold tabular-nums""#),
-        "no rank badge before results"
+        first.parse::<u32>().is_err(),
+        "no rank badge before results: {first}"
     );
 }
 
-#[sqlx::test]
-async fn contest_entry_link_reaches_lineup_page(pool: SqlitePool) {
-    let (app, _mock) = app_at(&pool, KICKOFF).await;
+#[tokio::test]
+async fn contest_entry_link_reaches_lineup_page() {
+    let app = TestApp::at(KICKOFF).await;
+    let pool = app.pool.clone();
     let (_owner, member, entry_id) = setup(&pool, &app).await;
     let contest_id: i64 = sqlx::query_scalar("SELECT slate_id FROM entries WHERE id = ?1")
         .bind(entry_id)
@@ -331,19 +321,21 @@ async fn contest_entry_link_reaches_lineup_page(pool: SqlitePool) {
     contest.assert_status_ok();
     let body = contest.text();
     let entry_path = format!("/entries/{entry_id}");
-    let marker = format!(r#"href="{entry_path}""#);
-    let marker_start = body.find(&marker).expect("contest links to entry");
-    let href_start = marker_start + "href=\"".len();
-    let rendered_path = &body[href_start..href_start + entry_path.len()];
+    assert_eq!(
+        texts(&body, &format!(r#"a[href="{entry_path}"]"#)).len(),
+        1,
+        "contest links to entry: {body}"
+    );
 
-    let entry = app.get(rendered_path).await;
+    let entry = app.get(&entry_path).await;
     entry.assert_status_ok();
     assert!(entry.text().contains("Lineup Scores"));
 }
 
-#[sqlx::test]
-async fn entry_events_reject_users_outside_the_entry_league(pool: SqlitePool) {
-    let (app, _mock) = app_at(&pool, KICKOFF).await;
+#[tokio::test]
+async fn entry_events_reject_users_outside_the_entry_league() {
+    let app = TestApp::at(KICKOFF).await;
+    let pool = app.pool.clone();
     let (_owner, _member, entry_id) = setup(&pool, &app).await;
     let outsider = factories::team(&pool, TeamOptions::default()).await;
 
@@ -352,9 +344,10 @@ async fn entry_events_reject_users_outside_the_entry_league(pool: SqlitePool) {
     response.assert_status_not_found();
 }
 
-#[sqlx::test]
-async fn contest_events_reject_a_foreign_pinned_league(pool: SqlitePool) {
-    let (app, _mock) = app_at(&pool, KICKOFF).await;
+#[tokio::test]
+async fn contest_events_reject_a_foreign_pinned_league() {
+    let app = TestApp::at(KICKOFF).await;
+    let pool = app.pool.clone();
     let (_owner, member, entry_id, _slate) =
         setup_entry(&pool, &app, "00-A", &[scheduled_game()]).await;
     let contest_id: i64 = sqlx::query_scalar("SELECT slate_id FROM entries WHERE id = ?1")
@@ -504,15 +497,14 @@ async fn deleting_a_fantasy_team_with_entries_fails_fantasy_team_cascade_rejecte
     assert_eq!(entries, 1);
 }
 
-#[sqlx::test]
-async fn entries_are_kept_at_exactly_the_kickoff_instant_entries_kept_at_exact_kickoff(
-    pool: SqlitePool,
-) {
+#[tokio::test]
+async fn entries_are_kept_at_exactly_the_kickoff_instant_entries_kept_at_exact_kickoff() {
     // The entry lock is computed against `now` in the app, not the DB clock:
     // exactly at the kickoff instant the entry exists and its lineup page
     // renders (boundary is `<=`, not `<`). Built with the standard factories so
     // the owner/team/entry links satisfy the page's access rules.
-    let (app, _mock) = app_at(&pool, KICKOFF).await;
+    let app = TestApp::at(KICKOFF).await;
+    let pool = app.pool.clone();
     let a = factories::team(&pool, TeamOptions::default()).await;
     let slate = publish_slate(&app, week1(), &[scheduled_game()], &lineup_players("00-A")).await;
     let entry_id = factories::full_entry(&pool, slate, a.team.id, "00-A").await;
@@ -523,11 +515,11 @@ async fn entries_are_kept_at_exactly_the_kickoff_instant_entries_kept_at_exact_k
 
 /// A migrated 2026 entry keeps its id and resolves its lineup and contest
 /// back-link from the mapped SlateId, with the scored total unchanged.
-#[sqlx::test]
-async fn migrated_2026_entry_keeps_its_id_and_links_its_slate(pool: SqlitePool) {
+#[tokio::test]
+async fn migrated_2026_entry_keeps_its_id_and_links_its_slate() {
     const KICKOFF_2026: OffsetDateTime = datetime!(2026-09-13 17:00 UTC);
-    let (nfl, _mock) = mocked_nfl(Season(2026)).await;
-    let app = TestApp::from_pool_with_nfl_at(pool.clone(), nfl, KICKOFF_2026).await;
+    let app = TestApp::at(KICKOFF_2026).await;
+    let pool = app.pool.clone();
     let a = factories::team(
         &pool,
         TeamOptions {
@@ -590,14 +582,8 @@ async fn migrated_2026_entry_keeps_its_id_and_links_its_slate(pool: SqlitePool) 
         game_id: "2026_01_BUF_KC".into(),
         ..factories::scoreless_defense_stats("KC", "BUF", 1)
     };
-    app.nfl
-        .seed_week_stats_for_test(
-            Season(2026),
-            &[rb, qb, buf_player],
-            &[kc_defense, buf_defense],
-        )
-        .await
-        .unwrap();
+    app.import_stats(&[rb, qb, buf_player], &[kc_defense, buf_defense])
+        .await;
     upload_slate(&app, week, slice::from_ref(&game), &lineup_players("00-A")).await;
 
     app.login_as(&b.owner).await;
@@ -643,7 +629,7 @@ async fn seed_stored_results(
     alpha_tds: u32,
     qb_yards: i32,
     qb_interceptions: u32,
-    buf_side: bool,
+    with_defenses: bool,
 ) {
     let buf = TeamAbbr::BUF;
     let alpha = NflPlayerWeekStats {
@@ -677,78 +663,54 @@ async fn seed_stored_results(
         game_id: SLATE_GAME.into(),
         ..factories::scoreless_defense_stats("BUF", "KC", 1)
     };
-    let teams = if buf_side {
+    let teams = if with_defenses {
         vec![kc, buf_defense]
     } else {
-        vec![kc]
+        vec![]
     };
-    app.nfl
-        .seed_week_stats_for_test(Season(2025), &[alpha, beta, qb, buf_player], &teams)
-        .await
-        .unwrap();
+    app.import_stats(&[alpha, beta, qb, buf_player], &teams)
+        .await;
 }
 
 fn entry_total(html: &str, entry: i64) -> String {
-    let summary = html
-        .find(&format!(r#"id="entry-{entry}-score-summary""#))
-        .expect("score summary");
-    let value = text_after(
-        &html[summary..],
-        r#"class="text-2xl font-bold tnum">"#,
-        "</div>",
-    );
-    value.trim().to_string()
+    text_of(
+        html,
+        &format!("#entry-{entry}-score-summary > :last-child > :first-child"),
+    )
 }
 
 fn row_points(html: &str, entry: i64, dom_id: &str) -> String {
-    let region = text_after(
+    text_of(
         html,
-        &format!(r#"id="entry-{entry}-{dom_id}-points""#),
-        "</div>",
-    );
-    card_points(region)
+        &format!("#entry-{entry}-{dom_id}-points > :first-child"),
+    )
 }
 
 fn breakdown_points(html: &str, entry: i64, dom_id: &str) -> Vec<String> {
-    let region = text_after(
-        html,
-        &format!(r#"id="entry-{entry}-{dom_id}-breakdown""#),
-        "
-</div>",
-    );
-    region
-        .split("<b>")
-        .skip(1)
-        .map(|rest| rest[..rest.find("</b>").expect("line value")].to_string())
-        .collect()
+    let breakdown = format!("#entry-{entry}-{dom_id}-breakdown");
+    assert_eq!(texts(html, &breakdown).len(), 1, "{breakdown} in {html}");
+    texts(html, &format!("{breakdown} b"))
 }
 
 fn contest_entry_score(html: &str, slate: SlateId, entry: i64) -> String {
-    let region = text_after(
+    text_of(
         html,
-        &format!(r#"id="contest-{}-entry-{entry}-score""#, slate.0),
-        "</a>",
-    );
-    let value = text_after(region, "<span data-ranking-points>", "</span>");
-    value.trim().to_string()
+        &format!(
+            "#contest-{}-entry-{entry}-score [data-ranking-points]",
+            slate.0
+        ),
+    )
 }
 
-fn contest_list_row(html: &str, slate: SlateId) -> &str {
-    let marker = format!(r#"href="/contests/{}""#, slate.0);
-    let start = html.find(&marker).expect("contest list row");
-    let rest = &html[start..];
-    &rest[..rest.find("</a>").unwrap_or(rest.len())]
+fn contest_list_row(html: &str, slate: SlateId) -> String {
+    text_of(html, &format!(r#"a[href="/contests/{}"]"#, slate.0))
 }
 
 fn team_row_points(html: &str, slate: SlateId) -> String {
-    let row = contest_list_row(html, slate);
-    text_after(
-        row,
-        r#"class="self-center text-lg font-semibold tnum">"#,
-        "</div>",
+    text_of(
+        html,
+        &format!(r#"a[href="/contests/{}"] > :last-child"#, slate.0),
     )
-    .trim()
-    .to_string()
 }
 
 struct Surface<'a> {
@@ -825,12 +787,12 @@ async fn assert_stored_surfaces(
         assert!(row.contains(winner.points), "with its total: {row}");
         assert!(!row.contains(loser.name), "and only the winner: {row}");
     } else {
-        assert!(
-            !row.contains("ph-trophy"),
-            "no winner without a positive score: {row}"
-        );
-        for points in [alpha.points, beta.points] {
-            assert!(!row.contains(points), "no total is listed: {row}");
+        for side in [&alpha, &beta] {
+            assert!(
+                !row.contains(side.name),
+                "no winner without a positive score: {row}"
+            );
+            assert!(!row.contains(side.points), "no total is listed: {row}");
         }
     }
 }
@@ -865,15 +827,13 @@ async fn seed_negative_week(app: &TestApp) {
         game_id: SLATE_GAME.into(),
         ..factories::scoreless_defense_stats("BUF", "KC", 1)
     };
-    app.nfl
-        .seed_week_stats_for_test(Season(2025), &players, &[kc, buf])
-        .await
-        .unwrap();
+    app.import_stats(&players, &[kc, buf]).await;
 }
 
-#[sqlx::test]
-async fn stored_results_reach_every_surface(pool: SqlitePool) {
-    let (app, _mock) = app_at(&pool, KICKOFF).await;
+#[tokio::test]
+async fn stored_results_reach_every_surface() {
+    let app = TestApp::at(KICKOFF).await;
+    let pool = app.pool.clone();
     let a = factories::team(
         &pool,
         TeamOptions {
@@ -918,26 +878,31 @@ async fn stored_results_reach_every_surface(pool: SqlitePool) {
     );
     assert_eq!(row_points(&body, alpha, "rb2"), "0.00");
     assert!(breakdown_points(&body, alpha, "rb2").is_empty());
-    assert!(
-        body.contains(r#"<div class="w-6 text-center text-xl font-bold tabular-nums">1</div>"#),
-        "the top score takes rank 1: {body}"
+    assert_eq!(
+        text_of(
+            &body,
+            &format!("#entry-{alpha}-score-summary > :first-child")
+        ),
+        "1",
+        "the top score takes rank 1"
     );
 
     let details = app.get(&format!("/contests/{}", slate.0)).await.text();
     assert_eq!(contest_entry_score(&details, slate, alpha), "41.00");
     assert_eq!(contest_entry_score(&details, slate, beta), "30.00");
-    let alpha_at = details
-        .find(&format!("contest-{}-entry-{alpha}-score", slate.0))
-        .expect("alpha's row");
-    let beta_at = details
-        .find(&format!("contest-{}-entry-{beta}-score", slate.0))
-        .expect("beta's row");
+    let rows = texts(&details, "[data-ranking-id]");
+    assert_eq!(rows.len(), 2, "{rows:?}");
     assert!(
-        alpha_at < beta_at,
-        "the higher total ranks first: {details}"
+        rows[0].contains(&a.team.name) && rows[1].contains(&b.team.name),
+        "the higher total ranks first: {rows:?}"
     );
-    assert!(
-        details[alpha_at..beta_at].contains("ph-trophy"),
+    let trophies = |entry: i64| {
+        let score = format!("#contest-{}-entry-{entry}-score .ph-trophy", slate.0);
+        texts(&details, &score).len()
+    };
+    assert_eq!(
+        (trophies(alpha), trophies(beta)),
+        (1, 0),
         "the winner takes the trophy"
     );
 
@@ -962,18 +927,19 @@ async fn stored_results_reach_every_surface(pool: SqlitePool) {
     assert_eq!(team_row_points(&beta_page, slate), "30.00");
 }
 
-#[sqlx::test]
-async fn final_entry_shows_its_stored_pregame_projection(pool: SqlitePool) {
-    let (app, _mock) = app_at(&pool, KICKOFF).await;
+#[tokio::test]
+async fn final_entry_shows_its_stored_pregame_projection() {
+    let app = TestApp::at(KICKOFF).await;
+    let pool = app.pool.clone();
     let a = factories::team(&pool, TeamOptions::default()).await;
     let mut players = stored_lineup_players();
-    players[0].espn_id = Some("ESPN-A".into());
+    players[0].espn_id = Some("1001".into());
     let slate = publish_slate(&app, week1(), &[scheduled_game()], &players).await;
     let alpha = factories::full_entry(&pool, slate, a.team.id, "00-A").await;
     app.nfl
         .seed_projections_for_test(
             week1(),
-            &HashMap::from([("ESPN-A", 18.5)]),
+            &HashMap::from([("1001", 18.5)]),
             &HashMap::from([(TeamAbbr::KC, 7.25)]),
         )
         .await
@@ -984,40 +950,45 @@ async fn final_entry_shows_its_stored_pregame_projection(pool: SqlitePool) {
     app.login_as(&a.owner).await;
     let body = app.get(&format!("/entries/{alpha}")).await.text();
     assert_eq!(entry_total(&body, alpha), "41.00");
-    assert!(
-        body.contains(r#"title="Pregame projection for 2 of 9 picks">Proj 25.75*</div>"#),
-        "the RB and DST projections replace the word points: {body}"
+    assert_eq!(
+        text_of(&body, r#"[title="Pregame projection for 2 of 9 picks"]"#),
+        "Proj 25.75*",
+        "the RB and DST projections replace the word points"
     );
     assert!(
-        !body.contains(r#"<span class="sr-only">Pregame projection"#),
+        !text_of(&body, "main").contains("Pregame projection"),
         "the started contest drops the preview's projected total: {body}"
     );
 }
 
-#[sqlx::test]
-async fn preview_header_totals_the_projections_the_rows_show(pool: SqlitePool) {
-    let (app, _mock) = app_at(&pool, BEFORE_KICKOFF).await;
+#[tokio::test]
+async fn preview_header_totals_the_projections_the_rows_show() {
+    let app = TestApp::at(BEFORE_KICKOFF).await;
+    let pool = app.pool.clone();
     let a = factories::team(&pool, TeamOptions::default()).await;
     let mut players = stored_lineup_players();
-    players[0].espn_id = Some("ESPN-A".into());
+    players[0].espn_id = Some("1001".into());
     let slate = publish_slate(&app, week1(), &[scheduled_game()], &players).await;
     let alpha = factories::full_entry(&pool, slate, a.team.id, "00-A").await;
     app.login_as(&a.owner).await;
 
     let unprojected = app.get(&format!("/entries/{alpha}")).await.text();
-    assert!(
-        unprojected.contains(r#"<div class="shrink-0 whitespace-nowrap tnum text-lg font-bold" title="Salary remaining"><span class="sr-only">Salary remaining </span>$17,000</div>"#),
-        "without projections the salary takes the bold line: {unprojected}"
+    let row_with =
+        |html: &str, title: &str| text_of(html, &format!(r#"div:has(> [title^="{title}"])"#));
+    assert_eq!(
+        row_with(&unprojected, "Salary remaining"),
+        format!("{} Salary remaining $17,000", a.team.name),
+        "without projections the salary is on the team's row"
     );
     assert!(
-        !unprojected.contains(r#"<span class="sr-only">Pregame projection"#),
+        texts(&unprojected, r#"[title^="Pregame projection"]"#).is_empty(),
         "{unprojected}"
     );
 
     app.nfl
         .seed_projections_for_test(
             week1(),
-            &HashMap::from([("ESPN-A", 18.44)]),
+            &HashMap::from([("1001", 18.44)]),
             &HashMap::from([(TeamAbbr::KC, 7.24)]),
         )
         .await
@@ -1025,77 +996,61 @@ async fn preview_header_totals_the_projections_the_rows_show(pool: SqlitePool) {
     upload_slate(&app, week1(), &[scheduled_game()], &players).await;
 
     let body = app.get(&format!("/entries/{alpha}")).await.text();
-    let proj = |class: &str, value: &str| {
-        format!(
-            "<div class=\"text-sm tabular-nums text-base-content/80{class}\">{value}</div>\n    <div class=\"text-[11px] text-base-content/50\">Proj</div>"
-        )
-    };
-    assert!(body.contains(&proj(" font-bold", "18.4")), "RB row: {body}");
-    assert!(body.contains(&proj(" font-bold", "7.2")), "DST row: {body}");
+    let lineup = text_of(&body, "main");
+    assert!(lineup.contains("18.4 Proj"), "RB row: {lineup}");
+    assert!(lineup.contains("7.2 Proj"), "DST row: {lineup}");
     assert!(
-        body.contains(&proj("", "—")),
-        "an unprojected row keeps a plain dash: {body}"
+        lineup.contains("— Proj"),
+        "an unprojected row keeps a dash: {lineup}"
     );
-    let owner_marker = r#"<div class="flex items-baseline gap-3 text-sm text-base-content/50">"#;
-    let team_row = text_after(
-        &body,
-        "truncate text-lg font-semibold tracking-tight",
-        owner_marker,
-    );
-    let owner_row = text_after(&body, owner_marker, r#"<div class="pick-list">"#);
     // The raw 25.68 would round to 25.7, not the rows' 18.4 + 7.2.
-    assert!(
-        team_row.contains(r#"<div class="shrink-0 whitespace-nowrap tnum text-lg font-bold" title="Pregame projection for 2 of 9 picks"><span class="sr-only">Pregame projection for 2 of 9 picks </span>25.6*"#),
-        "the team's row carries the bold total of the shown projections: {team_row}"
+    assert_eq!(
+        row_with(&body, "Pregame projection"),
+        format!("{} Pregame projection for 2 of 9 picks 25.6*", a.team.name),
+        "the team's row carries the total of the shown projections"
     );
-    assert!(
-        owner_row.contains(
-            r#"title="Salary remaining"><span class="sr-only">Salary remaining </span>$17,000"#
-        ),
-        "the owner's muted row carries the salary: {owner_row}"
+    assert_eq!(
+        row_with(&body, "Salary remaining"),
+        format!("{} Salary remaining $17,000", a.team.owner_name),
+        "the owner's row carries the salary"
     );
 
     let editor = app
         .get(&format!("/contests/{}/draft-entry", slate.0))
         .await
         .text();
-    assert!(editor.contains(&proj(" font-bold", "18.4")), "{editor}");
-    assert!(editor.contains(&proj("", "—")), "{editor}");
-    let band_total = |html: &str| {
-        text_after(
-            html,
-            r#"<span class="sr-only">Pregame projection"#,
-            "</div>",
-        )
-        .rsplit("</span>")
-        .next()
-        .unwrap_or_default()
-        .to_string()
-    };
-    assert_eq!(band_total(&editor), "25.6*", "{editor}");
+    let picks = text_of(&editor, "main");
+    assert!(picks.contains("18.4 Proj"), "{picks}");
+    assert!(picks.contains("— Proj"), "{picks}");
+    let band_total = |html: &str| text_of(html, r#"[title^="Pregame projection"]"#);
+    assert_eq!(
+        band_total(&editor),
+        "Pregame projection for 2 of 9 picks 25.6*"
+    );
 
     let editor_path = format!("/contests/{}/draft-entry", slate.0);
     app.post(&format!("{editor_path}/RB1/clear"), "").await;
     let cleared = app.get(&editor_path).await.text();
     assert_eq!(
         band_total(&cleared),
-        "7.2*",
-        "the removed pick leaves the total: {cleared}"
+        "Pregame projection for 1 of 8 picks 7.2*",
+        "the removed pick leaves the total"
     );
     app.post(&format!("{editor_path}/RB1"), "value=00-A").await;
     let readded = app.get(&editor_path).await.text();
     assert_eq!(
         band_total(&readded),
-        "25.6*",
-        "the added pick rejoins it: {readded}"
+        "Pregame projection for 2 of 9 picks 25.6*",
+        "the added pick rejoins it"
     );
 }
 
-#[sqlx::test]
-async fn held_snapshot_keeps_its_results_across_record_changes(pool: SqlitePool) {
+#[tokio::test]
+async fn held_snapshot_keeps_its_results_across_record_changes() {
     use crate::scoring::service as scoring_service;
 
-    let (app, _mock) = app_at(&pool, KICKOFF).await;
+    let app = TestApp::at(KICKOFF).await;
+    let pool = app.pool.clone();
     let a = factories::team(
         &pool,
         TeamOptions {
@@ -1232,10 +1187,12 @@ async fn held_snapshot_keeps_its_results_across_record_changes(pool: SqlitePool)
     );
     let list = app.get("/contests").await.text();
     let row = contest_list_row(&list, slate);
-    assert!(
-        !row.contains("41.00") && !row.contains("30.00") && !row.contains("ph-trophy"),
-        "no partial total is published as a result: {row}"
-    );
+    for hidden in ["41.00", "30.00", &a.team.name, &b.team.name] {
+        assert!(
+            !row.contains(hidden),
+            "no partial total is published as a result: {row}"
+        );
+    }
     let details = app.get(&format!("/contests/{}", slate.0)).await.text();
     assert_eq!(
         contest_entry_score(&details, slate, alpha),

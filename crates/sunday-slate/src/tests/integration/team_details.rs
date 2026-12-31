@@ -1,16 +1,16 @@
 //! Team detail page: one fantasy team's season scores by contest.
 
 use axum::http::StatusCode;
-use sqlx::SqlitePool;
 
 use crate::tests::factories::{self, TeamOptions};
 use crate::tests::test_app::TestApp;
 
 /// The team header is the same slim sticky band as the entry page — not a
 /// boxed card with an oversized avatar.
-#[sqlx::test]
-async fn team_header_renders_as_sticky_band(pool: SqlitePool) {
-    let app = TestApp::from_pool(pool.clone()).await;
+#[tokio::test]
+async fn team_header_renders_as_sticky_band() {
+    let app = TestApp::new().await;
+    let pool = app.pool.clone();
     let t = factories::team(&pool, TeamOptions::default()).await;
     app.login_as(&t.owner).await;
 
@@ -27,9 +27,10 @@ async fn team_header_renders_as_sticky_band(pool: SqlitePool) {
     );
 }
 
-#[sqlx::test]
-async fn entryless_team_shows_empty_state(pool: SqlitePool) {
-    let app = TestApp::from_pool(pool.clone()).await;
+#[tokio::test]
+async fn entryless_team_shows_empty_state() {
+    let app = TestApp::new().await;
+    let pool = app.pool.clone();
     let a = factories::team(&pool, TeamOptions::default()).await;
     app.login_as(&a.owner).await;
     let resp = app.get(&format!("/teams/{}", a.team.id)).await;
@@ -39,9 +40,10 @@ async fn entryless_team_shows_empty_state(pool: SqlitePool) {
     assert!(!html.contains("season total"), "blank total: {html}");
 }
 
-#[sqlx::test]
-async fn unknown_and_cross_league_ids_404(pool: SqlitePool) {
-    let app = TestApp::from_pool(pool.clone()).await;
+#[tokio::test]
+async fn unknown_and_cross_league_ids_404() {
+    let app = TestApp::new().await;
+    let pool = app.pool.clone();
     // The current league resolves to the first league row, so create the
     // member's league before the foreign one.
     let a = factories::team(&pool, TeamOptions::default()).await;
@@ -62,9 +64,10 @@ async fn unknown_and_cross_league_ids_404(pool: SqlitePool) {
     unknown.assert_status(StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test]
-async fn standings_rows_reach_team_detail(pool: SqlitePool) {
-    let app = TestApp::from_pool(pool.clone()).await;
+#[tokio::test]
+async fn standings_rows_reach_team_detail() {
+    let app = TestApp::new().await;
+    let pool = app.pool.clone();
     let a = factories::team(&pool, TeamOptions::default()).await;
     app.login_as(&a.owner).await;
     let board = app.get("/standings").await;

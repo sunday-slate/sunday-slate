@@ -1,22 +1,17 @@
 //! Player detail page: slate price, game log, the picker's add and remove
 //! button, and the links that reach it from lineups and live player cards.
 
-use std::sync::Arc;
-
 use nfl_data::slates::SlateId;
 use nfl_data::{
     Game, LiveGamePhase, LiveGameSnapshot, NflData, Player, PlayerWeekStats, ScoreStatus, Season,
     SeasonWeek, TeamAbbr, TeamWeekStats, Week,
 };
-use sqlx::SqlitePool;
 use time::OffsetDateTime;
 use time::macros::datetime;
-use wiremock::MockServer;
 
 use crate::tests::TestApp;
 use crate::tests::factories::{self, GeneratedTeam, TeamOptions};
-use crate::tests::nfl::mocked_nfl;
-use crate::tests::utils::{href_before, text_after};
+use crate::tests::utils::{href_before, text_of, texts};
 use crate::tests::{publish_slate, upload_slate};
 
 const KICKOFF: OffsetDateTime = datetime!(2025-09-21 17:00 UTC);
@@ -51,16 +46,14 @@ fn players() -> Vec<Player> {
 
 /// A week-3 slate with an entry for the signed-in team, and two played weeks
 /// for "Alpha Runner": 100 rushing yards (13.00 with the bonus), then 40 (4.00).
-/// The returned mock keeps the nflverse mocks alive for the test.
-async fn setup(pool: &SqlitePool, now: OffsetDateTime) -> (TestApp, MockServer, SlateId, i64) {
+async fn setup(now: OffsetDateTime) -> (TestApp, SlateId, i64) {
     let game = factories::game_at(GAME_ID, 3, KICKOFF);
-    let seeded = seeded(pool, now, game, Week3::default()).await;
-    (seeded.app, seeded.server, seeded.slate, seeded.entry_id)
+    let seeded = seeded(now, game, Week3::default()).await;
+    (seeded.app, seeded.slate, seeded.entry_id)
 }
 
 struct Seeded {
     app: TestApp,
-    server: MockServer,
     slate: SlateId,
     team: GeneratedTeam,
     entry_id: i64,
@@ -73,10 +66,9 @@ struct Week3 {
     teams: Vec<TeamWeekStats>,
 }
 
-async fn seeded(pool: &SqlitePool, now: OffsetDateTime, game: Game, week3_stats: Week3) -> Seeded {
-    let (nfl, server) = mocked_nfl(Season(2025)).await;
-    let app = TestApp::from_pool_with_nfl_at(pool.clone(), nfl, now).await;
-    let team = factories::team(pool, TeamOptions::default()).await;
+async fn seeded(now: OffsetDateTime, game: Game, week3_stats: Week3) -> Seeded {
+    let app = TestApp::at(now).await;
+    let team = factories::team(&app.pool, TeamOptions::default()).await;
     let games = [game];
     let slate = publish_slate(&app, week3(), &games, &players()).await;
     let week = |week: u8, yards: i32| PlayerWeekStats {
@@ -89,26 +81,22 @@ async fn seeded(pool: &SqlitePool, now: OffsetDateTime, game: Game, week3_stats:
         factories::rb_stats("00-F2", 1, 90),
     ];
     stats.extend(week3_stats.players);
-    app.nfl
-        .seed_week_stats_for_test(Season(2025), &stats, &week3_stats.teams)
-        .await
-        .unwrap();
-    // Seeding alone does not publish the week's official stats.
+    app.import_stats(&stats, &week3_stats.teams).await;
+    // Importing alone does not publish the week's official stats.
     upload_slate(&app, week3(), &games, &players()).await;
-    let entry_id = factories::full_entry(pool, slate, team.team.id, "00-A").await;
+    let entry_id = factories::full_entry(&app.pool, slate, team.team.id, "00-A").await;
     app.login_as(&team.owner).await;
     Seeded {
         app,
-        server,
         slate,
         team,
         entry_id,
     }
 }
 
-#[sqlx::test]
-async fn shows_the_slate_price_and_the_newest_game_first(pool: SqlitePool) {
-    let (app, _mock, slate, _entry) = setup(&pool, BEFORE_KICKOFF).await;
+#[tokio::test]
+async fn shows_the_slate_price_and_the_newest_game_first() {
+    let (app, slate, _entry) = setup(BEFORE_KICKOFF).await;
 
     let resp = app
         .get(&format!(
@@ -126,7 +114,7 @@ async fn shows_the_slate_price_and_the_newest_game_first(pool: SqlitePool) {
         body.contains("Bills allow 8.5 a game to RBs"),
         "13 then 4: {body}"
     );
-    let (_, log) = body.split_once("data-game-log").expect("game log");
+    let log = text_of(&body, "[data-game-log]");
     let week_one = log.find("Wk 1").expect("week 1 row");
     let week_two = log.find("Wk 2").expect("week 2 row");
     assert!(week_two < week_one, "newest first: {log}");
@@ -142,9 +130,9 @@ async fn shows_the_slate_price_and_the_newest_game_first(pool: SqlitePool) {
     );
 }
 
-#[sqlx::test]
-async fn opened_from_a_picker_it_adds_or_removes_the_player(pool: SqlitePool) {
-    let (app, _mock, slate, _entry) = setup(&pool, BEFORE_KICKOFF).await;
+#[tokio::test]
+async fn opened_from_a_picker_it_adds_or_removes_the_player() {
+    let (app, slate, _entry) = setup(BEFORE_KICKOFF).await;
     // Opening the editor seeds the draft from the saved entry.
     app.get(&format!("/contests/{}/draft-entry", slate.0)).await;
     let page = async |player: &str, slot: &str| {
@@ -181,9 +169,9 @@ async fn opened_from_a_picker_it_adds_or_removes_the_player(pool: SqlitePool) {
     );
 }
 
-#[sqlx::test]
-async fn unknown_players_and_slates_are_not_found(pool: SqlitePool) {
-    let (app, _mock, slate, _entry) = setup(&pool, BEFORE_KICKOFF).await;
+#[tokio::test]
+async fn unknown_players_and_slates_are_not_found() {
+    let (app, slate, _entry) = setup(BEFORE_KICKOFF).await;
 
     app.get(&format!("/contests/{}/players/00-NOBODY", slate.0))
         .await
@@ -193,9 +181,9 @@ async fn unknown_players_and_slates_are_not_found(pool: SqlitePool) {
         .assert_status_not_found();
 }
 
-#[sqlx::test]
-async fn pregame_lineup_rows_link_to_player_pages(pool: SqlitePool) {
-    let (app, _mock, slate, entry_id) = setup(&pool, BEFORE_KICKOFF).await;
+#[tokio::test]
+async fn pregame_lineup_rows_link_to_player_pages() {
+    let (app, slate, entry_id) = setup(BEFORE_KICKOFF).await;
     let editor_path = format!("/contests/{}/draft-entry", slate.0);
     let editor = app.get(&editor_path).await.text();
     let editor_link = format!(
@@ -230,20 +218,23 @@ async fn pregame_lineup_rows_link_to_player_pages(pool: SqlitePool) {
 
     let entry_path = format!("/entries/{entry_id}");
     let preview = app.get(&entry_path).await.text();
-    let lineup = text_after(&preview, "<div class=\"pick-list\">", "</main>");
-    let rows: Vec<&str> = lineup.split("<div class=\"pick ").skip(1).collect();
-    let (defense, players) = rows.split_last().expect("lineup rows");
-    assert!(defense.contains("DST"), "{defense}");
-    assert!(!defense.contains("<a "), "a DST has no page: {defense}");
-    assert_eq!(players.len(), 8, "{preview}");
-    assert!(defense.starts_with("pick-row\">"), "{defense}");
-    for row in players {
-        assert!(row.starts_with("pick-row pick-row--detail\">"), "{row}");
-        assert_eq!(row.matches("<a ").count(), 1, "one link per row: {row}");
-        assert!(row.contains("class=\"pick-row-link\""), "{row}");
+    let rows = texts(&preview, ".pick-list > div");
+    assert_eq!(rows.len(), 9, "{rows:?}");
+    assert!(rows[8].contains("DST"), "{rows:?}");
+    for linked in [".pick-row--detail", ":has(> a.pick-row-link)"] {
+        assert_eq!(
+            texts(&preview, &format!(".pick-list > {linked}")),
+            rows[..8],
+            "every row but the DST's links to its player: {linked}"
+        );
     }
     assert_eq!(
-        href_before(lineup, "aria-label=\"View Alpha Runner\""),
+        texts(&preview, ".pick-list a").len(),
+        8,
+        "one link per row: {preview}"
+    );
+    assert_eq!(
+        href_before(&preview, "aria-label=\"View Alpha Runner\""),
         format!(
             "/contests/{}/players/00-A?back={}",
             slate.0,
@@ -252,11 +243,11 @@ async fn pregame_lineup_rows_link_to_player_pages(pool: SqlitePool) {
     );
 }
 
-#[sqlx::test]
-async fn live_scoring_links_players_only_from_the_expanded_card(pool: SqlitePool) {
-    let (app, _mock, slate, entry_id) = setup(&pool, KICKOFF).await;
+#[tokio::test]
+async fn live_scoring_links_players_only_from_the_expanded_card() {
+    let (app, slate, entry_id) = setup(KICKOFF).await;
     sqlx::query("UPDATE entry_slots SET gsis_player_id = '00-NOBODY' WHERE roster_slot = 'FLEX'")
-        .execute(&pool)
+        .execute(&app.pool)
         .await
         .unwrap();
     let entry_path = format!("/entries/{entry_id}");
@@ -265,37 +256,37 @@ async fn live_scoring_links_players_only_from_the_expanded_card(pool: SqlitePool
 
     scored.assert_status_ok();
     let body = scored.text();
-    let cards: Vec<&str> = body.split("<details name=\"pick\"").skip(1).collect();
-    let (defense, players) = cards.split_last().expect("lineup cards");
-    assert!(defense.contains("DST"), "{defense}");
+    let cards = texts(&body, "details[name=pick]");
+    assert_eq!(cards.len(), 9, "{cards:?}");
+    assert!(cards[8].contains("DST"), "{cards:?}");
+    assert_eq!(texts(&body, "details[name=pick] > summary").len(), 9);
     assert!(
-        !defense.contains("/players/"),
-        "a DST has no page: {defense}"
+        texts(&body, r#"summary [href*="/players/"]"#).is_empty(),
+        "tapping expands: {body}"
     );
     let back = urlencoding::encode(&entry_path);
-    // Slot order: QB, RB1, RB2, WR1-3, TE, then the FLEX nobody knows.
+    // Slot order: QB, RB1, RB2, WR1-3, TE, then the FLEX nobody knows and the
+    // DST, which have no page.
     let lineup = ["00-F1", "00-A", "00-F2", "00-F3", "00-F4", "00-F5", "00-F6"];
-    let expected = lineup.map(Some).into_iter().chain([None]);
-    assert_eq!(players.len(), 8, "{body}");
-    for (card, player) in players.iter().zip(expected) {
-        let (summary, panel) = card.split_once("</summary>").expect("card summary");
-        assert!(!summary.contains("/players/"), "tapping expands: {summary}");
-        let links = panel.matches("Player details").count();
-        match player {
-            Some(player) => {
-                let href = format!("/contests/{}/players/{player}?back={back}", slate.0);
-                assert_eq!(links, 1, "{panel}");
-                assert!(panel.contains(&format!("href=\"{href}\"")), "{panel}");
-            }
-            None => assert_eq!(links, 0, "a player nobody knows has no page: {panel}"),
-        }
+    for (index, player) in lineup.iter().enumerate() {
+        let href = format!("/contests/{}/players/{player}?back={back}", slate.0);
+        let link = format!(
+            r#"details[name=pick]:nth-child({}) a[href="{href}"]"#,
+            index + 1
+        );
+        assert_eq!(text_of(&body, &link), "Player details →");
     }
+    assert_eq!(
+        texts(&body, "details[name=pick] a").len(),
+        lineup.len(),
+        "nobody else has a link: {body}"
+    );
 }
 
 /// Week 3 after its games are final: KC beat BUF 27–20 and Alpha Runner ran
 /// for 120 yards (15.00). A rival's lineup drafted Extra Runner instead, and
 /// another league's lineup does not count toward the drafted share.
-async fn finished_week(pool: &SqlitePool) -> (TestApp, MockServer, SlateId) {
+async fn finished_week() -> (TestApp, SlateId) {
     let game = Game {
         away_score: Some(20),
         home_score: Some(27),
@@ -320,7 +311,8 @@ async fn finished_week(pool: &SqlitePool) -> (TestApp, MockServer, SlateId) {
         ],
         teams: vec![defense("KC", "BUF"), defense("BUF", "KC")],
     };
-    let seeded = seeded(pool, WEEK_OVER, game, week3_stats).await;
+    let seeded = seeded(WEEK_OVER, game, week3_stats).await;
+    let pool = &seeded.app.pool;
     let rival = factories::team(
         pool,
         TeamOptions {
@@ -332,7 +324,7 @@ async fn finished_week(pool: &SqlitePool) -> (TestApp, MockServer, SlateId) {
     factories::full_entry(pool, seeded.slate, rival.team.id, "00-X").await;
     let elsewhere = factories::team(pool, TeamOptions::default()).await;
     factories::full_entry(pool, seeded.slate, elsewhere.team.id, "00-A").await;
-    (seeded.app, seeded.server, seeded.slate)
+    (seeded.app, seeded.slate)
 }
 
 /// The Summary tab's top box.
@@ -341,18 +333,12 @@ async fn slate_box(app: &TestApp, slate: SlateId, player: &str) -> String {
         .get(&format!("/contests/{}/players/{player}", slate.0))
         .await
         .text();
-    let (_, rest) = body.split_once("data-slate-week").expect("the slate box");
-    let next = ["<h2", "aria-label=\"Game log\""]
-        .into_iter()
-        .filter_map(|marker| rest.find(marker))
-        .min()
-        .expect("the Game log tab follows");
-    rest[..next].to_string()
+    text_of(&body, "[data-slate-week]")
 }
 
-#[sqlx::test]
-async fn a_finished_week_shows_the_result_instead_of_the_outlook(pool: SqlitePool) {
-    let (app, _mock, slate) = finished_week(&pool).await;
+#[tokio::test]
+async fn a_finished_week_shows_the_result_instead_of_the_outlook() {
+    let (app, slate) = finished_week().await;
 
     let result = slate_box(&app, slate, "00-A").await;
 
@@ -371,32 +357,27 @@ async fn a_finished_week_shows_the_result_instead_of_the_outlook(pool: SqlitePoo
     }
 }
 
-#[sqlx::test]
-async fn a_player_who_did_not_play_shows_no_result(pool: SqlitePool) {
-    let (app, _mock, slate) = finished_week(&pool).await;
+#[tokio::test]
+async fn a_player_who_did_not_play_shows_no_result() {
+    let (app, slate) = finished_week().await;
 
     let result = slate_box(&app, slate, "00-X").await;
 
-    assert!(
-        result.contains("data-points>—<"),
-        "a dash for points: {result}"
-    );
+    assert!(result.contains("— Points"), "a dash for points: {result}");
     assert!(result.contains("50.0%"), "still drafted: {result}");
     assert!(!result.contains("0.00"), "no zeros for a result: {result}");
     assert!(!result.contains(" car"), "no stat line: {result}");
 }
 
-#[sqlx::test]
-async fn games_in_progress_keep_the_outlook(pool: SqlitePool) {
-    // The in-memory client follows the live feed; it runs the 2026 season.
+#[tokio::test]
+async fn games_in_progress_keep_the_outlook() {
     let kickoff = datetime!(2026-09-20 17:00 UTC);
     let week = SeasonWeek {
         season: Season(2026),
         week: Week(3),
     };
-    let nfl = Arc::new(NflData::in_memory().await.unwrap());
-    let app = TestApp::from_pool_with_nfl_at(pool.clone(), nfl, kickoff).await;
-    let team = factories::team(&pool, TeamOptions::default()).await;
+    let app = TestApp::live_at(kickoff).await;
+    let team = factories::team(&app.pool, TeamOptions::default()).await;
     let game = Game {
         season_week: week,
         ..factories::game_at("2026_03_BUF_KC", 3, kickoff)

@@ -1,3 +1,4 @@
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::User;
@@ -6,6 +7,11 @@ use crate::users::store as users;
 use fake::Fake;
 use fake::faker::internet::en::*;
 use sqlx::SqlitePool;
+
+/// Every factory user's password unless the test sets one.
+pub const PASSWORD: &str = "correct-horse-battery";
+/// Hashed once per run, because hashing is slow on purpose.
+static PASSWORD_HASH: LazyLock<String> = LazyLock::new(|| password::hash(PASSWORD));
 
 /// `users.email` is UNIQUE; faker's `SafeEmail` draws from a small pool, so
 /// two default-email users in one test can collide. A per-process sequence in
@@ -33,8 +39,13 @@ pub async fn user(pool: &SqlitePool, options: UserOptions) -> GeneratedUser {
         format!("{local}-{seq}@{domain}")
     });
 
-    let password = options.password.unwrap_or_else(|| Password(8..16).fake());
-    let hash = password::hash(&password);
+    let (password, hash) = match options.password {
+        Some(password) => {
+            let hash = password::hash(&password);
+            (password, hash)
+        }
+        None => (PASSWORD.to_owned(), PASSWORD_HASH.clone()),
+    };
 
     let user = users::create(pool, &email, &hash, options.is_admin)
         .await

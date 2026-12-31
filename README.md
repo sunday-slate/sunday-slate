@@ -82,6 +82,7 @@ The crates are in `crates/`:
 - `fanduel-data`: parses and stores FanDuel salary files.
 - `tank01-data`: polls Tank01 for live data, and captures it.
 - `nfl-model`: shared NFL records and Eastern-time helpers.
+- `nfl-fakes`: local stand-ins for nflverse and other sources, for tests.
 - `utils`: shared credentials and background-job helpers.
 
 ## Contributing

@@ -1,0 +1,15 @@
+[package]
+name = "nfl-fakes"
+description = "Local stand-ins for the services the NFL data comes from, for tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+csv.workspace = true
+nfl-model = { path = "../nfl-model" }
+serde.workspace = true
+serde_json.workspace = true
+wiremock.workspace = true

@@ -4,8 +4,7 @@ use axum::http::StatusCode;
 
 #[tokio::test]
 async fn admin_follows_tools_to_nflverse_without_a_league_or_team() {
-    let (nfl, server) = crate::tests::nfl::mocked_nfl(nfl_data::Season(2026)).await;
-    let app = TestApp::new_with_nfl(nfl).await;
+    let app = TestApp::new().await;
     let admin = factories::user(
         &app.pool,
         UserOptions {
@@ -35,18 +34,17 @@ async fn admin_follows_tools_to_nflverse_without_a_league_or_team() {
     panel.assert_status_ok();
     assert!(panel.text().contains("id=\"nfl-sync-panel\""));
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        while server.received_requests().await.unwrap().is_empty() {
+        while app.nflverse.request_count().await == 0 {
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
     })
     .await
-    .expect("authorized manual refresh reaches the mocked upstream");
+    .expect("authorized manual refresh reaches nflverse");
 }
 
 #[tokio::test]
 async fn anonymous_and_non_admin_cannot_read_or_sync_nfl_data() {
-    let (nfl, server) = crate::tests::nfl::mocked_nfl(nfl_data::Season(2026)).await;
-    let app = TestApp::new_with_nfl(nfl).await;
+    let app = TestApp::new().await;
     for path in [
         "/nfl-data-admin",
         "/nfl-data-admin/nflverse",
@@ -83,7 +81,7 @@ async fn anonymous_and_non_admin_cannot_read_or_sync_nfl_data() {
     app.post("/nfl-data-admin/nflverse", "")
         .await
         .assert_status(StatusCode::FORBIDDEN);
-    assert!(server.received_requests().await.unwrap().is_empty());
+    assert_eq!(app.nflverse.request_count().await, 0);
 }
 
 #[tokio::test]
