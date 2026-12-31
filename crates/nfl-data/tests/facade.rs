@@ -47,6 +47,8 @@ async fn imported_records_preserve_identity_and_prefer_players() {
         team: TeamAbbr::BUF,
         gsis_id: Some(id.into()),
         espn_id: None,
+        sleeper_id: None,
+        rotowire_id: None,
         full_name: "Roster Name".into(),
         last_name: None,
         position: Some("WR".into()),

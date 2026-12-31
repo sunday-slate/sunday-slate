@@ -16,4 +16,6 @@ pub enum NflDataError {
     Tank01Configuration(#[from] tank01_data::Tank01ClientError),
     #[error("ESPN client failed: {0}")]
     EspnClient(#[source] reqwest::Error),
+    #[error("Sleeper client failed: {0}")]
+    SleeperClient(#[source] reqwest::Error),
 }

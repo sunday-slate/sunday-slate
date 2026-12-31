@@ -3,34 +3,31 @@
 
 use std::collections::HashMap;
 
-use nfl_model::{Game, NflPlayerId, Season, Week};
-use tank01_data::{ImpliedTotals, PlayerStatus, Tank01Client};
+use nfl_model::{Game, NflPlayerId, Season};
 use time::Date;
 
-use crate::espn::{EspnClient, PlayerNews, PlayerOverview, RotowireNote};
-use crate::live::tank01_game_id;
+use crate::espn::{
+    EspnClient, ImpliedTotals, InjuryNote, PlayerNews, PlayerOverview, RotowireNote,
+};
 use crate::on_demand::OnDemand;
 use crate::store::player_link;
-use crate::{NflData, NflDataError, scoring};
+use crate::{NflData, NflDataError};
 
 #[derive(Default)]
 pub(crate) struct InsightState {
-    tank01: Option<Tank01Client>,
     espn: Option<EspnClient>,
     overviews: OnDemand<String, PlayerOverview>,
-    statuses: OnDemand<String, PlayerStatus>,
-    snaps: OnDemand<(String, Season), HashMap<String, Option<f64>>>,
-    projections: OnDemand<String, HashMap<Week, f64>>,
+    injury_notes: OnDemand<(), HashMap<String, InjuryNote>>,
     implied: OnDemand<String, Option<ImpliedTotals>>,
 }
 
-/// Whether a player took the field, as far as Tank01 knows.
+/// Whether a player took the field, as far as nflverse knows.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Appearance {
     Unknown,
     Missed,
-    /// With the share of the offense's snaps, 0 to 1, when reported.
-    Played(Option<f64>),
+    /// With the share of the offense's snaps, 0 to 1.
+    Played(f64),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -43,21 +40,18 @@ pub struct PlayerInsights {
     /// `None` too when it only repeats the RotoWire headline.
     pub injury_note: Option<String>,
     pub return_date: Option<Date>,
-    /// Pregame projections by week, scored with our rules. Empty outside the
-    /// provider's current season.
-    pub projections: HashMap<Week, f64>,
     pub implied_totals: Option<ImpliedTotals>,
-    snaps: Option<HashMap<String, Option<f64>>>,
+    /// The share of the offense's snaps by game id. `None` for a game the player missed; leaves
+    /// out the games without counts.
+    snaps: HashMap<String, Option<f64>>,
 }
 
 impl PlayerInsights {
     pub fn appearance(&self, game: &Game) -> Appearance {
-        let (Some(snaps), Some(game_id)) = (&self.snaps, tank01_game_id(game)) else {
-            return Appearance::Unknown;
-        };
-        match snaps.get(&game_id) {
-            Some(share) => Appearance::Played(*share),
-            None => Appearance::Missed,
+        match self.snaps.get(&game.game_id) {
+            None => Appearance::Unknown,
+            Some(None) => Appearance::Missed,
+            Some(Some(share)) => Appearance::Played(*share),
         }
     }
 }
@@ -74,13 +68,13 @@ impl NflData {
         let ids = [id.as_ref()];
         let (mut players, linked) = tokio::try_join!(
             async { Ok::<_, NflDataError>(self.nflverse.players_by_gsis(&ids).await?) },
-            player_link::espn_id_for(self.store.reader(), id),
+            player_link::page_ids(self.store.reader(), id),
         )?;
         let (mut surname, mut espn_id) = players
             .remove(id.as_ref())
             .map(|player| (player.last_name, player.espn_id))
             .unwrap_or_default();
-        espn_id = linked.or(espn_id);
+        espn_id = linked.espn.or(espn_id);
         if surname.is_none() || espn_id.is_none() {
             let rostered = self
                 .nflverse
@@ -98,32 +92,24 @@ impl NflData {
         };
 
         let state = &self.insights;
-        let current_season = season == self.season;
-        let (overview, status, snaps, projections, implied_totals) = tokio::join!(
+        let (overview, injury, snaps, implied_totals) = tokio::join!(
             state.overview(&espn_id),
-            state.status(&espn_id),
-            state.snaps(&espn_id, season),
-            async {
-                match current_season {
-                    true => state.projections(&espn_id).await,
-                    false => None,
-                }
-            },
-            async { state.implied(tank01_game_id(upcoming?)?).await },
+            state.injury(&espn_id),
+            self.nflverse.player_snap_shares(id.as_ref(), season),
+            async { state.implied(upcoming?).await },
         );
         let overview = overview.unwrap_or_default();
-        let status = status.unwrap_or_default();
-        // Tank01 repeats RotoWire's headline behind a date.
-        let injury_note = status.injury_note.filter(|note| {
+        let injury = injury.unwrap_or_default();
+        let injury_note = injury.note.filter(|note| {
             overview
                 .rotowire
                 .as_ref()
                 .is_none_or(|latest| !note.ends_with(&latest.headline))
         });
         Ok(PlayerInsights {
-            rotowire_url: status
-                .rotowire_slug
-                .map(|slug| format!("https://www.rotowire.com/football/player/{slug}")),
+            rotowire_url: linked
+                .rotowire
+                .map(|id| format!("https://www.rotowire.com/football/player.php?id={id}")),
             rotowire: overview.rotowire,
             news: overview
                 .news
@@ -137,18 +123,16 @@ impl NflData {
                 })
                 .collect(),
             injury_note,
-            return_date: status.return_date,
-            projections: projections.unwrap_or_default(),
+            return_date: injury.return_date,
             implied_totals,
-            snaps,
+            snaps: snaps?,
         })
     }
 }
 
 impl InsightState {
-    pub(crate) fn new(tank01: Option<Tank01Client>, espn: Option<EspnClient>) -> Self {
+    pub(crate) fn new(espn: Option<EspnClient>) -> Self {
         Self {
-            tank01,
             espn,
             ..Self::default()
         }
@@ -163,46 +147,22 @@ impl InsightState {
             .await
     }
 
-    async fn status(&self, espn_id: &str) -> Option<PlayerStatus> {
-        let client = self.tank01.clone()?;
-        self.statuses
-            .get(espn_id.to_owned(), |id| async move {
-                client.player_status(&id).await
-            })
-            .await
+    async fn injury(&self, espn_id: &str) -> Option<InjuryNote> {
+        let client = self.espn.clone()?;
+        let mut notes = self
+            .injury_notes
+            .get((), |()| async move { client.injury_notes().await })
+            .await?;
+        notes.remove(espn_id)
     }
 
-    async fn snaps(&self, espn_id: &str, season: Season) -> Option<HashMap<String, Option<f64>>> {
-        let client = self.tank01.clone()?;
-        self.snaps
-            .get((espn_id.to_owned(), season), |(id, season)| async move {
-                client.snap_shares(&id, season).await
-            })
-            .await
-    }
-
-    async fn projections(&self, espn_id: &str) -> Option<HashMap<Week, f64>> {
-        let client = self.tank01.clone()?;
-        self.projections
-            .get(espn_id.to_owned(), |id| async move {
-                let weeks = client.player_projections(&id).await?;
-                Ok::<_, tank01_data::LiveProviderError>(
-                    weeks
-                        .iter()
-                        .map(|(week, stats)| (*week, scoring::score_projected_player(stats)))
-                        .collect(),
-                )
-            })
-            .await
-    }
-
-    async fn implied(&self, game_id: String) -> Option<ImpliedTotals> {
-        let client = self.tank01.clone()?;
+    async fn implied(&self, game: &Game) -> Option<ImpliedTotals> {
+        let client = self.espn.clone()?;
+        let game = game.clone();
         self.implied
-            .get(
-                game_id,
-                |id| async move { client.implied_totals(&id).await },
-            )
+            .get(game.game_id.clone(), |_| async move {
+                client.implied_totals(&game).await
+            })
             .await?
     }
 }
@@ -218,16 +178,14 @@ fn mentions(text: &str, surname: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-    use time::macros::datetime;
-    use utils::Secret;
-    use wiremock::matchers::{method, path, path_regex};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
+    use nfl_fakes::{FakeEspn, SnapCount};
+    use time::macros::{date, datetime};
 
     use super::*;
-    use crate::Tank01Config;
-    use crate::test::test_support::TestNfl;
-    use nfl_model::{Player, Season, SeasonWeek, TeamAbbr};
+    use crate::store::PlayerLink;
+    use crate::test::factories;
+    use crate::test::test_support::{TestNfl, espn_config};
+    use nfl_model::{Player, Season, SeasonWeek, TeamAbbr, Week, WeeklyRosterEntry};
 
     #[test]
     fn stories_must_name_the_player_as_a_whole_word() {
@@ -237,101 +195,149 @@ mod tests {
         assert!(!mentions("Any headline", ""));
     }
 
-    async fn mount(server: &MockServer, endpoint: &str, response: ResponseTemplate) {
-        Mock::given(method("GET"))
-            .and(path(format!("/{endpoint}")))
-            .respond_with(response)
-            .mount(server)
-            .await;
-    }
-
-    /// ESPN is down, Tank01 is up: the rest of the page still fills, and the
-    /// snap list tells a missed game from a played one.
     #[tokio::test]
-    async fn one_failed_source_leaves_the_others() {
-        let server = MockServer::start().await;
-        let ok = |body| ResponseTemplate::new(200).set_body_json(json!({ "body": body }));
-        Mock::given(method("GET"))
-            .and(path_regex("/overview$"))
-            .respond_with(ResponseTemplate::new(500))
-            .mount(&server)
-            .await;
-        mount(
-            &server,
-            "getNFLPlayerInfo",
-            ok(json!({
-                "injury": {"description": "Dec 8: Lamb (ankle) sat out."},
-                "rotoWirePlayerIDFull": "ceedee-lamb-14411"
-            })),
-        )
-        .await;
-        mount(
-            &server,
-            "getNFLGamesForPlayer",
-            ok(json!({"20261213_DAL@SEA": {"snapCounts": {"offSnapPct": "0.77"}}})),
-        )
-        .await;
-        mount(
-            &server,
-            "getNFLProjections",
-            ok(json!({"projections": [{"week": "Week_14", "Receiving": {"recYds": "80"}}]})),
-        )
-        .await;
-        let nfl = TestNfl::new_with(Season(2026), |config| {
-            config.tank01 = Some(Tank01Config::new(Secret::new("key")).with_base_url(server.uri()));
-            config.espn_api_base = Some(server.uri());
+    async fn the_injury_note_and_return_date_come_from_espn() {
+        let espn = FakeEspn::start().await;
+        espn.set_injuries(include_str!("espn/samples/injuries.json"));
+        let nfl = TestNfl::new_with(Season(2025), |config| {
+            config.espn = Some(espn_config(&espn));
         })
         .await;
-        let game = |away, home| Game {
-            game_id: "2026_14".into(),
-            season_week: SeasonWeek::new(nfl.season(), Week(14)).unwrap(),
-            kickoff: Some(datetime!(2026-12-13 18:00 UTC)),
-            home_team: home,
-            away_team: away,
-            home_score: None,
-            away_score: None,
+        let players = [
+            ("00-NOTE", "4361307"),
+            ("00-DATE", "4428512"),
+            ("00-HEALTHY", "4373626"),
+        ]
+        .map(|(id, espn_id)| Player {
+            espn_id: Some(espn_id.into()),
+            ..factories::player(id, id)
+        });
+        let game = factories::game_at("game", 14, datetime!(2025-12-07 18:00 UTC));
+        nfl.import(&players, &[game]).await;
+        let injury = async |id: &str| {
+            let insights = nfl
+                .player_insights(&NflPlayerId(id.into()), nfl.season(), None)
+                .await
+                .unwrap();
+            (insights.injury_note, insights.return_date)
         };
-        nfl.import(
-            &[Player {
-                gsis_id: "00-CL".into(),
-                espn_id: Some("4241389".into()),
-                full_name: "CeeDee Lamb".into(),
-                first_name: None,
-                last_name: None,
-                position: None,
-                latest_team: None,
-                headshot_url: None,
-            }],
-            &[game(TeamAbbr::DAL, TeamAbbr::SEA)],
-        )
+
+        let note = "McBride was limited at Wednesday's practice due to a knee injury, \
+                    Darren Urban of the Cardinals' official site reports.";
+        let back = Some(date!(2027 - 01 - 03));
+        assert_eq!(injury("00-NOTE").await, (Some(note.into()), back));
+        assert_eq!(injury("00-DATE").await, (None, back));
+        assert_eq!(injury("00-HEALTHY").await, (None, None));
+    }
+
+    #[tokio::test]
+    async fn the_rotowire_link_has_the_id_from_the_players_roster_entry() {
+        let nfl = TestNfl::new(Season(2025)).await;
+        let lamb = Player {
+            espn_id: Some("4241389".into()),
+            ..factories::player("00-CL", "CeeDee Lamb")
+        };
+        let game = factories::game_at("game", 14, datetime!(2025-12-07 18:00 UTC));
+        nfl.import(&[lamb], &[game]).await;
+        nfl.import_rosters(&[WeeklyRosterEntry {
+            season_week: SeasonWeek::new(Season(2025), Week(14)).unwrap(),
+            team: TeamAbbr::DAL,
+            gsis_id: Some("00-CL".into()),
+            espn_id: None,
+            sleeper_id: None,
+            rotowire_id: Some("14411".into()),
+            full_name: "CeeDee Lamb".into(),
+            last_name: Some("Lamb".into()),
+            position: Some("WR".into()),
+        }])
         .await;
+        let link = PlayerLink {
+            fd_player_id: 1,
+            gsis_player_id: "00-CL".into(),
+            espn_player_id: None,
+        };
+        player_link::save_links(&nfl.store, &[link]).await.unwrap();
+        nfl.store_missing_roster_ids().await.unwrap();
 
         let insights = nfl
             .player_insights(&NflPlayerId("00-CL".into()), nfl.season(), None)
             .await
             .unwrap();
 
-        assert!(insights.rotowire.is_none() && insights.news.is_empty());
-        assert_eq!(
-            insights.injury_note.as_deref(),
-            Some("Dec 8: Lamb (ankle) sat out.")
-        );
         assert_eq!(
             insights.rotowire_url.as_deref(),
-            Some("https://www.rotowire.com/football/player/ceedee-lamb-14411")
+            Some("https://www.rotowire.com/football/player.php?id=14411")
         );
-        assert_eq!(insights.projections[&Week(14)], 8.0);
+    }
+
+    #[tokio::test]
+    async fn the_team_totals_come_from_espns_betting_line() {
+        let espn = FakeEspn::start().await;
+        espn.set_scoreboard(include_str!("espn/samples/scoreboard.json"));
+        let nfl = TestNfl::new_with(Season(2025), |config| {
+            config.espn = Some(espn_config(&espn));
+        })
+        .await;
+        let game = Game {
+            away_team: TeamAbbr::TEN,
+            home_team: TeamAbbr::LV,
+            ..factories::game_at("game", 16, datetime!(2025-12-21 18:00 UTC))
+        };
+        let player = Player {
+            espn_id: Some("1".into()),
+            ..factories::player("00-A", "A")
+        };
+        nfl.import(&[player], std::slice::from_ref(&game)).await;
+
+        let insights = nfl
+            .player_insights(&NflPlayerId("00-A".into()), nfl.season(), Some(&game))
+            .await
+            .unwrap();
+
         assert_eq!(
-            insights.appearance(&game(TeamAbbr::DAL, TeamAbbr::SEA)),
-            Appearance::Played(Some(0.77))
+            insights.implied_totals,
+            Some(ImpliedTotals {
+                away: 24.75,
+                home: 27.75
+            })
         );
+    }
+
+    #[tokio::test]
+    async fn the_snap_share_comes_from_nflverse() {
+        let nfl = TestNfl::new(Season(2025)).await;
+        let games = ["played", "missed", "not counted yet"]
+            .map(|id| factories::game_at(id, 14, datetime!(2025-12-07 18:00 UTC)));
+        let lamb = Player {
+            espn_id: Some("4241389".into()),
+            ..factories::player("00-CL", "CeeDee Lamb")
+        };
+        nfl.upstream.publish_snap_counts(&[
+            SnapCount {
+                gsis_id: "00-CL",
+                game_id: "played",
+                share: 0.77,
+            },
+            SnapCount {
+                gsis_id: "00-OTHER",
+                game_id: "missed",
+                share: 1.0,
+            },
+        ]);
+        nfl.import(&[lamb], &games).await;
+
+        let insights = nfl
+            .player_insights(&NflPlayerId("00-CL".into()), nfl.season(), None)
+            .await
+            .unwrap();
+
         assert_eq!(
-            insights.appearance(&game(TeamAbbr::DAL, TeamAbbr::LA)),
-            Appearance::Missed
-        );
-        assert_eq!(
-            PlayerInsights::default().appearance(&game(TeamAbbr::DAL, TeamAbbr::LA)),
-            Appearance::Unknown
+            games.map(|game| insights.appearance(&game)),
+            [
+                Appearance::Played(0.77),
+                Appearance::Missed,
+                Appearance::Unknown,
+            ]
         );
     }
 }

@@ -1,31 +1,28 @@
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
 use time::{Date, OffsetDateTime};
 
 use crate::{SeasonWeek, TeamAbbr};
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct EspnPlayerId(pub String);
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LiveSlate {
     pub date: Date,
     pub games: Vec<LiveGame>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LiveGame {
     pub game_id: String,
-    pub tank01_game_id: String,
     pub season_week: SeasonWeek,
     pub kickoff: Option<OffsetDateTime>,
     pub home_team: TeamAbbr,
     pub away_team: TeamAbbr,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LiveGamePhase {
     Scheduled,
     InProgress,
@@ -33,24 +30,7 @@ pub enum LiveGamePhase {
     Unknown,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct LiveScoreboard {
-    pub games: Vec<LiveScoreboardGame>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct LiveScoreboardGame {
-    pub tank01_game_id: String,
-    pub phase: LiveGamePhase,
-    pub period: Option<String>,
-    pub clock: Option<String>,
-    pub home_team: TeamAbbr,
-    pub away_team: TeamAbbr,
-    pub home_score: Option<i32>,
-    pub away_score: Option<i32>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LiveGameSnapshot {
     pub game: LiveGame,
     pub observed_at: OffsetDateTime,
@@ -60,16 +40,18 @@ pub struct LiveGameSnapshot {
     pub home_score: Option<i32>,
     pub away_score: Option<i32>,
     pub players: Option<Vec<LivePlayerStats>>,
+    /// Every player who is ruled out, in any game, if the source has their status.
+    pub ruled_out: Option<Vec<EspnPlayerId>>,
     pub defenses: Option<Vec<LiveTeamStats>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct LivePlayerStats {
     pub espn_id: Option<EspnPlayerId>,
+    pub sleeper_id: Option<String>,
     pub name: Option<String>,
     pub team: Option<TeamAbbr>,
     pub position: Option<String>,
-    pub opponent: Option<TeamAbbr>,
     pub completions: u32,
     pub attempts: u32,
     pub passing_tds: u32,
@@ -86,13 +68,9 @@ pub struct LivePlayerStats {
     pub passing_yards: i32,
     pub rushing_yards: i32,
     pub receiving_yards: i32,
-    /// The live feed's own fantasy points so far, without yardage bonuses.
-    pub fantasy_points: Option<f64>,
-    /// The live feed's projected final fantasy points, on the same scoring.
-    pub fantasy_points_projection: Option<f64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LiveTeamStats {
     pub team: TeamAbbr,
     pub opponent: TeamAbbr,
@@ -105,12 +83,9 @@ pub struct LiveTeamStats {
     pub conversion_returns: u32,
     /// Points allowed, or `None` if the live feed has not established it.
     pub points_allowed: Option<i32>,
-    pub dst_present: bool,
-    pub team_stats_present: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InjuryDesignation {
     Questionable,
     Doubtful,
@@ -129,19 +104,14 @@ impl fmt::Display for InjuryDesignation {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct InjuryEntry {
-    pub espn_id: Option<EspnPlayerId>,
-    pub name: String,
-    pub team: Option<TeamAbbr>,
-    pub position: Option<String>,
+    pub espn_id: EspnPlayerId,
     pub designation: InjuryDesignation,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct InjuryReport {
-    /// The `injDate` the source echoed, for diagnostics only.
-    pub report_date: Option<Date>,
     pub entries: Vec<InjuryEntry>,
 }
 
@@ -150,40 +120,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn designation_serde_and_display_use_short_codes() {
-        let round = |json: &str, value: InjuryDesignation, code: &str| {
-            assert_eq!(
-                serde_json::from_str::<InjuryDesignation>(json).unwrap(),
-                value
-            );
-            assert_eq!(serde_json::to_string(&value).unwrap(), json);
-            assert_eq!(value.to_string(), code);
-        };
-        round("\"questionable\"", InjuryDesignation::Questionable, "Q");
-        round("\"doubtful\"", InjuryDesignation::Doubtful, "D");
-        round("\"out\"", InjuryDesignation::Out, "O");
-        round(
-            "\"injured_reserve\"",
-            InjuryDesignation::InjuredReserve,
-            "IR",
-        );
-    }
-
-    #[test]
-    fn injury_entries_and_reports_roundtrip() {
-        let report = InjuryReport {
-            report_date: Some(time::macros::date!(2026 - 09 - 22)),
-            entries: vec![InjuryEntry {
-                espn_id: Some(EspnPlayerId("4044138".into())),
-                name: "Matt Hennessy".into(),
-                team: Some(TeamAbbr::DAL),
-                position: Some("C".into()),
-                designation: InjuryDesignation::InjuredReserve,
-            }],
-        };
-        let text = serde_json::to_string(&report).unwrap();
-        assert_eq!(serde_json::from_str::<InjuryReport>(&text).unwrap(), report);
-        assert!(text.contains(r#""designation":"injured_reserve""#));
-        assert!(text.contains("2026"));
+    fn designations_display_as_short_codes() {
+        assert_eq!(InjuryDesignation::Questionable.to_string(), "Q");
+        assert_eq!(InjuryDesignation::Doubtful.to_string(), "D");
+        assert_eq!(InjuryDesignation::Out.to_string(), "O");
+        assert_eq!(InjuryDesignation::InjuredReserve.to_string(), "IR");
     }
 }

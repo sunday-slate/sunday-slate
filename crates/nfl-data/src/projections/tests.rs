@@ -1,3 +1,4 @@
+use nfl_fakes::{FakeEspn, FakeSleeper, FakeTank01, Projections};
 use nfl_model::{
     DefenseProjection, EspnPlayerId, Game, NflPlayerId, Player, PlayerProjection,
     ProjectedDefenseStats, ProjectedPlayerStats, Season, Week,
@@ -5,9 +6,10 @@ use nfl_model::{
 use time::macros::datetime;
 
 use super::*;
-use crate::salaries;
 use crate::store::player_link::{self, PlayerLink};
-use crate::test::test_support::TestNfl;
+use crate::test::factories;
+use crate::test::test_support::{TestNfl, espn_config, poll_until, sleeper_config};
+use crate::{NflDataConfig, salaries};
 
 const WEEK: SeasonWeek = SeasonWeek {
     season: Season(2026),
@@ -29,8 +31,8 @@ fn game(id: &str, away: TeamAbbr, home: TeamAbbr, kickoff: OffsetDateTime) -> Ga
     }
 }
 
-async fn fixture() -> TestNfl {
-    let nfl = TestNfl::new(WEEK.season).await;
+async fn fixture(configure: impl FnOnce(&mut NflDataConfig)) -> TestNfl {
+    let nfl = TestNfl::new_with(WEEK.season, configure).await;
     let player = |gsis: &str, espn: &str, name: &str, team| Player {
         gsis_id: gsis.into(),
         espn_id: Some(espn.into()),
@@ -104,12 +106,11 @@ async fn fixture() -> TestNfl {
     nfl
 }
 
-fn report(rushing_yards: f64, sacks: f64) -> ProjectionReport {
+fn reports(rushing_yards: f64, sacks: f64) -> WeekReports {
     let rusher = |espn: &str, team| PlayerProjection {
         espn_id: EspnPlayerId(espn.into()),
         name: String::new(),
         team,
-        position: Some("RB".into()),
         stats: ProjectedPlayerStats {
             rushing_yards,
             ..Default::default()
@@ -123,25 +124,26 @@ fn report(rushing_yards: f64, sacks: f64) -> ProjectionReport {
             ..Default::default()
         },
     };
-    ProjectionReport {
-        season_week: WEEK,
+    let report = ProjectionReport {
         players: vec![
-            // Tank01 still lists Mack with the team he left; his salaried KC game decides.
+            // The report still lists Mack with the team he left; his salaried KC game decides.
             rusher("7001", Some(TeamAbbr::NYG)),
             rusher("7002", Some(TeamAbbr::NYG)),
             rusher("7004", None),
         ],
         defenses: vec![defense(TeamAbbr::BUF), defense(TeamAbbr::NYG)],
+    };
+    WeekReports {
+        season_week: WEEK,
+        by_espn_id: Some(report),
+        sleeper: None,
     }
 }
 
 #[tokio::test]
 async fn projections_attach_to_salaried_players_and_freeze_at_kickoff() {
-    let nfl = fixture().await;
+    let nfl = fixture(|_| ()).await;
     let before_kickoff = datetime!(2026-10-04 12:00 UTC);
-    let mack = ProjectionSubject::Player {
-        espn_id: "7001".into(),
-    };
     let adrift = ProjectionSubject::Player {
         espn_id: "7004".into(),
     };
@@ -155,7 +157,7 @@ async fn projections_attach_to_salaried_players_and_freeze_at_kickoff() {
         &nfl.store,
         WEEK,
         &[
-            update(mack, 9.0),
+            update(mack_subject(), 9.0),
             update(adrift.clone(), 3.0),
             update(ProjectionSubject::Defense(TeamAbbr::NYG), 5.0),
         ],
@@ -164,7 +166,7 @@ async fn projections_attach_to_salaried_players_and_freeze_at_kickoff() {
     .await
     .expect("seed the pregame rows");
 
-    nfl.store_projections(&report(120.0, 5.0), NOW)
+    nfl.store_projections(&reports(120.0, 5.0), NOW)
         .await
         .expect("store the report");
     nfl.rebuild_snapshot().await.expect("rebuild");
@@ -210,14 +212,86 @@ async fn projections_attach_to_salaried_players_and_freeze_at_kickoff() {
     );
 }
 
-mod backfill {
-    use std::time::Duration;
+fn mack() -> Player {
+    Player {
+        espn_id: Some("7001".into()),
+        position: Some("RB".into()),
+        ..factories::player("00-MACK", "Mack Runner")
+    }
+}
 
-    use serde_json::json;
+fn mack_subject() -> ProjectionSubject {
+    ProjectionSubject::Player {
+        espn_id: "7001".into(),
+    }
+}
+
+/// Mack for a point per 10 yards, and Buffalo's defense for its sacks and the 4 points for
+/// allowing 10.
+fn projections_of(
+    player: &Player,
+    season_week: SeasonWeek,
+    rushing_yards: f64,
+    sacks: f64,
+) -> Projections<'_> {
+    Projections {
+        season_week,
+        player,
+        rushing_yards,
+        defense: TeamAbbr::BUF,
+        sacks,
+    }
+}
+
+#[tokio::test]
+async fn the_projection_is_the_average_of_the_sources_that_answer() {
+    for (espn_answers, sleeper_answers, expected) in [
+        (true, true, (8.0, 6.0)),
+        (true, false, (10.0, 7.0)),
+        (false, true, (6.0, 5.0)),
+    ] {
+        let (espn, sleeper) = tokio::join!(FakeEspn::start(), FakeSleeper::start());
+        if espn_answers {
+            espn.project(&projections_of(&mack(), WEEK, 100.0, 3.0));
+        }
+        if sleeper_answers {
+            sleeper.project(&projections_of(&mack(), WEEK, 60.0, 1.0));
+        }
+        let nfl = fixture(|config| {
+            config.espn = Some(espn_config(&espn));
+            config.sleeper = Some(sleeper_config(&sleeper));
+        })
+        .await;
+        nfl.store
+            .write_tx(async |conn| {
+                sqlx::query(
+                    "UPDATE player_links SET sleeper_player_id = 'sleeper-' || gsis_player_id",
+                )
+                .execute(conn)
+                .await
+            })
+            .await
+            .unwrap();
+
+        nfl.start_background_tasks();
+        let projected = || {
+            let snapshot = nfl.snapshot();
+            let slate = snapshot.slates().next().expect("a slate").id;
+            let player = snapshot.player(&slate, &NflPlayerId("00-MACK".into()))?;
+            let defense = snapshot.defense(&slate, &TeamAbbr::BUF)?;
+            player.projected_points.zip(defense.projected_points)
+        };
+        poll_until("the projections are published", async || {
+            projected().is_some()
+        })
+        .await;
+        assert_eq!(projected(), Some(expected));
+    }
+}
+
+mod backfill {
     use tank01_data::Tank01Config;
     use utils::Secret;
-    use wiremock::matchers::{method, path, query_param};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
 
@@ -237,18 +311,35 @@ mod backfill {
         season: Season(2026),
         week: Week(4),
     };
-    const MISLABELLED: SeasonWeek = SeasonWeek {
+    const WILD_CARD: SeasonWeek = SeasonWeek {
         season: Season(2026),
-        week: Week(6),
+        week: Week(19),
     };
 
-    async fn handle(server: &MockServer, weeks: &[SeasonWeek]) -> TestNfl {
+    struct Fakes {
+        espn: FakeEspn,
+        sleeper: FakeSleeper,
+        tank01: FakeTank01,
+    }
+
+    impl Fakes {
+        async fn start() -> Self {
+            let (espn, sleeper, tank01) =
+                tokio::join!(FakeEspn::start(), FakeSleeper::start(), FakeTank01::start());
+            Self {
+                espn,
+                sleeper,
+                tank01,
+            }
+        }
+    }
+
+    async fn handle(fakes: &Fakes, tank01_key: Option<&str>, weeks: &[SeasonWeek]) -> TestNfl {
         let nfl = TestNfl::new_with(WEEK.season, |config| {
-            config.tank01 = Some(
-                Tank01Config::new(Secret::new("key"))
-                    .with_base_url(server.uri())
-                    .with_timeout(Duration::from_secs(5)),
-            );
+            config.espn = Some(espn_config(&fakes.espn));
+            config.sleeper = Some(sleeper_config(&fakes.sleeper));
+            config.tank01 = tank01_key
+                .map(|key| Tank01Config::new(Secret::new(key)).with_base_url(fakes.tank01.uri()));
         })
         .await;
         for week in weeks {
@@ -264,50 +355,33 @@ mod backfill {
         nfl
     }
 
-    fn body(label: SeasonWeek, rushing_yards: &str) -> serde_json::Value {
-        json!({"statusCode": 200, "body": {
-            "season": label.season.0.to_string(),
-            "week": label.week.0.to_string(),
-            "playerProjections": {"7001": {
-                "playerID": "7001", "team": "KC", "Rushing": {"rushYds": rushing_yards}
-            }},
-            "teamDefenseProjections": {"BUF": {"teamAbv": "BUF", "sacks": "3"}}
-        }})
-    }
-
-    async fn respond(server: &MockServer, week: SeasonWeek, body: serde_json::Value, times: u64) {
-        Mock::given(method("GET"))
-            .and(path("/getNFLProjections"))
-            .and(query_param("week", week.week.0.to_string()))
-            .and(query_param("archiveSeason", week.season.0.to_string()))
-            .respond_with(ResponseTemplate::new(200).set_body_json(body))
-            .expect(times)
-            .mount(server)
-            .await;
-    }
-
-    fn mack() -> ProjectionSubject {
-        ProjectionSubject::Player {
-            espn_id: "7001".into(),
-        }
+    /// Mack's stored points in each week that has any.
+    async fn stored(nfl: &TestNfl) -> Vec<(u8, f64)> {
+        let mut weeks: Vec<_> = projections::for_season(nfl.store.reader(), Season(2026))
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|((_, subject), _)| *subject == mack_subject())
+            .map(|((week, _), row)| (week.week.0, row.points))
+            .collect();
+        weeks.sort_by_key(|(week, _)| *week);
+        weeks
     }
 
     #[tokio::test]
     async fn missing_weeks_of_the_season_are_fetched_once_and_stored_weeks_never() {
-        let server = MockServer::start().await;
-        respond(&server, FILLS, body(FILLS, "100"), 1).await;
-        respond(&server, PAST_SEASON, body(PAST_SEASON, "100"), 0).await;
-        respond(&server, STORED, body(STORED, "50"), 0).await;
-        let no_rows = json!({"body": {"playerProjections": {}, "teamDefenseProjections": {}}});
-        respond(&server, EMPTY, no_rows, 1).await;
-        let nfl = handle(&server, &[PAST_SEASON, FILLS, STORED, EMPTY]).await;
-        let stored = ProjectionUpdate {
-            subject: mack(),
+        let fakes = Fakes::start().await;
+        fakes
+            .espn
+            .project(&projections_of(&mack(), FILLS, 100.0, 3.0));
+        let nfl = handle(&fakes, None, &[PAST_SEASON, FILLS, STORED, EMPTY]).await;
+        let old = ProjectionUpdate {
+            subject: mack_subject(),
             points: 1.0,
             points_allowed: None,
             frozen: false,
         };
-        projections::save(&nfl.store, STORED, &[stored], NOW)
+        projections::save(&nfl.store, STORED, &[old], NOW)
             .await
             .expect("seed a stored week");
 
@@ -318,36 +392,23 @@ mod backfill {
                 rows: 2,
                 failed: 0
             },
-            "a week Tank01 has no rows for still counts as fetched"
+            "a week without projections still counts as fetched"
         );
-        let season = projections::for_season(nfl.store.reader(), Season(2026))
-            .await
-            .unwrap();
-        assert_eq!(
-            season.get(&(FILLS, mack())).map(|row| row.points),
-            Some(10.0),
-            "a missing week fills"
-        );
-        assert_eq!(
-            season.get(&(STORED, mack())).map(|row| row.points),
-            Some(1.0),
-            "a week with rows is never refetched"
-        );
-
+        assert_eq!(stored(&nfl).await, [(2, 10.0), (3, 1.0)]);
+        let requests = fakes.espn.request_count().await;
         assert_eq!(
             nfl.backfill_projections(true)
                 .await
                 .expect("second backfill"),
             ProjectionFill::default(),
-            "nothing is fetched twice"
         );
+        assert_eq!(fakes.espn.request_count().await, requests);
     }
 
     #[tokio::test]
-    async fn a_mislabelled_week_is_rejected_and_retried_after_a_backoff() {
-        let server = MockServer::start().await;
-        respond(&server, MISLABELLED, body(PAST_SEASON, "100"), 2).await;
-        let nfl = handle(&server, &[MISLABELLED]).await;
+    async fn a_failed_week_is_retried_after_a_backoff() {
+        let fakes = Fakes::start().await;
+        let nfl = handle(&fakes, None, &[FILLS]).await;
         let failed = ProjectionFill {
             weeks: 0,
             rows: 0,
@@ -365,19 +426,37 @@ mod backfill {
             failed,
             "a manual run retries at once"
         );
-        assert!(
-            projections::weeks(nfl.store.reader())
-                .await
-                .unwrap()
-                .is_empty()
-        );
+    }
+
+    #[tokio::test]
+    async fn tank01_projects_the_playoffs_and_nothing_else() {
+        let fakes = Fakes::start().await;
+        fakes
+            .espn
+            .project(&projections_of(&mack(), FILLS, 100.0, 3.0));
+        fakes
+            .tank01
+            .project(&projections_of(&mack(), WILD_CARD, 50.0, 3.0));
+
+        let nfl = handle(&fakes, None, &[FILLS, WILD_CARD]).await;
+        nfl.backfill_projections(false).await.unwrap();
+        assert_eq!(stored(&nfl).await, [(2, 10.0)]);
+        assert_eq!(fakes.espn.request_count().await, 1);
+        assert!(nfl.weeks_without_projections().await.unwrap().is_empty());
+
+        let nfl = handle(&fakes, Some("key"), &[FILLS, WILD_CARD]).await;
+        nfl.backfill_projections(false).await.unwrap();
+        assert_eq!(stored(&nfl).await, [(2, 10.0), (19, 5.0)]);
+        assert_eq!(fakes.tank01.request_count().await, 1);
     }
 
     #[tokio::test]
     async fn the_admin_action_fills_missing_weeks() {
-        let server = MockServer::start().await;
-        respond(&server, FILLS, body(FILLS, "100"), 1).await;
-        let nfl = handle(&server, &[PAST_SEASON, FILLS]).await;
+        let fakes = Fakes::start().await;
+        fakes
+            .espn
+            .project(&projections_of(&mack(), FILLS, 100.0, 3.0));
+        let nfl = handle(&fakes, None, &[PAST_SEASON, FILLS]).await;
         let admin = axum_test::TestServer::new(axum::Router::new().nest(
             "/nfl-data-admin",
             crate::web::router::<()>(std::sync::Arc::clone(&nfl)),
@@ -394,4 +473,43 @@ mod backfill {
             "<span>Weeks without projections: 0</span> <span>Filled: 1 weeks, 2 rows</span>"
         );
     }
+}
+
+#[tokio::test]
+async fn espn_projects_the_week() {
+    let week = SeasonWeek::new(Season(2026), Week(16)).unwrap();
+    let (espn, sleeper) = tokio::join!(FakeEspn::start(), FakeSleeper::start());
+    espn.set_fantasy(include_str!("../espn/samples/fantasy.json"));
+    let nfl = TestNfl::new_with(week.season, |config| {
+        config.espn = Some(espn_config(&espn));
+        config.sleeper = Some(sleeper_config(&sleeper));
+    })
+    .await;
+    nfl.projections.set_week(Some(week));
+    nfl.start_background_tasks();
+    let stored = async || {
+        projections::for_season(nfl.store.reader(), week.season)
+            .await
+            .unwrap()
+    };
+    poll_until("ESPN's projections are stored", async || {
+        !stored().await.is_empty()
+    })
+    .await;
+    let stored = stored().await;
+    assert_eq!(stored.len(), 7);
+
+    let points = |subject| {
+        let stored = &stored[&(week, subject)];
+        (
+            (stored.points * 100.0).round() / 100.0,
+            stored.points_allowed.map(f64::round),
+        )
+    };
+    let henry = ProjectionSubject::Player {
+        espn_id: "3043078".into(),
+    };
+    assert_eq!(points(henry), (14.21, None));
+    let browns = ProjectionSubject::Defense(TeamAbbr::CLE);
+    assert_eq!(points(browns), (6.59, Some(19.0)));
 }

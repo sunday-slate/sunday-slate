@@ -24,6 +24,7 @@ async fn connect_creates_database_and_schema() {
             "games",
             "player_week_stats",
             "players",
+            "snap_counts",
             "sync_check",
             "sync_state",
             "team_week_stats",

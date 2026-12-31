@@ -11,4 +11,4 @@ Install the server with [Docker](deploy-with-docker.md) or as a
   logs
 - [Backup and upgrade](backup-and-upgrade.md): backup, restore, upgrade and downgrade
 - [NFL data](nfl-data-sources.md): data sources, salary imports and live scoring
-- [Development](development.md): Tank01 captures and API docs
+- [Development](development.md): API docs

@@ -1,14 +1,42 @@
-//! ESPN's unofficial player overview: RotoWire's latest note and recent
-//! stories. Nothing here is guaranteed, so every field is optional.
+//! ESPN's unofficial API. The player overview has RotoWire's latest note and recent
+//! stories; nothing there is guaranteed, so every field is optional.
+
+mod fantasy;
+mod injuries;
+mod live;
+
+pub(crate) use injuries::InjuryNote;
+pub use live::ImpliedTotals;
 
 use std::time::Duration;
 
+use nfl_model::{InjuryReport, ProjectionReport, Season, SeasonWeek, Week};
 use serde::Deserialize;
+use tank01_data::LiveProviderError;
 use time::format_description::well_known::Rfc3339;
 use time::macros::format_description;
 use time::{OffsetDateTime, PrimitiveDateTime, UtcOffset};
 
-pub const ESPN_API_BASE: &str = "https://site.web.api.espn.com";
+/// How often ESPN is polled outside games.
+pub(crate) const ESPN_POLL_INTERVAL: Duration = Duration::from_secs(30 * 60);
+
+#[derive(Debug, Clone)]
+pub struct EspnConfig {
+    pub api_base: String,
+    pub fantasy_api_base: String,
+    /// How often games in progress are polled, also when Sleeper has the stats.
+    pub poll_interval: Duration,
+}
+
+impl Default for EspnConfig {
+    fn default() -> Self {
+        Self {
+            api_base: "https://site.web.api.espn.com".into(),
+            fantasy_api_base: "https://lm-api-reads.fantasy.espn.com".into(),
+            poll_interval: Duration::from_secs(20),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RotowireNote {
@@ -35,15 +63,19 @@ pub(crate) struct PlayerOverview {
 #[derive(Clone)]
 pub(crate) struct EspnClient {
     http: reqwest::Client,
-    api_base: String,
+    config: EspnConfig,
 }
 
 impl EspnClient {
-    pub(crate) fn new(api_base: String) -> Result<Self, reqwest::Error> {
+    pub(crate) fn poll_interval(&self) -> Duration {
+        self.config.poll_interval
+    }
+
+    pub(crate) fn new(config: EspnConfig) -> Result<Self, reqwest::Error> {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
             .build()?;
-        Ok(Self { http, api_base })
+        Ok(Self { http, config })
     }
 
     pub(crate) async fn player_overview(
@@ -52,7 +84,7 @@ impl EspnClient {
     ) -> Result<PlayerOverview, reqwest::Error> {
         let url = format!(
             "{}/apis/common/v3/sports/football/nfl/athletes/{}/overview",
-            self.api_base.trim_end_matches('/'),
+            self.config.api_base.trim_end_matches('/'),
             urlencoding::encode(espn_id)
         );
         let raw: RawOverview = self
@@ -64,6 +96,40 @@ impl EspnClient {
             .json()
             .await?;
         Ok(raw.into())
+    }
+
+    /// ESPN has these for the regular season only.
+    pub(crate) async fn weekly_projections(
+        &self,
+        week: SeasonWeek,
+    ) -> Result<ProjectionReport, LiveProviderError> {
+        let players = self.fantasy_players(week).await.map_err(provider_error)?;
+        Ok(fantasy::projections(&players, week))
+    }
+
+    pub(crate) async fn current_injuries(
+        &self,
+        season: Season,
+    ) -> Result<InjuryReport, LiveProviderError> {
+        // Every week's answer has the current injuries.
+        let week = SeasonWeek {
+            season,
+            week: Week(1),
+        };
+        let players = self.fantasy_players(week).await.map_err(provider_error)?;
+        Ok(fantasy::injuries(&players))
+    }
+}
+
+fn provider_error(error: reqwest::Error) -> LiveProviderError {
+    let message = error.to_string();
+    match error.status() {
+        Some(status) => LiveProviderError::Http {
+            status: status.as_u16(),
+            message,
+        },
+        None if error.is_decode() => LiveProviderError::Json { message },
+        None => LiveProviderError::Transport { message },
     }
 }
 
@@ -127,8 +193,13 @@ fn story(raw: RawStory) -> Option<PlayerNews> {
     })
 }
 
+/// ESPN writes some apostrophes as HTML.
+fn decode_apostrophes(text: &str) -> String {
+    text.replace("&#39;", "'")
+}
+
 fn non_blank(text: Option<String>) -> Option<String> {
-    text.map(|text| text.trim().to_owned())
+    text.map(|text| decode_apostrophes(text.trim()))
         .filter(|text| !text.is_empty())
 }
 

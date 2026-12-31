@@ -16,8 +16,8 @@ account created becomes the admin, so create it before sharing the address.
    [email](configuration.md#email) is not configured, copy the link shown after
    each invite and send it yourself.
 
-Live scoring is optional and requires a [Tank01](nfl-data-sources.md#tank01)
-subscription, about $25 a month.
+Live scores need no setup. A free [Tank01](nfl-data-sources.md#tank01) key is optional
+and adds projected points in the playoffs.
 
 ## Weekly tasks
 

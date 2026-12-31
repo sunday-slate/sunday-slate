@@ -129,6 +129,10 @@ async fn sync_one_asset(
             let stats = ingest::pbp::parse(&asset.name, &bytes)?;
             store::team_stats::replace(store, &synced, config.season, &stats).await?
         }
+        Dataset::SnapCounts => {
+            let counts = ingest::snap_counts::parse(&asset.name, &bytes)?;
+            store::snap_counts::replace(store, &synced, config.season, &counts).await?
+        }
     };
     Ok(Some(rows))
 }
@@ -151,6 +155,7 @@ fn select_asset(
         Dataset::WeeklyRosters => (format!("roster_weekly_{season}"), Some(season)),
         Dataset::PlayerWeekStats => (format!("stats_player_week_{season}"), Some(season)),
         Dataset::Pbp => (format!("play_by_play_{season}"), Some(season)),
+        Dataset::SnapCounts => (format!("snap_counts_{season}"), Some(season)),
     };
     let gz = format!("{stem}.csv.gz");
     let plain = format!("{stem}.csv");

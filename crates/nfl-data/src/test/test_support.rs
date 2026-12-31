@@ -3,7 +3,7 @@ use std::ops::Deref;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use nfl_fakes::FakeNflverse;
+use nfl_fakes::{FakeEspn, FakeNflverse, FakeSleeper};
 use tempfile::TempDir;
 use wiremock::{
     Mock, MockServer, Request, ResponseTemplate,
@@ -11,8 +11,22 @@ use wiremock::{
 };
 
 use crate::store::Store;
-use crate::{NflData, NflDataConfig};
+use crate::{EspnConfig, NflData, NflDataConfig, SleeperConfig};
 use nfl_model::{Game, Player, PlayerWeekStats, Season, TeamWeekStats, WeeklyRosterEntry};
+
+pub(crate) fn espn_config(espn: &FakeEspn) -> EspnConfig {
+    EspnConfig {
+        api_base: espn.uri(),
+        fantasy_api_base: espn.uri(),
+        ..EspnConfig::default()
+    }
+}
+
+pub(crate) fn sleeper_config(sleeper: &FakeSleeper) -> SleeperConfig {
+    SleeperConfig {
+        api_base: sleeper.uri(),
+    }
+}
 
 /// `NflData` with databases of its own, which imports its data from a fake nflverse.
 pub(crate) struct TestNfl {
@@ -148,7 +162,7 @@ impl MockAsset {
     }
 }
 
-/// A wiremock server shaped like the nflverse releases API: five release
+/// A wiremock server shaped like the nflverse releases API: six release
 /// listings whose asset sets tests replace between syncs. A tag without a
 /// listing serves no assets.
 pub(crate) struct NflverseMock {
@@ -166,6 +180,7 @@ impl NflverseMock {
                 ("weekly_rosters", "roster_weekly_2026.csv"),
                 ("stats_player", "stats_player_week_2026.csv"),
                 ("pbp", "play_by_play_2026.csv"),
+                ("snap_counts", "snap_counts_2026.csv"),
             ]
             .into_iter()
             .map(|(tag, name)| {
@@ -208,6 +223,7 @@ impl NflverseMock {
             "weekly_rosters",
             "stats_player",
             "pbp",
+            "snap_counts",
         ] {
             let releases = Arc::clone(&releases);
             let base = base.clone();
@@ -263,6 +279,7 @@ async fn mock_nfl_setup(
         "weekly_rosters",
         "stats_player",
         "pbp",
+        "snap_counts",
     ] {
         let response = if tag == "schedules" && schedule_succeeds {
             ResponseTemplate::new(200).set_body_string(format!(

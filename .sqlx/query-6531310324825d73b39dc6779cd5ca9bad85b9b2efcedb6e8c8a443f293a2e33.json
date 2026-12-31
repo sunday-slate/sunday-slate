@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE OR IGNORE player_links SET sleeper_player_id = ?1\n                     WHERE gsis_player_id = ?2 AND sleeper_player_id IS NULL AND ?1 IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "6531310324825d73b39dc6779cd5ca9bad85b9b2efcedb6e8c8a443f293a2e33"
+}

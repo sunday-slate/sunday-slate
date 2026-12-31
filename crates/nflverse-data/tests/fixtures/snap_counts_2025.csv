@@ -1,0 +1,3 @@
+game_id,pfr_game_id,season,game_type,week,player,pfr_player_id,position,team,opponent,offense_snaps,offense_pct,defense_snaps,defense_pct,st_snaps,st_pct
+2025_01_DET_GB,202509070gnb,2025,REG,1,Jordan Love,LoveJo03,QB,GB,DET,48,1,0,0,0,0
+2025_17_BAL_GB,202512270gnb,2025,REG,17,Malik Willis,WillMa12,QB,GB,BAL,39,0.83,0,0,0,0

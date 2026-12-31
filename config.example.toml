@@ -11,8 +11,6 @@ base_url = "https://slate.example.com"
 # smtp.username = "slate@example.com"
 # mail_from = "Sunday Slate <slate@example.com>"
 
-# Live scoring: set SUNDAY_SLATE_TANK01_API_KEY.
-
 # bind_addr = "127.0.0.1:3000"
 # storage_dir = "./storage"
 # season = 2026

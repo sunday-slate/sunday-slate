@@ -1,28 +1,31 @@
-//! Folds Tank01 poll events into per-game live state for the live slate, and
+//! Folds live updates into per-game live state for the live slate, and
 //! scores one player or defense against that state.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use nfl_model::{
-    Game, InjuryDesignation, LiveGame, LiveGamePhase, LiveGameSnapshot, LivePlayerStats,
-    LiveTeamStats, NflPlayerId, PlayerWeekStats, TeamAbbr,
+    EspnPlayerId, Game, InjuryDesignation, LiveGame, LiveGamePhase, LiveGameSnapshot,
+    LivePlayerStats, LiveTeamStats, NflPlayerId, PlayerWeekStats, TeamAbbr,
 };
-use tank01_data::{PollEvent, ProviderOutcome, ProviderResponse};
 use time::OffsetDateTime;
 
 use super::identity::{IdentityMatch, IdentityRecord, LiveIdentityIndex, normalize_name};
-use super::{Coverage, GAME_REGULATION_MINUTES, GameClock, PickScore, ScoreSource};
+use super::{Coverage, GAME_REGULATION_MINUTES, GameClock, LiveUpdate, PickScore, ScoreSource};
 use crate::scoring;
 use crate::slates::SlateId;
 
 /// How long an in-progress game's last observation stays fresh.
 const OBSERVATION_FRESHNESS: time::Duration = time::Duration::seconds(60);
 
+/// A leading team passes less in the rest of the game, and a trailing team more: 3.5% for each
+/// point, up to 14 points, once the whole game has been played.
+const PASSING_CHANGE_PER_POINT: f64 = 0.035;
+const LARGEST_LEAD: f64 = 14.0;
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LiveGameState {
     pub(crate) game: Game,
-    pub(crate) tank01_game_id: Option<String>,
     pub(crate) phase: LiveGamePhase,
     pub(crate) period: Option<String>,
     pub(crate) clock: Option<String>,
@@ -30,10 +33,8 @@ pub(crate) struct LiveGameState {
     pub(crate) away_score: Option<i32>,
     pub(crate) status_observed: bool,
     pub(crate) players: HashMap<NflPlayerId, PlayerWeekStats>,
-    /// Tank01's rest-of-game estimate per player: projected final minus points so far.
-    pub(crate) rest_of_game: HashMap<NflPlayerId, f64>,
-    pub(crate) player_section_present: bool,
     pub(crate) unmatched_players: UnmatchedPlayers,
+    pub(crate) ruled_out: Option<Vec<EspnPlayerId>>,
     pub(crate) player_observed_at: Option<OffsetDateTime>,
     pub(crate) player_stale: bool,
     pub(crate) defenses: HashMap<TeamAbbr, LiveTeamStats>,
@@ -45,7 +46,8 @@ pub(crate) struct LiveGameState {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct UnmatchedPlayers {
     with_espn_id: bool,
-    without_espn_id: bool,
+    with_sleeper_id: bool,
+    without_id: bool,
     normalized_names: BTreeSet<String>,
     ambiguous_candidates: BTreeSet<NflPlayerId>,
 }
@@ -57,26 +59,29 @@ impl UnmatchedPlayers {
         }
         if player.espn_id.is_some() {
             self.with_espn_id = true;
+        } else if player.sleeper_id.is_some() {
+            self.with_sleeper_id = true;
         } else {
-            self.without_espn_id = true;
+            self.without_id = true;
         }
         if let Some(name) = &player.name {
             self.normalized_names.insert(normalize_name(name));
         }
     }
 
-    // A row whose ESPN ID the player has always resolves to them, so only an unknown ID or
-    // a missing one leaves room for doubt. A shared name guards against stale ESPN ID data.
+    // A row whose ID the player has always resolves to them, so only an unknown ID or
+    // a missing one leaves room for doubt. A shared name guards against stale ID data.
     fn could_be(&self, player: &IdentityRecord) -> bool {
         self.ambiguous_candidates.contains(&player.gsis_id)
-            || self.without_espn_id
+            || self.without_id
             || (self.with_espn_id && player.espn_ids.is_empty())
+            || (self.with_sleeper_id && !player.has_sleeper_id)
             || !self.normalized_names.is_disjoint(&player.normalized_names)
     }
 }
 
 impl LiveGameState {
-    fn new(game: Game, tank01_game_id: Option<String>, now: OffsetDateTime) -> Self {
+    fn new(game: Game, now: OffsetDateTime) -> Self {
         let phase = if game.kickoff_eastern().is_some_and(|kickoff| now < kickoff) {
             LiveGamePhase::Scheduled
         } else {
@@ -84,7 +89,6 @@ impl LiveGameState {
         };
         Self {
             game,
-            tank01_game_id,
             phase,
             period: None,
             clock: None,
@@ -92,9 +96,8 @@ impl LiveGameState {
             away_score: None,
             status_observed: false,
             players: HashMap::new(),
-            rest_of_game: HashMap::new(),
-            player_section_present: false,
             unmatched_players: Default::default(),
+            ruled_out: None,
             player_observed_at: None,
             player_stale: false,
             defenses: HashMap::new(),
@@ -179,28 +182,25 @@ impl LiveGameState {
         GAME_REGULATION_MINUTES * (1.0 - drained)
     }
 
-    /// A pick's projected final. Before kickoff it is the pregame projection;
-    /// once final, its points. In between it is the points so far plus the
-    /// row's rest-of-game estimate, or else the remaining minutes' share
-    /// of the pregame line.
+    /// A pick's live projection. Before kickoff it is the pregame projection;
+    /// once final, its points. In between it is the points so far plus `rest`,
+    /// the points the pick is expected to add.
     fn projection(
         &self,
         points: Option<f64>,
         row: Row,
         pregame: Option<f64>,
+        rest: Option<f64>,
         now: OffsetDateTime,
     ) -> Option<f64> {
         match (self.phase, row) {
-            (_, Row::Out) if self.kicked_off(now) => Some(0.0),
+            (_, Row::Out) if self.kicked_off(now) => points.or(Some(0.0)),
             (LiveGamePhase::Scheduled, _) | (_, Row::Out) => pregame,
             (LiveGamePhase::Final, Row::NoStats) => Some(0.0),
-            (_, Row::NoStats) => self.remaining_share(pregame, now),
+            (_, Row::NoStats) => rest,
             (LiveGamePhase::Final, _) => points,
             (_, Row::Missing) => pregame,
-            (_, Row::Observed { rest_of_game }) => {
-                let rest = rest_of_game.or_else(|| self.remaining_share(pregame, now));
-                points.map(|points| points + rest.unwrap_or(0.0))
-            }
+            (_, Row::Observed) => points.map(|points| points + rest.unwrap_or(0.0)),
         }
     }
 
@@ -219,6 +219,28 @@ impl LiveGameState {
 
     fn remaining_share(&self, pregame: Option<f64>, now: OffsetDateTime) -> Option<f64> {
         pregame.map(|pregame| pregame * self.minutes_remaining(now) / GAME_REGULATION_MINUTES)
+    }
+
+    fn player_rest_of_game(
+        &self,
+        team: &TeamAbbr,
+        position: Option<&str>,
+        pregame: Option<f64>,
+        now: OffsetDateTime,
+    ) -> Option<f64> {
+        let rest = self.remaining_share(pregame, now)?;
+        if !matches!(position, Some("QB" | "WR" | "TE")) {
+            return Some(rest);
+        }
+        let home_lead = f64::from(self.home_score.unwrap_or(0) - self.away_score.unwrap_or(0));
+        let lead = if *team == self.game.home_team {
+            home_lead
+        } else {
+            -home_lead
+        }
+        .clamp(-LARGEST_LEAD, LARGEST_LEAD);
+        let played = 1.0 - self.minutes_remaining(now) / GAME_REGULATION_MINUTES;
+        Some(rest * (1.0 - PASSING_CHANGE_PER_POINT * lead * played))
     }
 
     /// Negative when the expected points allowed cost more than the plays add.
@@ -253,12 +275,16 @@ impl LiveGameState {
 }
 
 fn period_number(period: Option<&str>) -> Option<u32> {
-    let digits: String = period?.chars().filter(char::is_ascii_digit).collect();
+    let period = period?;
+    if period.ends_with("OT") {
+        return Some(5);
+    }
+    let digits: String = period.chars().filter(char::is_ascii_digit).collect();
     digits.parse().ok()
 }
 
-/// The quarter just ended when Tank01 reports a break, which comes with an
-/// empty clock: "Halftime" or "End of 1st".
+/// The quarter just ended when the source reports a break, which comes without
+/// a clock: "Halftime" or "End of 1st".
 fn quarter_break(period: &str) -> Option<u32> {
     if period.eq_ignore_ascii_case("halftime") {
         return Some(2);
@@ -322,10 +348,9 @@ impl LiveSlateSnapshot {
 
     pub(crate) fn is_delayed(&self, now: OffsetDateTime) -> bool {
         self.game_states.values().any(|state| {
-            state.phase_requires_observation()
-                && (state.player_is_stale_at(now)
-                    || state.defense_is_stale_at(&state.game.home_team, now)
-                    || state.defense_is_stale_at(&state.game.away_team, now))
+            state.player_is_stale_at(now)
+                || state.defense_is_stale_at(&state.game.home_team, now)
+                || state.defense_is_stale_at(&state.game.away_team, now)
         })
     }
 
@@ -338,10 +363,9 @@ impl LiveSlateSnapshot {
         injury: Option<InjuryDesignation>,
         now: OffsetDateTime,
     ) -> PickScore {
-        let state = self
-            .identity
-            .scheduled_team(id)
-            .and_then(|team| self.game_for_team(team));
+        let record = self.identity.record(id);
+        let team = self.identity.scheduled_team(id);
+        let state = team.and_then(|team| self.game_for_team(team));
         let contribution = match state {
             None => Contribution::Unavailable,
             Some(state) => match state.phase {
@@ -349,8 +373,8 @@ impl LiveSlateSnapshot {
                 LiveGamePhase::InProgress | LiveGamePhase::Final | LiveGamePhase::Unknown => {
                     if let Some(stats) = state.players.get(id) {
                         Contribution::Observed(scoring::score_player(stats).total)
-                    } else if state.player_section_present
-                        && let Some(record) = self.identity.record(id)
+                    } else if state.player_observed_at.is_some()
+                        && let Some(record) = record
                         && !state.unmatched_players.could_be(record)
                     {
                         Contribution::Observed(0.0)
@@ -368,19 +392,25 @@ impl LiveSlateSnapshot {
             .find_map(|state| state.players.get(id));
         let stats = row.filter(|_| contribution.counts_stats());
         let points = contribution.points();
-        let projected_points = match state {
+        let projected_points = match team.zip(state) {
             None => pregame,
-            Some(state) => {
-                let row = if state.players.contains_key(id) {
-                    Row::Observed {
-                        rest_of_game: state.rest_of_game.get(id).copied(),
-                    }
-                } else if injury == Some(InjuryDesignation::Out) {
+            Some((team, state)) => {
+                // The injury report can be half an hour old.
+                let out = match &state.ruled_out {
+                    Some(ids) => record
+                        .is_some_and(|record| ids.iter().any(|id| record.espn_ids.contains(&id.0))),
+                    None => injury == Some(InjuryDesignation::Out),
+                };
+                let row = if out {
                     Row::Out
+                } else if state.players.contains_key(id) {
+                    Row::Observed
                 } else {
                     Row::NoStats
                 };
-                state.projection(points, row, pregame, now)
+                let position = self.identity.position(id);
+                let rest = state.player_rest_of_game(team, position, pregame, now);
+                state.projection(points, row, pregame, rest, now)
             }
         };
         PickScore {
@@ -402,7 +432,7 @@ impl LiveSlateSnapshot {
     }
 
     /// `pregame` and `pregame_allowed` are the defense's stored projected points
-    /// and points allowed; Tank01 projects no defenses live.
+    /// and points allowed.
     pub(crate) fn defense_score(
         &self,
         team: &TeamAbbr,
@@ -436,18 +466,13 @@ impl LiveSlateSnapshot {
             projected_points: match state {
                 None => pregame,
                 Some(state) => {
-                    let row = match row {
-                        Some(stats) => Row::Observed {
-                            rest_of_game: state.defense_rest_of_game(
-                                stats,
-                                pregame,
-                                pregame_allowed,
-                                now,
-                            ),
-                        },
-                        None => Row::Missing,
-                    };
-                    state.projection(points, row, pregame, now)
+                    let rest = row.and_then(|stats| {
+                        state
+                            .defense_rest_of_game(stats, pregame, pregame_allowed, now)
+                            .or_else(|| state.remaining_share(pregame, now))
+                    });
+                    let row = row.map_or(Row::Missing, |_| Row::Observed);
+                    state.projection(points, row, pregame, rest, now)
                 }
             },
             coverage: contribution.coverage(),
@@ -466,20 +491,17 @@ impl LiveSlateSnapshot {
     }
 }
 
-/// Whether a pick has a box-score row, and the points it is expected to add,
-/// where they are known better than from the pregame line.
+/// Whether a pick has a box-score row.
 #[derive(Debug, Clone, Copy)]
 enum Row {
     /// A defense's row has not arrived: a data gap, so its pregame line stands.
     Missing,
-    /// Tank01 lists a player only once he records a stat, so a player without
+    /// A source lists a player only once he records a stat, so a player without
     /// a row has scored nothing yet.
     NoStats,
-    /// A player with no row whom the injury report rules Out.
+    /// A player who is ruled out, with or without a row.
     Out,
-    Observed {
-        rest_of_game: Option<f64>,
-    },
+    Observed,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -518,7 +540,6 @@ pub(crate) struct SnapshotReducer {
     games: Vec<Game>,
     identity: Arc<LiveIdentityIndex>,
     game_states: HashMap<String, LiveGameState>,
-    by_tank01_game_id: HashMap<String, String>,
 }
 
 impl SnapshotReducer {
@@ -528,57 +549,27 @@ impl SnapshotReducer {
         identity: Arc<LiveIdentityIndex>,
         now: OffsetDateTime,
     ) -> Self {
-        let mut game_states = HashMap::with_capacity(games.len());
-        let mut by_tank01_game_id = HashMap::with_capacity(games.len());
-        for game in &games {
-            let tank01_game_id = tank01_game_id(game);
-            if let Some(tank01_game_id) = &tank01_game_id {
-                by_tank01_game_id.insert(tank01_game_id.clone(), game.game_id.clone());
-            }
-            game_states.insert(
-                game.game_id.clone(),
-                LiveGameState::new(game.clone(), tank01_game_id, now),
-            );
-        }
+        let game_states = games
+            .iter()
+            .map(|game| (game.game_id.clone(), LiveGameState::new(game.clone(), now)))
+            .collect();
         Self {
             slate,
             games,
             identity,
             game_states,
-            by_tank01_game_id,
         }
     }
 
-    pub(crate) fn accepts_event(&self, event: &PollEvent) -> bool {
-        match event {
-            PollEvent::BoxScore { game, .. } => self.tracks(game),
-            PollEvent::Scoreboard { .. } | PollEvent::RunFinished { .. } => true,
-        }
-    }
-
-    fn tracks(&self, game: &LiveGame) -> bool {
-        self.game_states.get(&game.game_id).is_some_and(|state| {
-            state.tank01_game_id.as_deref() == Some(game.tank01_game_id.as_str())
-        })
-    }
-
-    pub(crate) fn apply(&mut self, event: &PollEvent, feed_games: &[LiveGame]) {
-        match event {
-            PollEvent::Scoreboard { response, .. } => self.apply_scoreboard(response, feed_games),
-            PollEvent::BoxScore { game, response, .. } if self.tracks(game) => {
-                self.apply_box_score(game, response)
-            }
-            PollEvent::BoxScore { .. } | PollEvent::RunFinished { .. } => {}
-        }
-    }
-
-    pub(crate) fn fail(&mut self, feed_games: &[LiveGame]) {
-        for game in feed_games {
-            if !self.tracks(game) {
-                continue;
-            }
-            if let Some(state) = self.game_states.get_mut(&game.game_id) {
-                state.mark_stale();
+    pub(crate) fn apply(&mut self, update: &LiveUpdate, feed_games: &[LiveGame]) {
+        match update {
+            LiveUpdate::Game(snapshot) => self.apply_game(snapshot),
+            LiveUpdate::Failed => {
+                for game in feed_games {
+                    if let Some(state) = self.game_states.get_mut(&game.game_id) {
+                        state.mark_stale();
+                    }
+                }
             }
         }
     }
@@ -592,127 +583,44 @@ impl SnapshotReducer {
         }
     }
 
-    fn apply_scoreboard(
-        &mut self,
-        response: &ProviderResponse<nfl_model::LiveScoreboard>,
-        feed_games: &[LiveGame],
-    ) {
-        match &response.outcome {
-            ProviderOutcome::Value(scoreboard) => {
-                for update in &scoreboard.games {
-                    if !feed_games
-                        .iter()
-                        .any(|game| game.tank01_game_id == update.tank01_game_id)
-                    {
-                        continue;
-                    }
-                    let Some(state) = self
-                        .by_tank01_game_id
-                        .get(&update.tank01_game_id)
-                        .and_then(|gsis_id| self.game_states.get_mut(gsis_id))
-                    else {
-                        continue;
-                    };
-                    state.phase = update.phase;
-                    state.period = update.period.clone();
-                    state.clock = update.clock.clone();
-                    state.home_score = update.home_score;
-                    state.away_score = update.away_score;
-                    state.status_observed = true;
-                }
-            }
-            ProviderOutcome::Pregame { .. } | ProviderOutcome::Error(_) => {
-                for game in feed_games {
-                    if let Some(state) = self
-                        .by_tank01_game_id
-                        .get(&game.tank01_game_id)
-                        .and_then(|gsis_id| self.game_states.get_mut(gsis_id))
-                    {
-                        state.mark_stale();
-                    }
-                }
-            }
-        }
-    }
-
-    fn apply_box_score(&mut self, game: &LiveGame, response: &ProviderResponse<LiveGameSnapshot>) {
-        match &response.outcome {
-            ProviderOutcome::Value(snapshot) => {
-                let adapted_players = snapshot.players.as_ref().map(|players| {
-                    let mut adapted = HashMap::new();
-                    let mut rest_of_game = HashMap::new();
-                    let mut unmatched = UnmatchedPlayers::default();
-                    for player in players {
-                        let gsis_id = match self.resolve_player(player) {
-                            IdentityMatch::Matched(gsis_id) => gsis_id,
-                            other => {
-                                unmatched.record(player, &other);
-                                continue;
-                            }
-                        };
+    fn apply_game(&mut self, snapshot: &LiveGameSnapshot) {
+        let Some(state) = self.game_states.get_mut(&snapshot.game.game_id) else {
+            return;
+        };
+        state.phase = snapshot.phase;
+        state.period = snapshot.period.clone();
+        state.clock = snapshot.clock.clone();
+        state.home_score = snapshot.home_score;
+        state.away_score = snapshot.away_score;
+        state.status_observed = true;
+        if let Some(players) = &snapshot.players {
+            state.players.clear();
+            state.unmatched_players = UnmatchedPlayers::default();
+            for player in players {
+                match self.identity.resolve_player(player) {
+                    IdentityMatch::Matched(gsis_id) => {
                         let stats = adapt_player(
                             snapshot,
                             player,
                             gsis_id.clone(),
                             self.identity.scheduled_team(&gsis_id),
                         );
-                        if let (Some(points), Some(projection)) =
-                            (player.fantasy_points, player.fantasy_points_projection)
-                        {
-                            rest_of_game.insert(gsis_id.clone(), projection - points);
-                        }
-                        adapted.insert(gsis_id, stats);
+                        state.players.insert(gsis_id, stats);
                     }
-                    (adapted, rest_of_game, unmatched)
-                });
-                let adapted_defenses = snapshot
-                    .defenses
-                    .iter()
-                    .flatten()
-                    .filter(|defense| defense.dst_present && defense.team_stats_present);
-
-                let state = self
-                    .game_states
-                    .get_mut(&game.game_id)
-                    .expect("the caller checked the game is tracked");
-                state.phase = snapshot.phase;
-                state.period = snapshot.period.clone();
-                state.clock = snapshot.clock.clone();
-                state.home_score = snapshot.home_score;
-                state.away_score = snapshot.away_score;
-                state.status_observed = true;
-                if let Some((players, rest_of_game, unmatched)) = adapted_players {
-                    state.players = players;
-                    state.rest_of_game = rest_of_game;
-                    state.player_section_present = true;
-                    state.unmatched_players = unmatched;
-                    state.player_observed_at = Some(snapshot.observed_at);
-                    state.player_stale = false;
-                }
-                for defense in adapted_defenses {
-                    state.defenses.insert(defense.team, defense.clone());
-                    state
-                        .defense_observed_at
-                        .insert(defense.team, snapshot.observed_at);
-                    state.defense_stale.insert(defense.team, false);
+                    other => state.unmatched_players.record(player, &other),
                 }
             }
-            ProviderOutcome::Pregame { .. } | ProviderOutcome::Error(_) => {
-                self.game_states
-                    .get_mut(&game.game_id)
-                    .expect("the caller checked the game is tracked")
-                    .mark_stale();
-            }
+            state.ruled_out = snapshot.ruled_out.clone();
+            state.player_observed_at = Some(snapshot.observed_at);
+            state.player_stale = false;
         }
-    }
-
-    fn resolve_player(&self, player: &LivePlayerStats) -> IdentityMatch {
-        self.identity.resolve(
-            player.espn_id.as_ref(),
-            player.name.as_deref(),
-            player.team.as_ref(),
-            player.position.as_deref(),
-        )
+        for defense in snapshot.defenses.iter().flatten() {
+            state.defenses.insert(defense.team, defense.clone());
+            state
+                .defense_observed_at
+                .insert(defense.team, snapshot.observed_at);
+            state.defense_stale.insert(defense.team, false);
+        }
     }
 }
 
@@ -724,7 +632,7 @@ fn opposing_team<'a>(game: &'a LiveGame, team: &TeamAbbr) -> &'a TeamAbbr {
     }
 }
 
-fn adapt_player(
+pub(super) fn adapt_player(
     snapshot: &LiveGameSnapshot,
     row: &LivePlayerStats,
     gsis_id: NflPlayerId,
@@ -733,15 +641,11 @@ fn adapt_player(
     let team = known_team
         .or(row.team.as_ref())
         .unwrap_or(&snapshot.game.home_team);
-    let opponent = row
-        .opponent
-        .as_ref()
-        .unwrap_or_else(|| opposing_team(&snapshot.game, team));
     PlayerWeekStats {
         season_week: snapshot.game.season_week,
         gsis_id: gsis_id.0,
         team: *team,
-        opponent: Some(*opponent),
+        opponent: Some(*opposing_team(&snapshot.game, team)),
         completions: row.completions,
         attempts: row.attempts,
         passing_yards: row.passing_yards,
@@ -761,35 +665,12 @@ fn adapt_player(
     }
 }
 
-/// Tank01 spells a few teams differently from nflverse.
-fn tank01_team(team: &TeamAbbr) -> &str {
-    match team {
-        TeamAbbr::LA => "LAR",
-        TeamAbbr::WAS => "WSH",
-        other => other.as_str(),
-    }
-}
-
-pub(crate) fn tank01_game_id(game: &Game) -> Option<String> {
-    let date = game.kickoff_eastern()?.date();
-    Some(format!(
-        "{:04}{:02}{:02}_{}@{}",
-        date.year(),
-        date.month() as u8,
-        date.day(),
-        tank01_team(&game.away_team),
-        tank01_team(&game.home_team)
-    ))
-}
-
-/// The game in the Tank01 id space it polls; `None` without a kickoff date.
-pub(crate) fn live_game(game: &Game) -> Option<LiveGame> {
-    Some(LiveGame {
+pub(crate) fn live_game(game: &Game) -> LiveGame {
+    LiveGame {
         game_id: game.game_id.clone(),
-        tank01_game_id: tank01_game_id(game)?,
         season_week: game.season_week,
         kickoff: game.kickoff,
         home_team: game.home_team,
         away_team: game.away_team,
-    })
+    }
 }

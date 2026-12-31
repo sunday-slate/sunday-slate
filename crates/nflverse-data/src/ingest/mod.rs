@@ -2,6 +2,7 @@ pub(crate) mod pbp;
 pub(crate) mod player_stats;
 pub(crate) mod players;
 pub(crate) mod schedules;
+pub(crate) mod snap_counts;
 pub(crate) mod weekly_rosters;
 
 use serde::de::DeserializeOwned;

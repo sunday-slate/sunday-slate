@@ -1,19 +1,19 @@
-//! A Tank01 poller and the task that applies its reports to the handle.
+//! A poller and the task that applies its reports to the handle.
 
 use std::future::Future;
 use std::sync::{Arc, Mutex, Weak};
 
-use tank01_data::{IntervalPoller, ProviderResponse};
+use tank01_data::{IntervalPoller, LiveProviderError};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::NflData;
 
-type Reports<T> = mpsc::UnboundedReceiver<ProviderResponse<T>>;
+type Answer<T> = Result<T, LiveProviderError>;
 
 pub(crate) struct PolledFeed<T> {
     pub(crate) poller: Option<IntervalPoller<T>>,
-    reports: Mutex<Option<Reports<T>>>,
+    reports: Mutex<Option<mpsc::UnboundedReceiver<Answer<T>>>>,
     consumer: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -29,7 +29,7 @@ impl<T> Default for PolledFeed<T> {
 
 impl<T: Send + 'static> PolledFeed<T> {
     pub(crate) fn new(
-        poller: impl FnOnce(mpsc::UnboundedSender<ProviderResponse<T>>) -> IntervalPoller<T>,
+        poller: impl FnOnce(mpsc::UnboundedSender<Answer<T>>) -> IntervalPoller<T>,
     ) -> Self {
         let (reports, receiver) = mpsc::unbounded_channel();
         Self {
@@ -43,7 +43,7 @@ impl<T: Send + 'static> PolledFeed<T> {
     /// on the first call, so later calls are no-ops.
     pub(crate) fn start_worker<F, Fut>(&self, nfl: &Arc<NflData>, apply: F)
     where
-        F: Fn(Arc<NflData>, ProviderResponse<T>) -> Fut + Send + 'static,
+        F: Fn(Arc<NflData>, Answer<T>) -> Fut + Send + 'static,
         Fut: Future<Output = ()> + Send,
     {
         let Some(mut reports) = self
@@ -57,11 +57,11 @@ impl<T: Send + 'static> PolledFeed<T> {
         // A weak owner keeps a dropped handle droppable.
         let updates: Weak<NflData> = Arc::downgrade(nfl);
         let worker = tokio::spawn(async move {
-            while let Some(response) = reports.recv().await {
+            while let Some(answer) = reports.recv().await {
                 let Some(nfl) = Weak::upgrade(&updates) else {
                     return;
                 };
-                apply(nfl, response).await;
+                apply(nfl, answer).await;
             }
         });
         *self

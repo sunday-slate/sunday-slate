@@ -1,12 +1,11 @@
 use nfl_model::{
     DefenseProjection, EspnPlayerId, PlayerProjection, ProjectedDefenseStats, ProjectedPlayerStats,
-    ProjectionReport, SeasonWeek,
+    ProjectionReport, SeasonWeek, TeamAbbr,
 };
 use serde_json::{Map, Value};
 
 use crate::client::Tank01Client;
-use crate::normalize::{display_value_opt, tank01_team};
-use crate::response::{LiveProviderError, ProviderOutcome, ProviderResponse};
+use crate::error::LiveProviderError;
 
 const PROJECTIONS_ENDPOINT: &str = "getNFLProjections";
 
@@ -16,22 +15,16 @@ impl Tank01Client {
     pub async fn weekly_projections(
         &self,
         season_week: SeasonWeek,
-    ) -> ProviderResponse<ProjectionReport> {
+    ) -> Result<ProjectionReport, LiveProviderError> {
         let week = season_week.week.0.to_string();
         let season = season_week.season.0.to_string();
-        let observation = self
-            .request(
+        let response = self
+            .get(
                 PROJECTIONS_ENDPOINT,
                 &[("week", &week), ("archiveSeason", &season)],
             )
-            .await;
-        let outcome = match Tank01Client::classify_http(&observation)
-            .and_then(|value| parse(value, season_week))
-        {
-            Ok(report) => ProviderOutcome::Value(report),
-            Err(error) => ProviderOutcome::Error(error),
-        };
-        Tank01Client::response(observation, outcome)
+            .await?;
+        parse(&response, season_week)
     }
 }
 
@@ -62,7 +55,6 @@ fn parse(value: &Value, season_week: SeasonWeek) -> Result<ProjectionReport, Liv
         .and_then(Value::as_object)
         .ok_or_else(|| invalid("teamDefenseProjections missing"))?;
     Ok(ProjectionReport {
-        season_week,
         players: players
             .values()
             .filter_map(Value::as_object)
@@ -79,16 +71,14 @@ fn parse(value: &Value, season_week: SeasonWeek) -> Result<ProjectionReport, Liv
 fn player(row: &Map<String, Value>) -> Option<PlayerProjection> {
     let espn_id = text(row, "playerID")?;
     Some(PlayerProjection {
-        espn_id: EspnPlayerId(espn_id),
-        name: text(row, "longName").unwrap_or_default(),
-        team: text(row, "team").and_then(|team| tank01_team(&team)),
-        position: text(row, "pos"),
+        espn_id: EspnPlayerId(espn_id.into()),
+        name: text(row, "longName").unwrap_or_default().into(),
+        team: text(row, "team").and_then(team),
         stats: player_stats(row),
     })
 }
 
-/// One weekly row's stat line, shared by the league and single-player queries.
-pub(crate) fn player_stats(row: &Map<String, Value>) -> ProjectedPlayerStats {
+fn player_stats(row: &Map<String, Value>) -> ProjectedPlayerStats {
     let section = |name: &str, key: &str| {
         row.get(name)
             .and_then(Value::as_object)
@@ -111,7 +101,7 @@ pub(crate) fn player_stats(row: &Map<String, Value>) -> ProjectedPlayerStats {
 }
 
 fn defense(row: &Map<String, Value>) -> Option<DefenseProjection> {
-    let team = text(row, "teamAbv").and_then(|team| tank01_team(&team))?;
+    let team = text(row, "teamAbv").and_then(team)?;
     Some(DefenseProjection {
         team,
         stats: ProjectedDefenseStats {
@@ -127,8 +117,15 @@ fn defense(row: &Map<String, Value>) -> Option<DefenseProjection> {
     })
 }
 
-pub(crate) fn text(row: &Map<String, Value>, key: &str) -> Option<String> {
-    display_value_opt(row.get(key)?).map(|text| text.trim().to_owned())
+fn text<'a>(row: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+    row.get(key)?.as_str().filter(|text| !text.is_empty())
+}
+
+fn team(abbreviation: &str) -> Option<TeamAbbr> {
+    match abbreviation {
+        "WSH" => Some(TeamAbbr::WAS),
+        other => other.parse().ok(),
+    }
 }
 
 fn number(row: &Map<String, Value>, key: &str) -> f64 {
@@ -136,7 +133,7 @@ fn number(row: &Map<String, Value>, key: &str) -> f64 {
 }
 
 /// Tank01 sends numbers as strings.
-pub(crate) fn as_number(value: &Value) -> Option<f64> {
+fn as_number(value: &Value) -> Option<f64> {
     match value {
         Value::Number(number) => number.as_f64(),
         Value::String(text) => text.trim().parse().ok(),
@@ -149,7 +146,7 @@ pub(crate) fn as_number(value: &Value) -> Option<f64> {
 mod tests {
     use std::time::Duration;
 
-    use nfl_model::{Season, TeamAbbr, Week};
+    use nfl_model::{Season, Week};
     use utils::Secret;
     use wiremock::matchers::{method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -187,11 +184,10 @@ mod tests {
             .mount(&server)
             .await;
 
-        let response = client(&server).weekly_projections(WEEK).await;
-        let ProviderOutcome::Value(report) = response.outcome else {
-            panic!("expected projections, got {:?}", response.outcome);
-        };
-        assert_eq!(report.season_week, WEEK);
+        let report = client(&server)
+            .weekly_projections(WEEK)
+            .await
+            .expect("projections");
 
         let stafford = report
             .players
@@ -247,8 +243,8 @@ mod tests {
 
             let response = client(&server).weekly_projections(WEEK).await;
             assert!(matches!(
-                response.outcome,
-                ProviderOutcome::Error(LiveProviderError::Normalization { .. })
+                response,
+                Err(LiveProviderError::Normalization { .. })
             ));
         }
     }

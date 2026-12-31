@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT gsis_player_id AS \"gsis_player_id!: NflPlayerId\"\n               FROM player_links\n               WHERE sleeper_player_id IS NULL OR rotowire_player_id IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "gsis_player_id!: NflPlayerId",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "player_links",
+            "name": "gsis_player_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "53d842b8f24fbb2cb3f6b38b4ae5d9fcf32fd3899b0bc3d6faefc69a4205bb92"
+}

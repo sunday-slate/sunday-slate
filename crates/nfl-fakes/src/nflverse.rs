@@ -27,6 +27,15 @@ struct Data {
     player_stats: Vec<PlayerWeekStats>,
     team_stats: Vec<TeamWeekStats>,
     rosters: Vec<WeeklyRosterEntry>,
+    snap_counts: Vec<SnapCount>,
+}
+
+/// A player's share of the offense's snaps in one game, 0 to 1.
+#[derive(Clone)]
+pub struct SnapCount {
+    pub gsis_id: &'static str,
+    pub game_id: &'static str,
+    pub share: f64,
 }
 
 impl FakeNflverse {
@@ -110,6 +119,13 @@ impl FakeNflverse {
         data.rosters = entries.to_vec();
         data.revision += 1;
     }
+
+    /// Replaces the season's snap counts.
+    pub fn publish_snap_counts(&self, counts: &[SnapCount]) {
+        let mut data = self.data.lock().unwrap();
+        data.snap_counts = counts.to_vec();
+        data.revision += 1;
+    }
 }
 
 /// The file a release holds for `season`.
@@ -120,6 +136,7 @@ fn asset_name(tag: &str, season: Season) -> Option<String> {
         "weekly_rosters" => format!("roster_weekly_{season}.csv"),
         "stats_player" => format!("stats_player_week_{season}.csv"),
         "pbp" => format!("play_by_play_{season}.csv"),
+        "snap_counts" => format!("snap_counts_{season}.csv"),
         _ => return None,
     })
 }
@@ -131,6 +148,7 @@ impl Data {
             "players" => csv(self.players.iter().map(PlayerRow::from)),
             "stats_player" => csv(self.player_stats.iter().map(PlayerStatsRow::from)),
             "pbp" => csv(self.team_stats.iter().flat_map(|line| self.plays(line))),
+            "snap_counts" => csv(self.snap_counts.iter().map(SnapCountRow::from)),
             _ => csv(self.rosters.iter().map(RosterRow::from)),
         }
     }
@@ -268,6 +286,7 @@ impl<'a> From<&'a Game> for GameRow<'a> {
 struct PlayerRow<'a> {
     gsis_id: &'a str,
     espn_id: Option<&'a str>,
+    pfr_id: String,
     display_name: &'a str,
     first_name: Option<&'a str>,
     last_name: Option<&'a str>,
@@ -281,12 +300,35 @@ impl<'a> From<&'a Player> for PlayerRow<'a> {
         Self {
             gsis_id: &player.gsis_id,
             espn_id: player.espn_id.as_deref(),
+            pfr_id: pfr_id(&player.gsis_id),
             display_name: &player.full_name,
             first_name: player.first_name.as_deref(),
             last_name: player.last_name.as_deref(),
             position: player.position.as_deref(),
             latest_team: player.latest_team.as_ref().map(|team| team.as_str()),
             headshot: player.headshot_url.as_deref(),
+        }
+    }
+}
+
+/// Unlike the GSIS id, so that mixing them up fails.
+fn pfr_id(gsis_id: &str) -> String {
+    format!("pfr {gsis_id}")
+}
+
+#[derive(Serialize)]
+struct SnapCountRow {
+    game_id: &'static str,
+    pfr_player_id: String,
+    offense_pct: f64,
+}
+
+impl From<&SnapCount> for SnapCountRow {
+    fn from(count: &SnapCount) -> Self {
+        Self {
+            game_id: count.game_id,
+            pfr_player_id: pfr_id(count.gsis_id),
+            offense_pct: count.share,
         }
     }
 }
@@ -301,6 +343,8 @@ struct RosterRow<'a> {
     last_name: Option<&'a str>,
     gsis_id: Option<&'a str>,
     espn_id: Option<&'a str>,
+    sleeper_id: Option<&'a str>,
+    rotowire_id: Option<&'a str>,
 }
 
 impl<'a> From<&'a WeeklyRosterEntry> for RosterRow<'a> {
@@ -314,6 +358,8 @@ impl<'a> From<&'a WeeklyRosterEntry> for RosterRow<'a> {
             last_name: entry.last_name.as_deref(),
             gsis_id: entry.gsis_id.as_deref(),
             espn_id: entry.espn_id.as_deref(),
+            sleeper_id: entry.sleeper_id.as_deref(),
+            rotowire_id: entry.rotowire_id.as_deref(),
         }
     }
 }

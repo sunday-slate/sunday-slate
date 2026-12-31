@@ -137,7 +137,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn upload_persists_the_cached_espn_id_with_the_link() {
+    async fn upload_persists_the_players_other_ids_with_the_link() {
         let state = admin_state().await;
         state
             .server
@@ -153,6 +153,14 @@ mod tests {
             links,
             HashMap::from([("3918298".to_owned(), "00-1".to_owned())]),
             "the import stored the matched player's identity link with its ESPN id"
+        );
+        let links = crate::store::player_link::links_by_sleeper(state.nfl.store.reader())
+            .await
+            .unwrap();
+        assert_eq!(
+            links,
+            HashMap::from([("4984".to_owned(), NflPlayerId("00-1".into()))]),
+            "and with his Sleeper id from the roster"
         );
     }
 

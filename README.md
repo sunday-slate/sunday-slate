@@ -77,10 +77,11 @@ SQLX_OFFLINE=true cargo run --release -p sunday-slate
 The crates are in `crates/`:
 
 - `sunday-slate`: the web app and server.
-- `nfl-data`: players, slates, salaries and scoring, and the NFL data admin.
+- `nfl-data`: players, slates, salaries and scoring, live data from ESPN and
+  Sleeper, and the NFL data admin.
 - `nflverse-data`: syncs and caches nflverse data.
 - `fanduel-data`: parses and stores FanDuel salary files.
-- `tank01-data`: polls Tank01 for live data, and captures it.
+- `tank01-data`: gets projected points from Tank01.
 - `nfl-model`: shared NFL records and Eastern-time helpers.
 - `nfl-fakes`: local stand-ins for nflverse and other sources, for tests.
 - `utils`: shared credentials and background-job helpers.
@@ -100,4 +101,5 @@ under [`docs/`](docs/) is licensed under
 [Creative Commons Attribution-ShareAlike 4.0 International](https://creativecommons.org/licenses/by-sa/4.0/);
 see [docs/LICENSE](docs/LICENSE).
 
-Sunday Slate isn't affiliated with the NFL, nflverse or Tank01.
+Sunday Slate isn't affiliated with the NFL, nflverse, ESPN, Sleeper or
+Tank01.

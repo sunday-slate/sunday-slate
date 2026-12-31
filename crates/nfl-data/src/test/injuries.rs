@@ -1,80 +1,27 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
+use nfl_fakes::FakeEspn;
 use nfl_model::{
     DfsPosition, DfsPositionSlotType, Game, InjuryDesignation, NflPlayerId, Player, Season,
     SeasonWeek, TeamAbbr, Week,
 };
-use tank01_data::Tank01Config;
-use utils::Secret;
-use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use crate::store::player_link::{self, PlayerLink};
-use crate::test::test_support::TestNfl;
+use crate::test::factories;
+use crate::test::test_support::{TestNfl, espn_config, poll_until};
 use crate::{NflData, Snapshot, salaries, slates};
 
 const SEASON: Season = Season(2026);
 const WEEK: u8 = 5;
 const MACK: &str = "00-MACK";
 
-struct Tank01Mock {
-    server: MockServer,
-    requests: Arc<AtomicUsize>,
-    response: Arc<Mutex<(u16, String)>>,
-}
-
-impl Tank01Mock {
-    async fn start() -> Self {
-        let server = MockServer::start().await;
-        let requests = Arc::new(AtomicUsize::new(0));
-        let response = Arc::new(Mutex::new((200, injury_body("Q"))));
-        let observed = Arc::clone(&requests);
-        let reply = Arc::clone(&response);
-        Mock::given(method("GET"))
-            .and(path("/getNFLInjuriesByDate"))
-            .respond_with(move |_request: &Request| {
-                observed.fetch_add(1, Ordering::SeqCst);
-                let (status, body) = reply
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .clone();
-                ResponseTemplate::new(status)
-                    .insert_header("content-type", "application/json")
-                    .set_body_string(body)
-            })
-            .mount(&server)
-            .await;
-        Self {
-            server,
-            requests,
-            response,
-        }
+fn mack() -> Player {
+    Player {
+        espn_id: Some("4242".into()),
+        position: Some("RB".into()),
+        ..factories::player(MACK, "Mack Runner")
     }
-
-    fn set(&self, status: u16, body: impl Into<String>) {
-        *self
-            .response
-            .lock()
-            .unwrap_or_else(|error| error.into_inner()) = (status, body.into());
-    }
-
-    fn requests(&self) -> usize {
-        self.requests.load(Ordering::SeqCst)
-    }
-
-    fn config(&self) -> Tank01Config {
-        Tank01Config::new(Secret::new("tank01-key"))
-            .with_base_url(self.server.uri())
-            .with_rapidapi_host("mock.rapidapi.example")
-    }
-}
-
-fn injury_body(designation: &str) -> String {
-    format!(
-        r#"{{"statusCode":200,"body":{{"injList":[{{"team":"KC","designation":"{designation}","pos":"RB","playerID":"4242","longName":"Mack Runner"}}],"injDate":"20260922"}}}}"#
-    )
 }
 
 async fn load(nfl: &TestNfl) {
@@ -83,16 +30,7 @@ async fn load(nfl: &TestNfl) {
         week: Week(WEEK),
     };
     nfl.import(
-        &[Player {
-            gsis_id: MACK.into(),
-            espn_id: Some("4242".into()),
-            full_name: "Mack Runner".into(),
-            first_name: None,
-            last_name: None,
-            position: Some("RB".into()),
-            latest_team: Some(TeamAbbr::KC),
-            headshot_url: None,
-        }],
+        &[mack()],
         &[Game {
             game_id: "2026_05_BUF_KC".into(),
             season_week,
@@ -166,35 +104,30 @@ async fn wait_for_injury(nfl: &NflData, expected: Option<InjuryDesignation>) {
     );
 }
 
-// Reenablement avoids waiting five real minutes between mock responses.
-async fn poll_again(nfl: &Arc<NflData>, mock: &Tank01Mock, expected_requests: usize) {
+// Reenablement avoids waiting thirty real minutes between mock responses.
+async fn poll_again(nfl: &Arc<NflData>, espn: &FakeEspn) {
     nfl.stop_background_tasks();
     tokio::time::sleep(Duration::from_millis(50)).await;
+    let before = espn.request_count().await;
     nfl.start_background_tasks();
-    for _ in 0..500 {
-        if mock.requests() >= expected_requests {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!(
-        "expected {expected_requests} injury requests, saw {}",
-        mock.requests()
-    );
+    poll_until("ESPN is asked for injuries again", async || {
+        espn.request_count().await > before
+    })
+    .await;
 }
 
 #[tokio::test]
 async fn configured_source_publishes_and_preserves_injury_input() {
-    let mock = Tank01Mock::start().await;
-    let nfl = TestNfl::new_with(SEASON, |config| config.tank01 = Some(mock.config())).await;
-    assert_eq!(mock.requests(), 0, "connect makes no injury request");
+    let espn = FakeEspn::start().await;
+    espn.report_injury(&mack(), "QUESTIONABLE");
+    let nfl = TestNfl::new_with(SEASON, |config| config.espn = Some(espn_config(&espn))).await;
+    assert_eq!(espn.request_count().await, 0, "connect makes no request");
     load(&nfl).await;
     nfl.rebuild_snapshot().await.expect("initial rebuild");
     assert_eq!(injury(&nfl.snapshot()), None);
 
     nfl.start_background_tasks();
     wait_for_injury(&nfl, Some(InjuryDesignation::Questionable)).await;
-    assert_eq!(mock.requests(), 1);
 
     nfl.rebuild_snapshot().await.expect("rebuild");
     assert_eq!(
@@ -202,8 +135,8 @@ async fn configured_source_publishes_and_preserves_injury_input() {
         Some(InjuryDesignation::Questionable)
     );
 
-    mock.set(500, "boom");
-    poll_again(&nfl, &mock, 2).await;
+    espn.stop_answering();
+    poll_again(&nfl, &espn).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     nfl.rebuild_snapshot()
         .await
@@ -215,11 +148,8 @@ async fn configured_source_publishes_and_preserves_injury_input() {
     );
 
     let old = nfl.snapshot();
-    mock.set(
-        200,
-        r#"{"statusCode":200,"body":{"injList":[],"injDate":"20260923"}}"#,
-    );
-    poll_again(&nfl, &mock, 3).await;
+    espn.report_injury(&mack(), "ACTIVE");
+    poll_again(&nfl, &espn).await;
     wait_for_injury(&nfl, None).await;
     assert_eq!(
         injury(&old),
@@ -241,7 +171,7 @@ async fn configured_source_publishes_and_preserves_injury_input() {
 }
 
 #[tokio::test]
-async fn handles_without_a_tank01_config_never_poll() {
+async fn handles_without_a_source_never_poll() {
     let nfl = TestNfl::new(SEASON).await;
     assert!(nfl.injuries.feed.poller.is_none(), "the source is disabled");
     load(&nfl).await;
@@ -250,4 +180,35 @@ async fn handles_without_a_tank01_config_never_poll() {
     tokio::task::yield_now().await;
     assert!(nfl.injury_report().is_none(), "no source means no input");
     assert_eq!(injury(&nfl.snapshot()), None);
+}
+
+#[tokio::test]
+async fn espn_reports_the_injuries() {
+    let espn = FakeEspn::start().await;
+    espn.set_fantasy(include_str!("../espn/samples/fantasy.json"));
+    let nfl = TestNfl::new_with(SEASON, |config| {
+        config.espn = Some(espn_config(&espn));
+    })
+    .await;
+    nfl.start_background_tasks();
+    poll_until("ESPN's injuries arrive", async || {
+        nfl.injury_report().is_some()
+    })
+    .await;
+
+    let report = nfl.injury_report().unwrap();
+    let designations: Vec<_> = report
+        .entries
+        .iter()
+        .map(|entry| (entry.espn_id.0.as_str(), entry.designation))
+        .collect();
+    assert_eq!(
+        designations,
+        [
+            ("3916387", InjuryDesignation::InjuredReserve),
+            ("4360939", InjuryDesignation::Out),
+            ("4608686", InjuryDesignation::Doubtful),
+            ("4569173", InjuryDesignation::Questionable),
+        ]
+    );
 }

@@ -102,7 +102,7 @@ impl NflData {
 
     /// Apply one completed sync: republish when the configured season's data
     /// changed, otherwise reconcile the slates unless the sync failed. Missing
-    /// ESPN ids are filled first, even after a failed sync, and projections are
+    /// player ids are filled first, even after a failed sync, and projections are
     /// backfilled afterwards in the background.
     async fn apply_sync_event(&self, event: SyncEvent) {
         let relevant = event
@@ -120,8 +120,8 @@ impl NflData {
         );
         async move {
             // Filled ids ride along with whichever publication follows.
-            if let Err(error) = self.store_missing_espn_ids().await {
-                tracing::warn!(error = %error, "ESPN id fill after sync failed");
+            if let Err(error) = self.store_missing_ids().await {
+                tracing::warn!(error = %error, "player id fill after sync failed");
             }
             let outcome = if relevant {
                 tracing::info!("snapshot update started");
@@ -200,7 +200,7 @@ impl NflData {
     pub(crate) async fn fill_missing_espn_ids(&self) -> Result<u64, NflDataError> {
         let span = self.snapshot_update_span("fill_missing_espn_ids");
         async {
-            let updated = self.store_missing_espn_ids().await?;
+            let updated = self.store_missing_ids().await?;
             self.publish_if_pending().await?;
             Ok(updated)
         }
@@ -208,9 +208,9 @@ impl NflData {
         .await
     }
 
-    /// Store missing ESPN ids and mark a change for publication; returns how
-    /// many links changed. The read runs unlocked: a write fills only blank ids.
-    async fn store_missing_espn_ids(&self) -> Result<u64, NflDataError> {
+    /// Store missing ids and mark a change for publication; returns how many
+    /// ESPN ids changed. The read runs unlocked: a write fills only blank ids.
+    async fn store_missing_ids(&self) -> Result<u64, NflDataError> {
         let missing = player_link::gsis_ids_missing_espn(&self.store).await?;
         let players = self.nflverse.players_by_gsis(&missing).await?;
         let updates: HashMap<_, String> = missing
@@ -227,10 +227,22 @@ impl NflData {
             .collect();
         let _publication = self.publication.lock().await;
         let updated = player_link::update_espn_ids(&self.store, &updates).await?;
-        if updated > 0 {
+        let from_rosters = self.store_missing_roster_ids().await?;
+        if updated + from_rosters > 0 {
             self.publish_pending.store(true, Ordering::Relaxed);
         }
         Ok(updated)
+    }
+
+    /// Fill linked players' missing Sleeper and RotoWire ids from the weekly rosters; returns
+    /// how many were filled.
+    pub(crate) async fn store_missing_roster_ids(&self) -> Result<u64, NflDataError> {
+        let missing = player_link::gsis_ids_missing_roster_ids(&self.store).await?;
+        let entries = self
+            .nflverse
+            .weekly_roster_entries_by_gsis(&missing)
+            .await?;
+        player_link::update_roster_ids(&self.store, &entries).await
     }
 
     /// Publish when a committed change awaits publication, including one

@@ -16,6 +16,8 @@ struct RawWeeklyRosterRow {
     last_name: Option<String>,
     gsis_id: Option<String>,
     espn_id: String,
+    sleeper_id: Option<String>,
+    rotowire_id: Option<String>,
 }
 
 pub(crate) fn parse(
@@ -36,6 +38,8 @@ pub(crate) fn parse(
             // on that behavior for a business-meaningful null.
             gsis_id: raw.gsis_id.filter(|id| !id.is_empty()),
             espn_id: optional_espn_id(raw.espn_id)?,
+            sleeper_id: raw.sleeper_id.filter(|id| !id.is_empty()),
+            rotowire_id: raw.rotowire_id.filter(|id| !id.is_empty()),
             full_name: raw.full_name,
             last_name: raw.last_name.filter(|n| !n.is_empty()),
             position: raw.position,
@@ -72,6 +76,8 @@ mod tests {
         assert_eq!(min.season_week.week, Week(13));
         assert_eq!(min.team, TeamAbbr::MIN);
         assert_eq!(pit.espn_id.as_deref(), Some("16460"));
+        assert_eq!(pit.sleeper_id.as_deref(), Some("1689"));
+        assert_eq!(pit.rotowire_id.as_deref(), Some("8986"));
         assert_eq!(min.gsis_id.as_deref(), Some("00-0030035"));
         assert_eq!(min.season_week.season, Season(2025));
     }

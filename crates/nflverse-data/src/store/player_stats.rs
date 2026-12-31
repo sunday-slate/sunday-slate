@@ -301,6 +301,7 @@ pub(crate) async fn for_position_before(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ingest::players::ListedPlayer;
 
     /// Every numeric field gets a distinct value so that a positional
     /// argument swap in the INSERT's VALUES list would compile cleanly but
@@ -545,15 +546,18 @@ mod tests {
         )
         .await
         .unwrap();
-        let players = ["RB", "FB", "WR", "CB"].map(|position| nfl_model::Player {
-            gsis_id: position.into(),
-            espn_id: None,
-            full_name: position.into(),
-            first_name: None,
-            last_name: None,
-            position: Some(position.into()),
-            latest_team: None,
-            headshot_url: None,
+        let players = ["RB", "FB", "WR", "CB"].map(|position| ListedPlayer {
+            player: nfl_model::Player {
+                gsis_id: position.into(),
+                espn_id: None,
+                full_name: position.into(),
+                first_name: None,
+                last_name: None,
+                position: Some(position.into()),
+                latest_team: None,
+                headshot_url: None,
+            },
+            pfr_id: None,
         });
         crate::store::players::replace(&store, &asset("players.csv"), &players)
             .await

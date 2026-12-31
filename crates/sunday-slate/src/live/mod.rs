@@ -21,7 +21,7 @@ pub struct LineupScore {
     pub points: Option<f64>,
     pub coverage: Coverage,
     pub minutes_remaining: f64,
-    /// The sum of the picks' projected finals; a pick without a projection
+    /// The sum of the picks' live projections; a pick without a projection
     /// counts its points. `None` when no pick has either.
     pub projected: Option<f64>,
     /// The sum of every pick's original pregame projection, `None` when any

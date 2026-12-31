@@ -28,6 +28,7 @@ mime_guess = { workspace = true }
 reqwest = { workspace = true }
 rust-embed = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 sha2 = { workspace = true }
 sqlx = { workspace = true }
 tracing = { workspace = true }
@@ -42,7 +43,6 @@ time = { workspace = true }
 urlencoding = "2"
 
 [dev-dependencies]
-serde_json = { workspace = true }
 axum-test = { workspace = true }
 nfl-fakes = { path = "../nfl-fakes" }
 tempfile = { workspace = true }

@@ -80,15 +80,7 @@ fn annotate_injuries(
 
     let mut designations: HashMap<NflPlayerId, Option<InjuryDesignation>> = HashMap::new();
     for entry in &report.entries {
-        let Some(espn_id) = entry
-            .espn_id
-            .as_ref()
-            .map(|espn| espn.0.trim())
-            .filter(|espn| !espn.is_empty())
-        else {
-            continue;
-        };
-        let Some(gsis_id) = links_by_espn.get(espn_id) else {
+        let Some(gsis_id) = links_by_espn.get(&entry.espn_id.0) else {
             continue;
         };
         match designations.entry(NflPlayerId(gsis_id.clone())) {

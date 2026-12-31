@@ -26,23 +26,6 @@ it, set `SUNDAY_SLATE_BASE_URL`.
 Data is stored in `./storage`. The server syncs the nflverse cache automatically.
 The cache holds one season.
 
-## Tank01 captures
-
-`just tank01-capture` records upcoming games for test fixtures into
-`storage/captures/`. Its arguments are a capture name and, for each game, the
-nflverse ID, Tank01 ID and kickoff time. All games must be on the same Eastern
-date.
-
-```sh
-just tank01-capture 2026_15_SF_LAC \
-  --game 2026_15_SF_LAC,20261217_SF@LAC,2026-12-18T01:15:00Z
-```
-
-It requires `SUNDAY_SLATE_TANK01_API_KEY`. Recording starts 10 minutes before the
-first kickoff and stops about 15 minutes after the last game ends. Recorded
-headers include RapidAPI request IDs, so copy only the response bodies into
-fixtures.
-
 ## Documentation
 
 The pages are Markdown files in `docs/`. `just docs` serves them at

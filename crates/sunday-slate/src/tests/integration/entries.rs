@@ -227,7 +227,7 @@ async fn current_injury_reaches_the_saved_lineup_preview() {
     before.assert_status_ok();
     assert!(!before.text().contains(designation));
 
-    app.tank01.report_questionable(&players[0]);
+    app.espn.report_injury(&players[0], "QUESTIONABLE");
     app.nfl.start_background_tasks();
     app.wait_until(|snapshot| {
         snapshot
@@ -882,7 +882,7 @@ async fn stored_results_reach_every_surface() {
     assert_eq!(team_row_points(&beta_page, slate), "30.00");
 }
 
-/// Start the background tasks and wait for Tank01's week 1 projections: `player` runs for
+/// Start the background tasks and wait for ESPN's week 1 projections: `player` runs for
 /// `rushing_yards`, and KC's defense has `sacks` and 4.00 for allowing 10 points.
 async fn receive_projections(
     app: &TestApp,
@@ -891,7 +891,7 @@ async fn receive_projections(
     rushing_yards: f64,
     sacks: f64,
 ) {
-    app.tank01.project(&Projections {
+    app.espn.project(&Projections {
         season_week: week1(),
         player,
         rushing_yards,

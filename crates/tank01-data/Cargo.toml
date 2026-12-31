@@ -7,21 +7,14 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-anyhow = { workspace = true }
-clap = { workspace = true }
-tracing-subscriber = { workspace = true }
 utils = { path = "../utils" }
 nfl-model = { path = "../nfl-model" }
 reqwest = { workspace = true }
-serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-# Without this feature, captured dates are text or number arrays depending on what else is built.
-time = { workspace = true, features = ["serde-human-readable"] }
 tokio = { workspace = true }
 tracing.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
-tempfile = { workspace = true }
 wiremock = { workspace = true }

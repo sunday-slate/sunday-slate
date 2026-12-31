@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO weekly_roster_entries\n                       (season, week, team, gsis_id, espn_id, sleeper_id, rotowire_id, full_name,\n                        last_name, position)\n                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "246564cae6a49d77c24251b5878305091af6613d0922123aaa2f3340dd3b6f35"
+}

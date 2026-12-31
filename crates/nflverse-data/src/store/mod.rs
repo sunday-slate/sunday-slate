@@ -1,6 +1,7 @@
 pub(crate) mod games;
 pub(crate) mod player_stats;
 pub(crate) mod players;
+pub(crate) mod snap_counts;
 pub(crate) mod sync_state;
 pub(crate) mod team_stats;
 pub(crate) mod weekly_rosters;
@@ -114,6 +115,7 @@ pub(crate) async fn prune_other_seasons(
         "DELETE FROM player_week_stats WHERE season != ?",
         "DELETE FROM team_week_stats WHERE season != ?",
         "DELETE FROM weekly_roster_entries WHERE season != ?",
+        "DELETE FROM snap_counts WHERE season != ?",
     ] {
         pruned += sqlx::query(delete)
             .bind(season)
@@ -125,6 +127,7 @@ pub(crate) async fn prune_other_seasons(
         Dataset::WeeklyRosters,
         Dataset::PlayerWeekStats,
         Dataset::Pbp,
+        Dataset::SnapCounts,
     ] {
         sqlx::query("DELETE FROM sync_state WHERE release_tag = ? AND asset_name NOT GLOB ?")
             .bind(dataset.release_tag())

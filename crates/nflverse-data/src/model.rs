@@ -13,15 +13,17 @@ pub enum Dataset {
     WeeklyRosters,
     PlayerWeekStats,
     Pbp,
+    SnapCounts,
 }
 
 impl Dataset {
-    pub(crate) const ALL: [Dataset; 5] = [
+    pub(crate) const ALL: [Dataset; 6] = [
         Dataset::Schedules,
         Dataset::Players,
         Dataset::WeeklyRosters,
         Dataset::PlayerWeekStats,
         Dataset::Pbp,
+        Dataset::SnapCounts,
     ];
 
     pub fn name(self) -> &'static str {
@@ -31,6 +33,7 @@ impl Dataset {
             Dataset::WeeklyRosters => "weekly_rosters",
             Dataset::PlayerWeekStats => "player_week_stats",
             Dataset::Pbp => "team_week_stats",
+            Dataset::SnapCounts => "snap_counts",
         }
     }
 
@@ -41,6 +44,7 @@ impl Dataset {
             Dataset::WeeklyRosters => "weekly_rosters",
             Dataset::PlayerWeekStats => "stats_player",
             Dataset::Pbp => "pbp",
+            Dataset::SnapCounts => "snap_counts",
         }
     }
 }

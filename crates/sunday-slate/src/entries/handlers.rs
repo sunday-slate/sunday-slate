@@ -94,9 +94,6 @@ pub async fn events(
     let entry = store::by_id(state.db.reader(), entry_id)
         .await?
         .ok_or(AppError::NotFound)?;
-    if !state.nfl.live_enabled() {
-        return Err(AppError::NotFound);
-    }
     let revisions = state.nfl.subscribe();
     let seen = state.nfl.snapshot();
     let slate_id = entry.slate_id;

@@ -1,6 +1,6 @@
 use axum::Router;
 use axum_test::multipart::{MultipartForm, Part};
-use nfl_data::{NflData, NflDataConfig, Snapshot, Tank01Config, slates::SlateId};
+use nfl_data::{EspnConfig, NflData, NflDataConfig, SleeperConfig, Snapshot, slates::SlateId};
 use nfl_model::{
     Game, NflPlayerId, Player, PlayerWeekStats, Season, SeasonWeek, TeamAbbr, TeamWeekStats, Week,
 };
@@ -12,9 +12,8 @@ use time::macros::datetime;
 
 use axum::http::StatusCode;
 use axum_test::{TestResponse, TestServer};
-use nfl_fakes::{FakeNflverse, FakeTank01, LiveWeek};
+use nfl_fakes::{FakeEspn, FakeNflverse, FakeSleeper, LiveWeek};
 use sqlx::SqlitePool;
-use utils::Secret;
 
 use crate::mail::Mailer;
 use crate::tests::factories::{self, GeneratedUser, UserOptions};
@@ -31,7 +30,7 @@ pub struct TestApp {
     pub nflverse: FakeNflverse,
     /// Where live scores, injuries and projections come from in an app made with `live` or
     /// `live_in_season`, once the test starts the background tasks.
-    pub tank01: FakeTank01,
+    pub espn: FakeEspn,
     pub state: AppState,
     // Keeps the per-test storage directory alive; removed on drop.
     pub _storage_dir: TempDir,
@@ -55,31 +54,37 @@ impl TestApp {
 
     /// Like `live`, in another season. Live games are polled all the time.
     pub async fn live_in_season(season: Season) -> Self {
-        let tank01 = FakeTank01::start().await;
-        let access = Tank01Config {
-            poll_interval: Duration::from_millis(20),
-            ..Tank01Config::new(Secret::new("key")).with_base_url(tank01.uri())
+        let (espn, sleeper) = tokio::join!(FakeEspn::start(), FakeSleeper::start());
+        let poll_interval = Duration::from_millis(20);
+        let espn_config = EspnConfig {
+            api_base: espn.uri(),
+            fantasy_api_base: espn.uri(),
+            poll_interval,
         };
-        Self::with_tank01(tank01, |config| {
+        let sleeper_config = SleeperConfig {
+            api_base: sleeper.uri(),
+        };
+        Self::with_espn(espn, |config| {
             config.nfl.season = season;
-            config.nfl.tank01 = Some(access);
+            config.nfl.espn = Some(espn_config);
+            config.nfl.sleeper = Some(sleeper_config);
         })
         .await
     }
 
     /// Like `new`, with settings changed before the app starts.
     pub async fn new_with(configure: impl FnOnce(&mut Config)) -> Self {
-        Self::with_tank01(FakeTank01::start().await, configure).await
+        Self::with_espn(FakeEspn::start().await, configure).await
     }
 
-    async fn with_tank01(tank01: FakeTank01, configure: impl FnOnce(&mut Config)) -> Self {
+    async fn with_espn(espn: FakeEspn, configure: impl FnOnce(&mut Config)) -> Self {
         let storage_dir = tempfile::tempdir().expect("temp storage dir");
         let mut config = config(storage_dir.path(), Season::default());
         configure(&mut config);
         let nflverse = FakeNflverse::start(config.nfl.season).await;
         config.nfl.github_api_base = nflverse.uri();
         let app = App::build(config).await.expect("the app builds");
-        Self::start(app, storage_dir, nflverse, tank01).await
+        Self::start(app, storage_dir, nflverse, espn).await
     }
 
     /// Like `new`, but sends mail through `mailer` (e.g. `failing_mailer()`).
@@ -91,15 +96,10 @@ impl TestApp {
         let app = App::build_with_mailer(config, mailer)
             .await
             .expect("the app builds");
-        Self::start(app, storage_dir, nflverse, FakeTank01::start().await).await
+        Self::start(app, storage_dir, nflverse, FakeEspn::start().await).await
     }
 
-    async fn start(
-        app: App,
-        storage_dir: TempDir,
-        nflverse: FakeNflverse,
-        tank01: FakeTank01,
-    ) -> Self {
+    async fn start(app: App, storage_dir: TempDir, nflverse: FakeNflverse, espn: FakeEspn) -> Self {
         let App { router, state } = app;
         let pool = SqlitePool::connect(&state.config.database_url())
             .await
@@ -111,7 +111,7 @@ impl TestApp {
             mailer: state.mailer.clone(),
             nfl: state.nfl.clone(),
             nflverse,
-            tank01,
+            espn,
             state,
             _storage_dir: storage_dir,
         }

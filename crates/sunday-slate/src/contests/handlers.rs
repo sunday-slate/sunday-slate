@@ -386,7 +386,7 @@ async fn contest_events(
     contest_id: SlateId,
     view: ContestView,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, AppError> {
-    if state.shutdown.is_triggered() || !state.nfl.live_enabled() {
+    if state.shutdown.is_triggered() {
         return Err(AppError::NotFound);
     }
     let mut stream = ContestStream {

@@ -13,6 +13,7 @@ pub mod salaried_players;
 mod salaries;
 pub mod scoring;
 pub mod slates;
+mod sleeper;
 pub mod snapshot;
 mod store;
 mod sync;
@@ -31,7 +32,7 @@ use tracing::Instrument;
 
 pub use config::NflDataConfig;
 pub use error::NflDataError;
-pub use espn::{ESPN_API_BASE, PlayerNews, RotowireNote};
+pub use espn::{EspnConfig, ImpliedTotals, PlayerNews, RotowireNote};
 pub use identity::PlayerIdentity;
 pub use live::{
     Coverage, GAME_REGULATION_MINUTES, GameClock, LiveSlateSnapshot, PickScore, ScoreSource,
@@ -39,8 +40,9 @@ pub use live::{
 };
 pub use player_insights::{Appearance, PlayerInsights};
 pub(crate) use salaries::SalaryWeekOverview;
+pub use sleeper::SleeperConfig;
 pub use snapshot::{BaseSnapshot, Snapshot};
-pub use tank01_data::{ImpliedTotals, Tank01Config};
+pub use tank01_data::Tank01Config;
 pub use web::router as admin_router;
 
 pub struct NflData {
@@ -96,23 +98,38 @@ impl NflData {
             .clone()
             .map(tank01_data::Tank01Client::new)
             .transpose()?;
-        let (injuries, projections) = match tank01.clone() {
-            Some(client) => (
-                injuries::InjuryState::configured(client.clone()),
-                projections::ProjectionState::configured(client),
-            ),
-            None => Default::default(),
-        };
-        let insights = player_insights::InsightState::new(
-            tank01.clone(),
-            config
-                .espn_api_base
-                .clone()
-                .map(espn::EspnClient::new)
-                .transpose()
-                .map_err(NflDataError::EspnClient)?,
-        );
-        let live = live::LiveState::new(live::Publisher::new(), tank01.clone());
+        let espn = config
+            .espn
+            .clone()
+            .map(espn::EspnClient::new)
+            .transpose()
+            .map_err(NflDataError::EspnClient)?;
+        let sleeper = config
+            .sleeper
+            .clone()
+            .map(sleeper::SleeperClient::new)
+            .transpose()
+            .map_err(NflDataError::SleeperClient)?;
+        let injuries = espn
+            .clone()
+            .map(|espn| injuries::InjuryState::configured(espn, config.season))
+            .unwrap_or_default();
+        let sources = espn
+            .clone()
+            .zip(sleeper)
+            .map(|(espn, sleeper)| live::LiveSources { espn, sleeper });
+        let projections = sources
+            .clone()
+            .map(|live::LiveSources { espn, sleeper }| {
+                projections::ProjectionState::configured(projections::ProjectionSources {
+                    espn,
+                    sleeper,
+                    tank01,
+                })
+            })
+            .unwrap_or_default();
+        let live = live::LiveState::new(live::Publisher::new(), sources);
+        let insights = player_insights::InsightState::new(espn);
         let refresh_interval = config
             .refresh_interval
             .filter(|interval| !interval.is_zero());
