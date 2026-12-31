@@ -11,6 +11,7 @@ use nfl_data::slates::SlateId;
 use nfl_data::{Game, Player, SeasonWeek, Week};
 use nfl_fakes::{LiveWeek, PlayerLine};
 use nfl_model::NflPlayerId;
+use time::OffsetDateTime;
 use tokio::sync::mpsc;
 use tower::ServiceExt;
 
@@ -22,7 +23,7 @@ use crate::tests::utils::{text_of, texts};
 use crate::tests::{publish_live_slate, publish_slate, upload_slate};
 
 /// Signs in and returns the session cookie.
-async fn sign_in(app: &TestApp, user: &User) -> String {
+pub(super) async fn sign_in(app: &TestApp, user: &User) -> String {
     let cookie = app
         .login(&GeneratedUser {
             user: user.clone(),
@@ -33,10 +34,10 @@ async fn sign_in(app: &TestApp, user: &User) -> String {
 }
 
 /// A page that is left open and read all the time.
-struct OpenPage(mpsc::UnboundedReceiver<String>);
+pub(super) struct OpenPage(mpsc::UnboundedReceiver<String>);
 
 impl OpenPage {
-    async fn load(app: &TestApp, uri: &str, session: &str) -> Self {
+    pub(super) async fn load(app: &TestApp, uri: &str, session: &str) -> Self {
         let request = Request::get(uri)
             .header("cookie", session)
             .body(Body::empty())
@@ -186,7 +187,7 @@ async fn score_region_updates_for_one_slate_and_not_another() {
         .unwrap()
         .expect("entry")
         .lineup;
-    let now = app.state.now_eastern();
+    let now = OffsetDateTime::now_utc();
     let score = crate::live::score_lineup(&app.nfl.snapshot(), slate, &lineup, now);
     assert_eq!(score.minutes_remaining, 7.0 * 60.0 + 2.0 * 55.0);
 
@@ -261,7 +262,10 @@ async fn player_stream_filters_by_position_and_spaces_its_frames() {
         app.tank01.report(&live.current[0], &lines);
         app.wait_until(|snapshot| {
             let id = NflPlayerId("00-A".into());
-            snapshot.player_score(&slate, &id, app.state.now()).points == Some(points)
+            snapshot
+                .player_score(&slate, &id, OffsetDateTime::now_utc())
+                .points
+                == Some(points)
         })
         .await;
     };

@@ -264,7 +264,7 @@ const KICKOFF: OffsetDateTime = datetime!(2025-09-07 17:00 UTC);
 /// user is not currently in switches the active league.
 #[tokio::test]
 async fn entry_page_sticky_switches_the_active_league() {
-    let app = TestApp::at(KICKOFF).await;
+    let app = TestApp::in_season(nfl_data::Season(2025)).await;
     let pool = app.pool.clone();
 
     // Created first, so it holds the lower id and is where the fallback starts.

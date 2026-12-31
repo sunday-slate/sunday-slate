@@ -1,15 +1,10 @@
 //! Draft-entry editor: SlateId identity, save-by-slate, and write gates.
 
-use time::OffsetDateTime;
 use time::macros::datetime;
 
 use crate::tests::TestApp;
 use crate::tests::factories::{self, TeamOptions};
 use crate::tests::publish_slate;
-
-const KICKOFF: OffsetDateTime = datetime!(2026-09-13 17:00 UTC);
-const BEFORE_KICKOFF: OffsetDateTime = datetime!(2026-09-12 16:00 UTC);
-const AFTER_KICKOFF: OffsetDateTime = datetime!(2026-09-13 18:00 UTC);
 
 fn week() -> nfl_data::SeasonWeek {
     nfl_data::SeasonWeek {
@@ -22,7 +17,7 @@ fn game() -> nfl_data::Game {
     nfl_data::Game {
         game_id: "2026_01_BUF_KC".into(),
         season_week: week(),
-        kickoff: Some(KICKOFF),
+        kickoff: Some(datetime!(2099-09-13 17:00 UTC)),
         home_team: nfl_data::TeamAbbr::KC,
         away_team: nfl_data::TeamAbbr::BUF,
         home_score: None,
@@ -44,11 +39,8 @@ fn players() -> Vec<nfl_data::Player> {
 }
 
 /// Publish the fixture slate, create a team, and sign its owner in.
-async fn setup(
-    now: OffsetDateTime,
-    games: &[nfl_data::Game],
-) -> (TestApp, i64, nfl_data::slates::SlateId) {
-    let app = TestApp::at(now).await;
+async fn setup(games: &[nfl_data::Game]) -> (TestApp, i64, nfl_data::slates::SlateId) {
+    let app = TestApp::new().await;
     let team = factories::team(&app.pool, TeamOptions::default()).await;
     let slate = publish_slate(&app, week(), games, &players()).await;
     app.login_as(&team.owner).await;
@@ -68,7 +60,7 @@ const PICKS: [(&str, &str); 8] = [
 
 #[tokio::test]
 async fn resume_and_save_a_draft_by_slate_id() {
-    let (app, team_id, slate) = setup(BEFORE_KICKOFF, &[game()]).await;
+    let (app, team_id, slate) = setup(&[game()]).await;
     let pool = app.pool.clone();
     assert_eq!(slate.0, 20260011);
 
@@ -160,10 +152,10 @@ async fn picker_offers_slate_games_even_without_candidates_for_the_slot() {
         ..game()
     };
     let late = nfl_data::Game {
-        kickoff: Some(datetime!(2026-09-13 20:25 UTC)),
+        kickoff: Some(datetime!(2099-09-13 20:25 UTC)),
         ..game()
     };
-    let (app, _, slate) = setup(BEFORE_KICKOFF, &[late, early]).await;
+    let (app, _, slate) = setup(&[late, early]).await;
 
     let response = app
         .get(&format!("/contests/{}/draft-entry/QB", slate.0))
@@ -184,7 +176,7 @@ async fn picker_offers_slate_games_even_without_candidates_for_the_slot() {
 
 #[tokio::test]
 async fn unknown_slate_write_is_404_and_inserts_nothing() {
-    let (app, _team_id, _slate) = setup(BEFORE_KICKOFF, &[game()]).await;
+    let (app, _team_id, _slate) = setup(&[game()]).await;
     let pool = app.pool.clone();
 
     let response = app
@@ -205,42 +197,39 @@ async fn unknown_slate_write_is_404_and_inserts_nothing() {
 
 #[tokio::test]
 async fn locked_slate_mutations_are_forbidden_and_keep_stored_picks() {
-    let before = TestApp::at(BEFORE_KICKOFF).await;
-    let pool = before.pool.clone();
-    let team = factories::team(&pool, TeamOptions::default()).await;
-    let slate = publish_slate(&before, week(), &[game()], &players()).await;
-    before.login_as(&team.owner).await;
-    before
-        .post(
-            &format!("/contests/{}/draft-entry/QB", slate.0),
-            "value=00-Q",
-        )
-        .await
-        .assert_status(axum::http::StatusCode::SEE_OTHER);
+    let (app, team_id, slate) = setup(&[game()]).await;
+    let pool = app.pool.clone();
+    app.post(
+        &format!("/contests/{}/draft-entry/QB", slate.0),
+        "value=00-Q",
+    )
+    .await
+    .assert_status(axum::http::StatusCode::SEE_OTHER);
 
-    let after = before.restart_at(AFTER_KICKOFF).await;
-    after.login_as(&team.owner).await;
+    let started = nfl_data::Game {
+        kickoff: Some(datetime!(2026-09-13 17:00 UTC)),
+        ..game()
+    };
+    publish_slate(&app, week(), &[started], &players()).await;
     for (slot, body) in [
         ("QB", "value=00-R1".to_string()),
         ("RB1", "value=00-R1".to_string()),
     ] {
-        let response = after
+        let response = app
             .post(&format!("/contests/{}/draft-entry/{slot}", slate.0), &body)
             .await;
         response.assert_status(axum::http::StatusCode::FORBIDDEN);
     }
-    after
-        .post(&format!("/contests/{}/draft-entry/QB/clear", slate.0), "")
+    app.post(&format!("/contests/{}/draft-entry/QB/clear", slate.0), "")
         .await
         .assert_status(axum::http::StatusCode::FORBIDDEN);
-    after
-        .post(&format!("/contests/{}/draft-entry/save", slate.0), "")
+    app.post(&format!("/contests/{}/draft-entry/save", slate.0), "")
         .await
         .assert_status(axum::http::StatusCode::FORBIDDEN);
 
     let qb: Option<String> =
         sqlx::query_scalar("SELECT qb_gsis_id FROM draft_entries WHERE fantasy_team_id = ?1")
-            .bind(team.team.id)
+            .bind(team_id)
             .fetch_one(&pool)
             .await
             .unwrap();

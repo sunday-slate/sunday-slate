@@ -13,8 +13,7 @@ use crate::tests::utils::{href_before, text_of, texts};
 use crate::tests::{publish_live_slate, publish_slate, upload_slate};
 
 const KICKOFF: OffsetDateTime = datetime!(2025-09-21 17:00 UTC);
-const BEFORE_KICKOFF: OffsetDateTime = datetime!(2025-09-21 16:00 UTC);
-const WEEK_OVER: OffsetDateTime = datetime!(2025-09-24 12:00 UTC);
+const UPCOMING: OffsetDateTime = datetime!(2098-09-21 17:00 UTC);
 const GAME_ID: &str = "2025_03_BUF_KC";
 
 fn week3() -> SeasonWeek {
@@ -44,9 +43,9 @@ fn players() -> Vec<Player> {
 
 /// A week-3 slate with an entry for the signed-in team, and two played weeks
 /// for "Alpha Runner": 100 rushing yards (13.00 with the bonus), then 40 (4.00).
-async fn setup(now: OffsetDateTime) -> (TestApp, SlateId, i64) {
-    let game = factories::game_at(GAME_ID, 3, KICKOFF);
-    let seeded = seeded(now, game, Week3::default()).await;
+async fn setup(kickoff: OffsetDateTime) -> (TestApp, SlateId, i64) {
+    let game = factories::game_at(GAME_ID, 3, kickoff);
+    let seeded = seeded(game, Week3::default()).await;
     (seeded.app, seeded.slate, seeded.entry_id)
 }
 
@@ -64,8 +63,8 @@ struct Week3 {
     teams: Vec<TeamWeekStats>,
 }
 
-async fn seeded(now: OffsetDateTime, game: Game, week3_stats: Week3) -> Seeded {
-    let app = TestApp::at(now).await;
+async fn seeded(game: Game, week3_stats: Week3) -> Seeded {
+    let app = TestApp::in_season(week3().season).await;
     let team = factories::team(&app.pool, TeamOptions::default()).await;
     let games = [game];
     let slate = publish_slate(&app, week3(), &games, &players()).await;
@@ -94,7 +93,7 @@ async fn seeded(now: OffsetDateTime, game: Game, week3_stats: Week3) -> Seeded {
 
 #[tokio::test]
 async fn shows_the_slate_price_and_the_newest_game_first() {
-    let (app, slate, _entry) = setup(BEFORE_KICKOFF).await;
+    let (app, slate, _entry) = setup(UPCOMING).await;
 
     let resp = app
         .get(&format!(
@@ -130,7 +129,7 @@ async fn shows_the_slate_price_and_the_newest_game_first() {
 
 #[tokio::test]
 async fn opened_from_a_picker_it_adds_or_removes_the_player() {
-    let (app, slate, _entry) = setup(BEFORE_KICKOFF).await;
+    let (app, slate, _entry) = setup(UPCOMING).await;
     // Opening the editor seeds the draft from the saved entry.
     app.get(&format!("/contests/{}/draft-entry", slate.0)).await;
     let page = async |player: &str, slot: &str| {
@@ -169,7 +168,7 @@ async fn opened_from_a_picker_it_adds_or_removes_the_player() {
 
 #[tokio::test]
 async fn unknown_players_and_slates_are_not_found() {
-    let (app, slate, _entry) = setup(BEFORE_KICKOFF).await;
+    let (app, slate, _entry) = setup(UPCOMING).await;
 
     app.get(&format!("/contests/{}/players/00-NOBODY", slate.0))
         .await
@@ -181,7 +180,7 @@ async fn unknown_players_and_slates_are_not_found() {
 
 #[tokio::test]
 async fn pregame_lineup_rows_link_to_player_pages() {
-    let (app, slate, entry_id) = setup(BEFORE_KICKOFF).await;
+    let (app, slate, entry_id) = setup(UPCOMING).await;
     let editor_path = format!("/contests/{}/draft-entry", slate.0);
     let editor = app.get(&editor_path).await.text();
     let editor_link = format!(
@@ -309,7 +308,7 @@ async fn finished_week() -> (TestApp, SlateId) {
         ],
         teams: vec![defense("KC", "BUF"), defense("BUF", "KC")],
     };
-    let seeded = seeded(WEEK_OVER, game, week3_stats).await;
+    let seeded = seeded(game, week3_stats).await;
     let pool = &seeded.app.pool;
     let rival = factories::team(
         pool,
@@ -376,8 +375,12 @@ async fn games_in_progress_keep_the_outlook() {
     app.login_as(&team.owner).await;
     app.tank01.report(&live.current[0], &[]);
     app.nfl.start_background_tasks();
-    app.wait_until(|snapshot| snapshot.slate_scores(&slate, app.state.now()).active)
-        .await;
+    app.wait_until(|snapshot| {
+        snapshot
+            .slate_scores(&slate, OffsetDateTime::now_utc())
+            .active
+    })
+    .await;
 
     let outlook = slate_box(&app, slate, "00-A").await;
 

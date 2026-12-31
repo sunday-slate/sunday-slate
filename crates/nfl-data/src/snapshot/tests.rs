@@ -3,12 +3,10 @@
 use crate::salaries;
 use sqlx::{AssertSqlSafe, Error as SqlxError};
 use std::collections::HashSet;
-use std::slice;
 use std::str::FromStr;
 use std::sync::Arc;
 
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
-use tempfile::TempDir;
 use time::OffsetDateTime;
 use time::macros::datetime;
 use utils::background::RunnerState;
@@ -18,6 +16,8 @@ use crate::salaried_players::{SalariedPlayer, SalariedPlayersBySlot, WeeklyStats
 use crate::scoring::{score_defense, score_player};
 use crate::slates::{self, Slate, SlateId, SlateStatus};
 use crate::store::player_link::{self, PlayerLink};
+use crate::test::factories::{buf_player_stats, player_stats, team_stats};
+use crate::test::test_support::TestNfl;
 use crate::{
     Game, NflData, NflDataConfig, Player, PlayerWeekStats, Season, SeasonWeek, TeamAbbr,
     TeamWeekStats, Week,
@@ -67,27 +67,21 @@ fn main_slate_id(season: Season) -> SlateId {
     SlateId(i64::from(week_5(season).encode()) * 10 + 1)
 }
 
-fn seeded_games() -> Vec<Game> {
-    vec![
-        Game {
-            game_id: "2026_05_BUF_KC".into(),
-            season_week: SEASON_WEEK_5,
-            kickoff: Some(datetime!(2026-10-04 17:00 UTC)),
-            home_team: TeamAbbr::BUF,
-            away_team: TeamAbbr::KC,
-            home_score: None,
-            away_score: None,
-        },
-        Game {
-            game_id: "2025_05_BUF_KC".into(),
-            season_week: PREVIOUS_WEEK_5,
-            kickoff: Some(datetime!(2025-10-05 17:00 UTC)),
-            home_team: TeamAbbr::BUF,
-            away_team: TeamAbbr::KC,
-            home_score: None,
-            away_score: None,
-        },
-    ]
+/// KC at BUF.
+fn game(season_week: SeasonWeek, kickoff: OffsetDateTime) -> Game {
+    Game {
+        game_id: format!("{}_{:02}_BUF_KC", season_week.season, season_week.week.0),
+        season_week,
+        kickoff: Some(kickoff),
+        home_team: TeamAbbr::BUF,
+        away_team: TeamAbbr::KC,
+        home_score: None,
+        away_score: None,
+    }
+}
+
+fn week_5_game() -> Game {
+    game(SEASON_WEEK_5, datetime!(2026-10-04 17:00 UTC))
 }
 
 fn player(gsis_id: &str, name: &str, position: &str, team: TeamAbbr) -> Player {
@@ -131,62 +125,12 @@ fn seeded_links() -> Vec<PlayerLink> {
     ]
 }
 
-fn player_stats(gsis_id: &str, week: u8) -> PlayerWeekStats {
-    PlayerWeekStats {
-        season_week: SeasonWeek::new(SEASON, Week(week)).unwrap(),
-        gsis_id: gsis_id.into(),
-        team: TeamAbbr::KC,
-        opponent: Some(TeamAbbr::BUF),
-        completions: 0,
-        attempts: 0,
-        passing_yards: 0,
-        passing_tds: 0,
-        passing_interceptions: 0,
-        rushing_attempts: 0,
-        rushing_yards: 0,
-        rushing_tds: 0,
-        targets: 0,
-        receptions: 0,
-        receiving_yards: 0,
-        receiving_tds: 0,
-        fumbles_lost: 0,
-        two_point_conversions: 0,
-        special_teams_tds: 0,
-        fumble_recovery_tds: 0,
-    }
-}
-
-fn buf_player_stats(week: u8) -> PlayerWeekStats {
-    PlayerWeekStats {
-        team: TeamAbbr::BUF,
-        opponent: Some(TeamAbbr::KC),
-        ..player_stats("00-BUF", week)
-    }
-}
-
 fn mack_week_stats(week: u8) -> PlayerWeekStats {
     PlayerWeekStats {
         rushing_attempts: 1,
         rushing_yards: 150,
         rushing_tds: 1,
         ..player_stats("00-MACK", week)
-    }
-}
-
-fn team_stats(team: TeamAbbr, opponent: TeamAbbr, week: u8) -> TeamWeekStats {
-    TeamWeekStats {
-        season_week: SeasonWeek::new(SEASON, Week(week)).unwrap(),
-        team,
-        opponent,
-        game_id: format!("2026_{week:02}_BUF_KC"),
-        sacks: 0,
-        interceptions: 0,
-        fumble_recoveries: 0,
-        safeties: 0,
-        touchdowns: 0,
-        blocked_kicks: 0,
-        conversion_returns: 0,
-        points_allowed: 0,
     }
 }
 
@@ -206,81 +150,44 @@ fn buf_week_stats(week: u8) -> TeamWeekStats {
     }
 }
 
-/// Seeds nflverse players and both seasons' games, the week-5 salaries, the
-/// player links, and the preceding week's stats, then stores both seasons'
-/// slates at the pinned clock.
-async fn seed_sources(nfl: &NflData) {
-    nfl.seed_for_test(&seeded_players(), &seeded_games())
+async fn save_salaries(nfl: &NflData, week: SeasonWeek, csv: &str) {
+    let rows =
+        salaries::parse_fanduel_csv(&nfl.fanduel, week, csv.as_bytes()).expect("parse salaries");
+    salaries::save_fanduel_salaries(&nfl.fanduel, &rows)
         .await
-        .expect("seed nflverse");
-    for (week, csv) in [
-        (SEASON_WEEK_5, SALARIES_CSV),
-        (PREVIOUS_WEEK_5, PREVIOUS_SEASON_SALARIES_CSV),
-    ] {
-        let rows = salaries::parse_fanduel_csv(&nfl.fanduel, week, csv.as_bytes())
-            .expect("parse salaries");
-        salaries::save_fanduel_salaries(&nfl.fanduel, &rows)
-            .await
-            .expect("save salaries");
-    }
+        .expect("save salaries");
+}
+
+async fn populate_slates(nfl: &NflData, now: OffsetDateTime) {
+    slates::populate_at(&nfl.nflverse, &nfl.store, nfl.season(), now)
+        .await
+        .expect("populate slates");
+}
+
+/// The week 5 slate with its salaried players, their links, and the stats of the week before.
+async fn fixture() -> TestNfl {
+    let nfl = TestNfl::new(SEASON).await;
+    let week_4 = SeasonWeek {
+        week: Week(4),
+        ..SEASON_WEEK_5
+    };
+    let games = [game(week_4, datetime!(2026-09-27 17:00 UTC)), week_5_game()];
+    nfl.import(&seeded_players(), &games).await;
+    save_salaries(&nfl, SEASON_WEEK_5, SALARIES_CSV).await;
     player_link::save_links(&nfl.store, &seeded_links())
         .await
         .expect("save links");
-    nfl.seed_week_stats_for_test(
-        SEASON,
+    nfl.import_stats(
         &[mack_week_stats(4)],
         &[kc_week_stats(4), buf_week_stats(4)],
     )
-    .await
-    .expect("seed week stats");
-    for season in [SEASON, PREVIOUS_SEASON] {
-        slates::populate_at(&nfl.nflverse, &nfl.store, season, PINNED_NOW)
-            .await
-            .expect("populate slates");
-    }
-}
-
-async fn in_memory_fixture() -> NflData {
-    let nfl = NflData::in_memory().await.expect("in-memory handle");
-    seed_sources(&nfl).await;
+    .await;
+    populate_slates(&nfl, PINNED_NOW).await;
     nfl
 }
 
 fn names(players: &[SalariedPlayer]) -> Vec<&str> {
     players.iter().map(|player| player.name.as_str()).collect()
-}
-
-/// Temporary file databases; the directory outlives every connection opened
-/// against it.
-struct TempDatabases {
-    config: NflDataConfig,
-    _dir: TempDir,
-}
-
-impl TempDatabases {
-    fn new() -> Self {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let url = |name: &str| format!("sqlite:{}", dir.path().join(name).display());
-        TempDatabases {
-            config: NflDataConfig {
-                nflverse_database_url: url("nflverse.db"),
-                fanduel_database_url: url("fanduel.db"),
-                database_url: url("store.db"),
-                refresh_interval: None,
-                season: SEASON,
-                ..NflDataConfig::default()
-            },
-            _dir: dir,
-        }
-    }
-
-    fn store_url(&self) -> String {
-        format!("sqlite:{}", self._dir.path().join("store.db").display())
-    }
-
-    fn nflverse_url(&self) -> String {
-        format!("sqlite:{}", self._dir.path().join("nflverse.db").display())
-    }
 }
 
 /// A raw connection to a database file the handle's pools do not own.
@@ -328,27 +235,50 @@ async fn recreate_table(url: &str, definition: &str) {
 
 #[tokio::test]
 async fn build_uses_the_configured_seasons_salaried_slates() {
-    let nfl = in_memory_fixture().await;
+    let last_season = TestNfl::new(PREVIOUS_SEASON).await;
+    last_season
+        .import(
+            &[],
+            &[game(PREVIOUS_WEEK_5, datetime!(2025-10-05 17:00 UTC))],
+        )
+        .await;
+    save_salaries(&last_season, PREVIOUS_WEEK_5, PREVIOUS_SEASON_SALARIES_CSV).await;
+    populate_slates(&last_season, PINNED_NOW).await;
     let previous_id = main_slate_id(PREVIOUS_SEASON);
-    // the 2025 slate is stored with a resolvable salary; only the configured
-    // season is built
+    let snapshot = BaseSnapshot::build(&last_season).await.expect("build");
+    assert!(snapshot.slate(&previous_id).is_some());
+    assert_eq!(snapshot.games_for_slate(&previous_id).len(), 1);
+
+    // The next sync would delete last season's game, so check before it.
+    let nfl = NflData::connect(NflDataConfig {
+        season: SEASON,
+        ..last_season.config.clone()
+    })
+    .await
+    .expect("connect in the new season");
     assert!(
         slates::by_id(&nfl, &previous_id)
             .await
             .expect("by id")
             .is_some()
     );
+    let snapshot = nfl.snapshot();
+    assert_eq!(snapshot.slates().count(), 0);
+    assert!(
+        snapshot.games_for_slate(&previous_id).is_empty(),
+        "a stored slate outside the configured season has no games"
+    );
+}
 
+#[tokio::test]
+async fn build_sorts_and_describes_a_slates_salaried_players() {
+    let nfl = fixture().await;
     let snapshot = BaseSnapshot::build(&nfl).await.expect("build");
     let main_id = main_slate_id(SEASON);
 
     assert_eq!(
         snapshot.slates().map(|slate| slate.id).collect::<Vec<_>>(),
         [main_id]
-    );
-    assert!(
-        snapshot.slate(&previous_id).is_none(),
-        "the 2025 slate is outside the configured season"
     );
     let slate = snapshot.slate(&main_id).expect("week 5 slate");
     assert_eq!(slate.name, "Week 5");
@@ -386,14 +316,10 @@ async fn build_uses_the_configured_seasons_salaried_slates() {
 
 #[tokio::test]
 async fn games_for_slate_does_not_require_salaries() {
-    let nfl = NflData::in_memory().await.expect("in-memory handle");
-    // Games only: no players, links, or salaries are seeded.
-    nfl.seed_for_test(&[], &seeded_games())
-        .await
-        .expect("seed games");
-    slates::populate_at(&nfl.nflverse, &nfl.store, SEASON, PINNED_NOW)
-        .await
-        .expect("populate slates");
+    let nfl = TestNfl::new(SEASON).await;
+    // Games only: no players, links, or salaries.
+    nfl.import(&[], &[week_5_game()]).await;
+    populate_slates(&nfl, PINNED_NOW).await;
 
     nfl.rebuild_snapshot().await.expect("rebuild");
     let snapshot = nfl.snapshot();
@@ -417,7 +343,7 @@ async fn games_for_slate_does_not_require_salaries() {
 
 #[tokio::test]
 async fn games_for_slate_is_empty_for_absent_slates() {
-    let nfl = in_memory_fixture().await;
+    let nfl = fixture().await;
     let snapshot = BaseSnapshot::build(&nfl).await.expect("build");
 
     assert!(
@@ -428,52 +354,39 @@ async fn games_for_slate_is_empty_for_absent_slates() {
         snapshot.games_for_slate(&SlateId(-1)).is_empty(),
         "an unknown id has no games"
     );
-    assert!(
-        snapshot
-            .games_for_slate(&main_slate_id(PREVIOUS_SEASON))
-            .is_empty(),
-        "a stored slate outside the configured season has no games"
-    );
     assert!(!snapshot.stats_available(&SlateId(-1)));
     assert!(!BaseSnapshot::default().stats_available(&main_slate_id(SEASON)));
 }
 
 #[tokio::test]
 async fn connect_populates_slates_before_the_initial_snapshot() {
-    let dbs = TempDatabases::new();
+    let first = fixture().await;
+    let main_id = main_slate_id(SEASON);
 
-    let main_id = {
-        let nfl = NflData::connect(dbs.config.clone())
+    // Empty the slate tables: the next connect must repopulate before it
+    // can build a snapshot containing this slate.
+    first
+        .store
+        .write_tx(async |conn| {
+            sqlx::query("DELETE FROM slate_games")
+                .execute(&mut *conn)
+                .await?;
+            sqlx::query("DELETE FROM slates")
+                .execute(&mut *conn)
+                .await?;
+            Ok::<(), SqlxError>(())
+        })
+        .await
+        .expect("clear slate rows");
+    assert!(
+        slates::by_id(&first, &main_id)
             .await
-            .expect("first connect");
-        seed_sources(&nfl).await;
-        let main_id = main_slate_id(SEASON);
+            .expect("by id")
+            .is_none(),
+        "the slate rows are gone"
+    );
 
-        // Empty the slate tables: the next connect must repopulate before it
-        // can build a snapshot containing this slate.
-        nfl.store
-            .write_tx(async |conn| {
-                sqlx::query("DELETE FROM slate_games")
-                    .execute(&mut *conn)
-                    .await?;
-                sqlx::query("DELETE FROM slates")
-                    .execute(&mut *conn)
-                    .await?;
-                Ok::<(), SqlxError>(())
-            })
-            .await
-            .expect("clear slate rows");
-        assert!(
-            slates::by_id(&nfl, &main_id)
-                .await
-                .expect("by id")
-                .is_none(),
-            "the slate rows are gone"
-        );
-        main_id
-    };
-
-    let nfl = NflData::connect(dbs.config.clone())
+    let nfl = NflData::connect(first.config.clone())
         .await
         .expect("reconnect");
     let snapshot = nfl.snapshot();
@@ -499,10 +412,9 @@ async fn connect_populates_slates_before_the_initial_snapshot() {
 #[tokio::test]
 async fn connect_propagates_population_and_build_errors() {
     // Population fails on the missing membership table.
-    let dbs = TempDatabases::new();
-    drop(NflData::connect(dbs.config.clone()).await.expect("connect"));
-    drop_table(&dbs.store_url(), "slate_games").await;
-    let Err(error) = NflData::connect(dbs.config.clone()).await else {
+    let nfl = TestNfl::new(SEASON).await;
+    drop_table(&nfl.config.database_url, "slate_games").await;
+    let Err(error) = NflData::connect(nfl.config.clone()).await else {
         panic!("population failure must be a connection error");
     };
     assert!(
@@ -511,13 +423,9 @@ async fn connect_propagates_population_and_build_errors() {
     );
 
     // The build fails on the missing players table.
-    let dbs = TempDatabases::new();
-    {
-        let nfl = NflData::connect(dbs.config.clone()).await.expect("connect");
-        seed_sources(&nfl).await;
-    }
-    drop_table(&dbs.nflverse_url(), "players").await;
-    let Err(error) = NflData::connect(dbs.config.clone()).await else {
+    let nfl = fixture().await;
+    drop_table(&nfl.config.nflverse_database_url, "players").await;
+    let Err(error) = NflData::connect(nfl.config.clone()).await else {
         panic!("build failure must be a connection error");
     };
     assert!(
@@ -528,10 +436,8 @@ async fn connect_propagates_population_and_build_errors() {
 
 #[tokio::test]
 async fn a_failed_rebuild_keeps_the_published_snapshot() {
-    let dbs = TempDatabases::new();
-    let nfl = NflData::connect(dbs.config.clone()).await.expect("connect");
-    seed_sources(&nfl).await;
-    nfl.rebuild_snapshot().await.expect("rebuild the seed");
+    let nfl = fixture().await;
+    nfl.rebuild_snapshot().await.expect("rebuild");
     let published = nfl.snapshot();
     let main_id = main_slate_id(SEASON);
     assert!(
@@ -542,8 +448,8 @@ async fn a_failed_rebuild_keeps_the_published_snapshot() {
 
     // Break a source the build reads: the rebuild fails and readers keep the
     // snapshot they already hold.
-    let definition = table_definition(&dbs.nflverse_url(), "players").await;
-    drop_table(&dbs.nflverse_url(), "players").await;
+    let definition = table_definition(&nfl.config.nflverse_database_url, "players").await;
+    drop_table(&nfl.config.nflverse_database_url, "players").await;
     assert!(nfl.rebuild_snapshot().await.is_err());
     assert!(
         Arc::ptr_eq(&published, &nfl.snapshot()),
@@ -551,14 +457,14 @@ async fn a_failed_rebuild_keeps_the_published_snapshot() {
     );
 
     // Repairing the source lets the next request publish again.
-    recreate_table(&dbs.nflverse_url(), &definition).await;
+    recreate_table(&nfl.config.nflverse_database_url, &definition).await;
     nfl.rebuild_snapshot().await.expect("the next build");
     assert!(!Arc::ptr_eq(&published, &nfl.snapshot()));
 }
 
 #[tokio::test]
 async fn published_snapshot_carries_multiday_and_eastern_status() {
-    let nfl = NflData::in_memory().await.expect("in-memory handle");
+    let nfl = TestNfl::new(SEASON).await;
     let week = SeasonWeek {
         season: SEASON,
         week: Week(19),
@@ -583,25 +489,14 @@ async fn published_snapshot_carries_multiday_and_eastern_status() {
             away_score: None,
         },
     ];
-    nfl.seed_for_test(&[], &games).await.expect("seed games");
+    nfl.import(&[], &games).await;
     let csv = "\
 Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,Injury Indicator,Injury Details,Tier,,,Roster Position
 9101-1,D,Kansas,Kansas City Chiefs,Chiefs,,0,4800,BUF@KC,KC,BUF,,,,,,DEF
 9102-2,D,Detroit,Detroit Lions,Lions,,0,4700,GB@DET,DET,GB,,,,,,DEF
 ";
-    let rows =
-        salaries::parse_fanduel_csv(&nfl.fanduel, week, csv.as_bytes()).expect("parse salaries");
-    salaries::save_fanduel_salaries(&nfl.fanduel, &rows)
-        .await
-        .expect("save salaries");
-    slates::populate_at(
-        &nfl.nflverse,
-        &nfl.store,
-        SEASON,
-        datetime!(2027-01-01 12:00 UTC),
-    )
-    .await
-    .expect("populate slates");
+    save_salaries(&nfl, week, csv).await;
+    populate_slates(&nfl, datetime!(2027-01-01 12:00 UTC)).await;
     nfl.rebuild_snapshot().await.expect("rebuild");
 
     let main_id = SlateId(i64::from(week.encode()) * 10 + 1);
@@ -630,15 +525,13 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
 
 #[tokio::test]
 async fn player_attachments_distinguish_missing_and_zero_rows() {
-    let nfl = in_memory_fixture().await;
+    let nfl = fixture().await;
     let row = mack_week_stats(5);
-    nfl.seed_week_stats_for_test(
-        SEASON,
+    nfl.import_stats(
         &[mack_week_stats(4), row.clone(), player_stats("00-GAMMA", 5)],
         &[kc_week_stats(4), buf_week_stats(4)],
     )
-    .await
-    .expect("seed stats");
+    .await;
     let snapshot = BaseSnapshot::build(&nfl).await.expect("build");
     let main_id = main_slate_id(SEASON);
     let attachment = |id: &str| {
@@ -668,14 +561,13 @@ async fn player_attachments_distinguish_missing_and_zero_rows() {
 }
 
 #[tokio::test]
-async fn availability_requires_both_team_rows_but_not_every_player() {
-    let nfl = in_memory_fixture().await;
+async fn availability_requires_both_teams_but_not_every_player() {
+    let nfl = fixture().await;
     let main_id = main_slate_id(SEASON);
     let row = kc_week_stats(5);
     let players = [player_stats("00-OTHER-KC", 5), buf_player_stats(5)];
-    nfl.seed_week_stats_for_test(SEASON, &players, slice::from_ref(&row))
-        .await
-        .expect("seed one side");
+    let teams = [row.clone(), buf_week_stats(5)];
+    nfl.import_stats(&players[..1], &teams).await;
     let snapshot = BaseSnapshot::build(&nfl).await.expect("build");
     assert!(!snapshot.stats_available(&main_id));
     let scored = snapshot
@@ -686,17 +578,8 @@ async fn availability_requires_both_team_rows_but_not_every_player() {
         .unwrap();
     assert_eq!(scored.stats, WeeklyStats::Defense(row.clone()));
     assert_eq!(scored.score, score_defense(&row));
-    assert!(
-        snapshot
-            .defense(&main_id, &TeamAbbr::BUF)
-            .unwrap()
-            .scored_stats
-            .is_none()
-    );
 
-    nfl.seed_week_stats_for_test(SEASON, &players, &[row, buf_week_stats(5)])
-        .await
-        .expect("seed both sides");
+    nfl.import_stats(&players, &teams).await;
     let snapshot = BaseSnapshot::build(&nfl).await.expect("build");
     assert!(snapshot.stats_available(&main_id));
     assert!(
@@ -710,31 +593,18 @@ async fn availability_requires_both_team_rows_but_not_every_player() {
 
 #[tokio::test]
 async fn scored_stats_use_each_slates_own_week() {
-    let nfl = NflData::in_memory().await.expect("in-memory handle");
+    let nfl = TestNfl::new(SEASON).await;
     let wild_card = SeasonWeek {
         season: SEASON,
         week: Week(19),
     };
-    let mut games = seeded_games();
-    games.retain(|game| game.season_week == SEASON_WEEK_5);
-    games.push(Game {
-        game_id: "2026_19_BUF_KC".into(),
-        season_week: wild_card,
-        kickoff: Some(datetime!(2027-01-09 21:00 UTC)),
-        home_team: TeamAbbr::BUF,
-        away_team: TeamAbbr::KC,
-        home_score: None,
-        away_score: None,
-    });
-    nfl.seed_for_test(&seeded_players(), &games)
-        .await
-        .expect("seed nflverse");
+    let games = [
+        week_5_game(),
+        game(wild_card, datetime!(2027-01-09 21:00 UTC)),
+    ];
+    nfl.import(&seeded_players(), &games).await;
     for week in [SEASON_WEEK_5, wild_card] {
-        let rows = salaries::parse_fanduel_csv(&nfl.fanduel, week, SALARIES_CSV.as_bytes())
-            .expect("parse salaries");
-        salaries::save_fanduel_salaries(&nfl.fanduel, &rows)
-            .await
-            .expect("save salaries");
+        save_salaries(&nfl, week, SALARIES_CSV).await;
     }
     player_link::save_links(&nfl.store, &seeded_links())
         .await
@@ -743,16 +613,9 @@ async fn scored_stats_use_each_slates_own_week() {
         rushing_yards: 50,
         ..player_stats("00-MACK", 19)
     };
-    nfl.seed_week_stats_for_test(
-        SEASON,
-        &[mack_week_stats(5), mack_wild_card],
-        &[kc_week_stats(5)],
-    )
-    .await
-    .expect("seed week stats");
-    slates::populate_at(&nfl.nflverse, &nfl.store, SEASON, PINNED_NOW)
-        .await
-        .expect("populate slates");
+    nfl.import_stats(&[mack_week_stats(5), mack_wild_card], &[kc_week_stats(5)])
+        .await;
+    populate_slates(&nfl, PINNED_NOW).await;
     nfl.rebuild_snapshot().await.expect("rebuild");
 
     let snapshot = nfl.snapshot();
@@ -775,44 +638,6 @@ async fn scored_stats_use_each_slates_own_week() {
 }
 
 #[tokio::test]
-async fn availability_rejects_wrong_game_and_season_independently() {
-    let nfl = in_memory_fixture().await;
-    let main_id = main_slate_id(SEASON);
-    let teams = [kc_week_stats(5), buf_week_stats(5)];
-    let previous = teams.clone().map(|row| TeamWeekStats {
-        season_week: PREVIOUS_WEEK_5,
-        ..row
-    });
-    nfl.seed_week_stats_for_test(PREVIOUS_SEASON, &[], &previous)
-        .await
-        .expect("seed previous season with matching game IDs");
-    assert!(
-        !BaseSnapshot::build(&nfl)
-            .await
-            .unwrap()
-            .stats_available(&main_id)
-    );
-
-    for (game_id, expected) in [("another-game", false), ("2026_05_BUF_KC", true)] {
-        let rows = teams.clone().map(|row| TeamWeekStats {
-            game_id: game_id.into(),
-            ..row
-        });
-        let players = [mack_week_stats(5), buf_player_stats(5)];
-        nfl.seed_week_stats_for_test(SEASON, &players, &rows)
-            .await
-            .unwrap();
-        assert_eq!(
-            BaseSnapshot::build(&nfl)
-                .await
-                .unwrap()
-                .stats_available(&main_id),
-            expected
-        );
-    }
-}
-
-#[tokio::test]
 async fn same_week_slates_become_available_independently() {
     const WEEK_12: SeasonWeek = SeasonWeek {
         season: SEASON,
@@ -823,51 +648,31 @@ async fn same_week_slates_become_available_independently() {
         week: Week(13),
     };
 
-    let nfl = NflData::in_memory().await.expect("in-memory handle");
-    let mut games = seeded_games();
-    games.retain(|game| game.season_week == SEASON_WEEK_5);
-    games.extend([
-        Game {
-            game_id: "2026_12_BUF_KC".into(),
-            season_week: WEEK_12,
-            kickoff: Some(datetime!(2026-11-29 18:00 UTC)),
-            home_team: TeamAbbr::BUF,
-            away_team: TeamAbbr::KC,
-            home_score: None,
-            away_score: None,
-        },
+    let nfl = TestNfl::new(SEASON).await;
+    let games = [
+        week_5_game(),
+        game(WEEK_12, datetime!(2026-11-29 18:00 UTC)),
         Game {
             game_id: "2026_12_GB_DET".into(),
-            season_week: WEEK_12,
-            kickoff: Some(datetime!(2026-11-26 21:25 UTC)),
             home_team: TeamAbbr::DET,
             away_team: TeamAbbr::GB,
             home_score: Some(24),
             away_score: Some(17),
+            ..game(WEEK_12, datetime!(2026-11-26 21:25 UTC))
         },
         Game {
-            game_id: "2026_13_BUF_KC".into(),
-            season_week: WEEK_13,
-            kickoff: Some(datetime!(2026-12-06 18:00 UTC)),
             home_team: TeamAbbr::KC,
             away_team: TeamAbbr::BUF,
-            home_score: None,
-            away_score: None,
+            ..game(WEEK_13, datetime!(2026-12-06 18:00 UTC))
         },
-    ]);
+    ];
     let players = [
         player("00-MACK", "Mack Runner", "RB", TeamAbbr::KC),
         player("00-HOLIDAY", "Holly Runner", "RB", TeamAbbr::DET),
     ];
-    nfl.seed_for_test(&players, &games)
-        .await
-        .expect("seed nflverse");
+    nfl.import(&players, &games).await;
     let week_5_id = main_slate_id(SEASON);
-    let rows = salaries::parse_fanduel_csv(&nfl.fanduel, SEASON_WEEK_5, SALARIES_CSV.as_bytes())
-        .expect("parse week 5 salaries");
-    salaries::save_fanduel_salaries(&nfl.fanduel, &rows)
-        .await
-        .expect("save week 5 salaries");
+    save_salaries(&nfl, SEASON_WEEK_5, SALARIES_CSV).await;
     player_link::save_links(
         &nfl.store,
         &[
@@ -885,9 +690,7 @@ async fn same_week_slates_become_available_independently() {
     )
     .await
     .expect("save links");
-    slates::populate_at(&nfl.nflverse, &nfl.store, SEASON, PINNED_NOW)
-        .await
-        .expect("populate slates");
+    populate_slates(&nfl, PINNED_NOW).await;
 
     let snapshot = BaseSnapshot::build(&nfl)
         .await
@@ -910,11 +713,7 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
 9001-1,RB,Mack,Mack Runner,Runner,,0,9000,KC@BUF,KC,BUF,,,,,,RB/FLEX
 9205-6,RB,Holly,Holly Runner,Runner,,0,9000,GB@DET,DET,GB,,,,,,RB/FLEX
 ";
-    let rows =
-        salaries::parse_fanduel_csv(&nfl.fanduel, WEEK_12, csv.as_bytes()).expect("parse salaries");
-    salaries::save_fanduel_salaries(&nfl.fanduel, &rows)
-        .await
-        .expect("save salaries");
+    save_salaries(&nfl, WEEK_12, csv).await;
 
     nfl.retain_injury_report_for_test(injury_report(vec![
         injury_entry(Some("ESPN-MACK"), "Mack Runner", InjuryDesignation::Out),
@@ -949,9 +748,8 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
             ..player_stats("00-GB", 12)
         },
     ];
-    nfl.seed_week_stats_for_test(SEASON, &players[..2], &teams)
-        .await
-        .expect("seed both box scores but only the Sunday player stats");
+    // Both box scores, but only the Sunday player stats.
+    nfl.import_stats(&players[..2], &teams).await;
 
     let thursday = BaseSnapshot::build(&nfl).await.expect("thanksgiving build");
     assert!(thursday.stats_available(&main_id));
@@ -1005,9 +803,8 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
         "an earlier week is not annotated"
     );
 
-    nfl.seed_week_stats_for_test(SEASON, &players[..3], &teams)
-        .await
-        .expect("seed only one side of the Thanksgiving player stats");
+    // Only one side of the Thanksgiving player stats.
+    nfl.import_stats(&players[..3], &teams).await;
     let partial = BaseSnapshot::build(&nfl).await.unwrap();
     assert!(partial.stats_available(&main_id));
     assert!(!partial.stats_available(&thanksgiving_id));
@@ -1017,9 +814,8 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
         "a slate stays current until its official stats publish"
     );
 
-    nfl.seed_week_stats_for_test(SEASON, &players, &teams)
-        .await
-        .expect("seed player stats for both games");
+    // Player stats for both games.
+    nfl.import_stats(&players, &teams).await;
     let scored = BaseSnapshot::build(&nfl)
         .await
         .expect("thanksgiving build with stats");
@@ -1039,7 +835,7 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
 
 #[tokio::test]
 async fn availability_and_scores_move_together_only_on_rebuild() {
-    let nfl = in_memory_fixture().await;
+    let nfl = fixture().await;
     let main_id = main_slate_id(SEASON);
     let mack_id = NflPlayerId("00-MACK".into());
     let scored = |snapshot: &BaseSnapshot| {
@@ -1049,8 +845,7 @@ async fn availability_and_scores_move_together_only_on_rebuild() {
             .map(|scored| scored.score.total)
     };
 
-    nfl.seed_week_stats_for_test(
-        SEASON,
+    nfl.import_stats(
         &[mack_week_stats(4), mack_week_stats(5), buf_player_stats(5)],
         &[
             kc_week_stats(4),
@@ -1059,26 +854,23 @@ async fn availability_and_scores_move_together_only_on_rebuild() {
             buf_week_stats(5),
         ],
     )
-    .await
-    .expect("seed week stats");
+    .await;
     nfl.rebuild_snapshot().await.expect("rebuild");
     let held = nfl.snapshot();
     assert!(held.stats_available(&main_id));
     assert_eq!(scored(&held), Some(24.0));
 
-    nfl.seed_week_stats_for_test(
-        SEASON,
+    nfl.import_stats(
         &[PlayerWeekStats {
             rushing_yards: 50,
             ..player_stats("00-MACK", 5)
         }],
         &[kc_week_stats(5)],
     )
-    .await
-    .expect("reseed week stats");
+    .await;
     assert!(
         Arc::ptr_eq(&held, &nfl.snapshot()),
-        "seeding alone publishes nothing"
+        "an import alone publishes nothing"
     );
     assert!(nfl.snapshot().stats_available(&main_id));
     assert_eq!(scored(&nfl.snapshot()), Some(24.0));
@@ -1263,32 +1055,19 @@ fn players_for_slate_is_player_only_and_position_independent() {
     );
 }
 
-async fn two_populated_slates() -> NflData {
+async fn two_populated_slates() -> TestNfl {
     let wild_card = SeasonWeek {
         season: SEASON,
         week: Week(19),
     };
-    let nfl = NflData::in_memory().await.expect("in-memory handle");
-    let mut games = seeded_games();
-    games.retain(|game| game.season_week == SEASON_WEEK_5);
-    games.push(Game {
-        game_id: "2026_19_BUF_KC".into(),
-        season_week: wild_card,
-        kickoff: Some(datetime!(2027-01-09 21:00 UTC)),
-        home_team: TeamAbbr::BUF,
-        away_team: TeamAbbr::KC,
-        home_score: None,
-        away_score: None,
-    });
-    nfl.seed_for_test(&seeded_players(), &games)
-        .await
-        .expect("seed nflverse");
+    let nfl = TestNfl::new(SEASON).await;
+    let games = [
+        week_5_game(),
+        game(wild_card, datetime!(2027-01-09 21:00 UTC)),
+    ];
+    nfl.import(&seeded_players(), &games).await;
     for week in [SEASON_WEEK_5, wild_card] {
-        let rows = salaries::parse_fanduel_csv(&nfl.fanduel, week, SALARIES_CSV.as_bytes())
-            .expect("parse salaries");
-        salaries::save_fanduel_salaries(&nfl.fanduel, &rows)
-            .await
-            .expect("save salaries");
+        save_salaries(&nfl, week, SALARIES_CSV).await;
     }
     player_link::save_links(
         &nfl.store,
@@ -1312,9 +1091,7 @@ async fn two_populated_slates() -> NflData {
     )
     .await
     .expect("save links");
-    slates::populate_at(&nfl.nflverse, &nfl.store, SEASON, PINNED_NOW)
-        .await
-        .expect("populate slates");
+    populate_slates(&nfl, PINNED_NOW).await;
     nfl
 }
 

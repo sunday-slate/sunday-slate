@@ -96,11 +96,12 @@ mod tests {
     use axum::{Router, http::StatusCode};
     use axum_test::TestServer;
     use nfl_model::Player;
+    use time::macros::datetime;
 
     use crate::{
-        AdminConfig,
+        Season,
         store::player_link::{self, PlayerLink},
-        test::test_support::mock_nfl,
+        test::{factories::game_at, test_support::TestNfl},
     };
 
     fn player(gsis_id: &str, espn_id: &str, full_name: &str) -> Player {
@@ -124,18 +125,21 @@ mod tests {
         }
     }
 
+    async fn imported(players: &[Player]) -> TestNfl {
+        let nfl = TestNfl::new(Season(2025)).await;
+        let game = game_at("2025_01_BUF_KC", 1, datetime!(2025-09-07 17:00 UTC));
+        nfl.import(players, &[game]).await;
+        nfl
+    }
+
     #[tokio::test]
     async fn fill_missing_espn_ids_action_persists_and_publishes() {
-        let (nfl, upstream) = mock_nfl(None).await;
-        nfl.seed_for_test(
-            &[
-                player("00-test", "1234", "Test Player"),
-                player("00-saved", "888", "Saved Player"),
-            ],
-            &[],
-        )
-        .await
-        .unwrap();
+        let nfl = imported(&[
+            player("00-test", "1234", "Test Player"),
+            player("00-saved", "888", "Saved Player"),
+        ])
+        .await;
+        let requests = nfl.upstream.request_count().await;
         player_link::save_links(
             &nfl.store,
             &[
@@ -149,7 +153,7 @@ mod tests {
 
         let admin = TestServer::new(Router::new().nest(
             "/nfl-data-admin",
-            crate::web::router::<()>(Arc::clone(&nfl), AdminConfig { now_override: None }),
+            crate::web::router::<()>(Arc::clone(&nfl)),
         ));
         let before = nfl.snapshot();
 
@@ -200,25 +204,24 @@ mod tests {
             Arc::ptr_eq(&after, &nfl.snapshot()),
             "a zero-update fill publishes nothing"
         );
-        assert!(
-            upstream.received_requests().await.unwrap().is_empty(),
+        assert_eq!(
+            nfl.upstream.request_count().await,
+            requests,
             "the cache is never refreshed"
         );
     }
 
     #[tokio::test]
     async fn fill_missing_espn_ids_retries_failed_publication() {
-        let (nfl, upstream) = mock_nfl(None).await;
-        nfl.seed_for_test(&[player("00-test", "1234", "Test Player")], &[])
-            .await
-            .unwrap();
+        let nfl = imported(&[player("00-test", "1234", "Test Player")]).await;
+        let requests = nfl.upstream.request_count().await;
         player_link::save_links(&nfl.store, &[link(1, "00-test", None)])
             .await
             .unwrap();
 
         let admin = TestServer::new(Router::new().nest(
             "/nfl-data-admin",
-            crate::web::router::<()>(Arc::clone(&nfl), AdminConfig { now_override: None }),
+            crate::web::router::<()>(Arc::clone(&nfl)),
         ));
         let before = nfl.snapshot();
 
@@ -284,8 +287,9 @@ mod tests {
             Arc::ptr_eq(&after_retry, &nfl.snapshot()),
             "once published, a zero-update fill publishes nothing"
         );
-        assert!(
-            upstream.received_requests().await.unwrap().is_empty(),
+        assert_eq!(
+            nfl.upstream.request_count().await,
+            requests,
             "the cache is never refreshed"
         );
     }

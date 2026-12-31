@@ -98,6 +98,7 @@ mod tests {
 
     use crate::salaries;
     use crate::store::player_link::{self, PlayerLink};
+    use crate::test::test_support::TestNfl;
     use crate::{Game, NflData, Player, Season, SeasonWeek, TeamAbbr, Week};
     use nfl_model::NflPlayerId;
 
@@ -108,7 +109,7 @@ mod tests {
         InjuryReport {
             report_date: None,
             entries: vec![InjuryEntry {
-                espn_id: Some(EspnPlayerId("ESPN-MACK".into())),
+                espn_id: Some(EspnPlayerId("4242".into())),
                 name: "Mack Runner".into(),
                 team: None,
                 position: None,
@@ -117,16 +118,16 @@ mod tests {
         }
     }
 
-    async fn fixture() -> NflData {
-        let nfl = NflData::in_memory().await.expect("in-memory handle");
+    async fn fixture() -> TestNfl {
+        let nfl = TestNfl::new(SEASON).await;
         let season_week = SeasonWeek {
             season: SEASON,
             week: Week(WEEK),
         };
-        nfl.seed_for_test(
+        nfl.import(
             &[Player {
                 gsis_id: "00-MACK".into(),
-                espn_id: Some("ESPN-MACK".into()),
+                espn_id: Some("4242".into()),
                 full_name: "Mack Runner".into(),
                 first_name: None,
                 last_name: None,
@@ -144,8 +145,7 @@ mod tests {
                 away_score: None,
             }],
         )
-        .await
-        .expect("seed nflverse");
+        .await;
         let csv = "\
 Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,Injury Indicator,Injury Details,Tier,,,Roster Position
 9001-1,RB,Mack,Mack Runner,Runner,,0,9000,KC@BUF,KC,BUF,,,,,,RB/FLEX
@@ -160,7 +160,7 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
             &[PlayerLink {
                 fd_player_id: 1,
                 gsis_player_id: "00-MACK".into(),
-                espn_player_id: Some("ESPN-MACK".into()),
+                espn_player_id: Some("4242".into()),
             }],
         )
         .await

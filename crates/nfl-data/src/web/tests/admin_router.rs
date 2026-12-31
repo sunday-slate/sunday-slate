@@ -2,15 +2,16 @@ use std::{sync::Arc, time::Duration};
 
 use axum::{Router, http::StatusCode};
 use axum_test::TestServer;
-use nfl_data::{AdminConfig, NflData, NflDataConfig, admin_router};
+use nfl_data::{NflData, NflDataConfig, admin_router};
 use nfl_model::Season;
 use sqlx::Connection;
+use tempfile::TempDir;
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
     matchers::{method, path},
 };
 
-async fn server() -> (TestServer, MockServer) {
+async fn server(dir: &TempDir) -> (TestServer, MockServer) {
     let upstream = MockServer::start().await;
     for tag in [
         "schedules",
@@ -28,30 +29,21 @@ async fn server() -> (TestServer, MockServer) {
             .await;
     }
     let nfl = NflData::connect(NflDataConfig {
-        nflverse_database_url: "sqlite::memory:".into(),
-        fanduel_database_url: "sqlite::memory:".into(),
-        database_url: "sqlite::memory:".into(),
-        season: Season(2025),
         github_api_base: upstream.uri(),
-        refresh_interval: None,
-        tank01: None,
-        espn_api_base: None,
-        now_override: None,
+        ..NflDataConfig::in_dir(dir.path(), Season(2025))
     })
     .await
     .unwrap();
     (
-        TestServer::new(Router::new().nest(
-            "/nfl-data-admin",
-            admin_router::<()>(Arc::new(nfl), AdminConfig { now_override: None }),
-        )),
+        TestServer::new(Router::new().nest("/nfl-data-admin", admin_router::<()>(Arc::new(nfl)))),
         upstream,
     )
 }
 
 #[tokio::test]
 async fn nflverse_idle_full_page_and_htmx_panel() {
-    let (server, _) = server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (server, _) = server(&dir).await;
     let page = server.get("/nfl-data-admin/nflverse").await;
     assert_eq!(page.status_code(), StatusCode::OK);
     assert!(page.text().contains("<!doctype html>"));
@@ -79,31 +71,20 @@ async fn nflverse_idle_full_page_and_htmx_panel() {
 async fn nflverse_setup_errors_are_generic_500_responses() {
     let upstream = MockServer::start().await;
     let cache = tempfile::tempdir().unwrap();
-    let database_url = format!("sqlite://{}/cache.db", cache.path().display());
-    let nfl = NflData::connect(NflDataConfig {
-        nflverse_database_url: database_url.clone(),
-        fanduel_database_url: "sqlite::memory:".into(),
-        database_url: "sqlite::memory:".into(),
-        season: Season(2025),
+    let config = NflDataConfig {
         github_api_base: upstream.uri(),
-        refresh_interval: None,
-        tank01: None,
-        espn_api_base: None,
-        now_override: None,
-    })
-    .await
-    .unwrap();
-    let mut connection = sqlx::SqliteConnection::connect(&database_url)
+        ..NflDataConfig::in_dir(cache.path(), Season(2025))
+    };
+    let nfl = NflData::connect(config.clone()).await.unwrap();
+    let mut connection = sqlx::SqliteConnection::connect(&config.nflverse_database_url)
         .await
         .unwrap();
     sqlx::query("DROP TABLE sync_state")
         .execute(&mut connection)
         .await
         .unwrap();
-    let server = TestServer::new(Router::new().nest(
-        "/nfl-data-admin",
-        admin_router::<()>(Arc::new(nfl), AdminConfig { now_override: None }),
-    ));
+    let server =
+        TestServer::new(Router::new().nest("/nfl-data-admin", admin_router::<()>(Arc::new(nfl))));
     let fill = server
         .post("/nfl-data-admin/nflverse/fill-missing-espn-ids")
         .add_header("HX-Request", "true")
@@ -151,25 +132,19 @@ async fn nflverse_post_and_scheduled_refresh_are_single_flight() {
             .await;
     }
     let interval = Duration::from_millis(60);
+    let dir = tempfile::tempdir().unwrap();
     let nfl = Arc::new(
         NflData::connect(NflDataConfig {
-            nflverse_database_url: "sqlite::memory:".into(),
-            fanduel_database_url: "sqlite::memory:".into(),
-            database_url: "sqlite::memory:".into(),
-            season: Season(2025),
             github_api_base: upstream.uri(),
             refresh_interval: Some(interval),
-            tank01: None,
-            espn_api_base: None,
-            now_override: None,
+            ..NflDataConfig::in_dir(dir.path(), Season(2025))
         })
         .await
         .unwrap(),
     );
-    let server = TestServer::new(Router::new().nest(
-        "/nfl-data-admin",
-        admin_router::<()>(Arc::clone(&nfl), AdminConfig { now_override: None }),
-    ));
+    let server = TestServer::new(
+        Router::new().nest("/nfl-data-admin", admin_router::<()>(Arc::clone(&nfl))),
+    );
     nfl.start_background_tasks();
 
     let started = server.post("/nfl-data-admin/nflverse").await;
@@ -237,7 +212,8 @@ async fn nflverse_post_and_scheduled_refresh_are_single_flight() {
 
 #[tokio::test]
 async fn nflverse_post_renders_page_and_htmx_panel() {
-    let (server, upstream) = server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (server, upstream) = server(&dir).await;
     for htmx in [false, true] {
         let mut request = server.post("/nfl-data-admin/nflverse");
         if htmx {

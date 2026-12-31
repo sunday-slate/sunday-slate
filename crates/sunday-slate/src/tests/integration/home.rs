@@ -1,29 +1,64 @@
 //! `GET /` dispatch and shell-level home behavior, exercised through HTTP.
 
 use axum::http::StatusCode;
+use nfl_data::{Game, Season, SeasonWeek, TeamAbbr, Week};
+use nfl_fakes::LiveWeek;
+use time::macros::datetime;
+use time::{Duration, OffsetDateTime};
 
 use crate::tests::TestApp;
 use crate::tests::factories::{self, TeamOptions};
-use crate::tests::publish_slate;
 use crate::tests::utils::text_of;
+use crate::tests::{publish_live_slate, publish_slate};
 
-fn week(week: u8) -> nfl_data::SeasonWeek {
-    nfl_data::SeasonWeek {
-        season: nfl_data::Season(2026),
-        week: nfl_data::Week(week),
+fn week(week: u8) -> SeasonWeek {
+    SeasonWeek {
+        season: Season(2026),
+        week: Week(week),
     }
 }
 
-fn game(id: &str, week: nfl_data::SeasonWeek, kickoff: time::OffsetDateTime) -> nfl_data::Game {
-    nfl_data::Game {
-        game_id: id.into(),
+fn game(id: &str, week: SeasonWeek, kickoff: OffsetDateTime) -> Game {
+    Game {
         season_week: week,
-        kickoff: Some(kickoff),
-        home_team: nfl_data::TeamAbbr::KC,
-        away_team: nfl_data::TeamAbbr::BUF,
-        home_score: None,
-        away_score: None,
+        ..factories::game_at(id, week.week.0, kickoff)
     }
+}
+
+/// The Saturday and Sunday games of a season's first playoff weekend.
+fn wild_card(season: Season, saturday: OffsetDateTime, sunday: OffsetDateTime) -> [Game; 2] {
+    let week = SeasonWeek {
+        season,
+        week: Week(19),
+    };
+    [
+        game(&format!("{season}_19_BUF_KC"), week, saturday),
+        Game {
+            home_team: TeamAbbr::DET,
+            away_team: TeamAbbr::GB,
+            ..game(&format!("{season}_19_GB_DET"), week, sunday)
+        },
+    ]
+}
+
+/// Week 12's games on Thanksgiving and on the Sunday after it.
+fn holiday_week(season: Season, thanksgiving: OffsetDateTime) -> [Game; 2] {
+    let week = SeasonWeek {
+        season,
+        week: Week(12),
+    };
+    [
+        Game {
+            home_team: TeamAbbr::GB,
+            away_team: TeamAbbr::DET,
+            ..game(&format!("{season}_12_DET_GB"), week, thanksgiving)
+        },
+        game(
+            &format!("{season}_12_BUF_KC"),
+            week,
+            thanksgiving + Duration::days(3),
+        ),
+    ]
 }
 
 #[tokio::test]
@@ -48,7 +83,7 @@ async fn a_contest_less_preseason_lands_on_standings() {
 
 #[tokio::test]
 async fn current_redirects_to_the_latest_populated_week() {
-    let app = TestApp::at(time::macros::datetime!(2026-09-14 12:00 UTC)).await;
+    let app = TestApp::new().await;
     let pool = app.pool.clone();
     let team = factories::team(&pool, TeamOptions::default()).await;
     app.login_as(&team.owner).await;
@@ -61,7 +96,7 @@ async fn current_redirects_to_the_latest_populated_week() {
         &[game(
             "2026_01_BUF_KC",
             week1,
-            time::macros::datetime!(2026-09-13 17:00 UTC),
+            datetime!(2026-09-13 17:00 UTC),
         )],
         &[],
     )
@@ -72,7 +107,7 @@ async fn current_redirects_to_the_latest_populated_week() {
         &[game(
             "2026_02_BUF_KC",
             week2,
-            time::macros::datetime!(2026-09-20 17:00 UTC),
+            datetime!(2099-09-20 17:00 UTC),
         )],
         &[],
     )
@@ -107,48 +142,14 @@ async fn current_redirects_to_the_latest_populated_week() {
     );
 }
 
-/// A two-day postseason slate is live, locked, and range-formatted; at the
-/// next Eastern midnight the owner's open row disappears and the finished
-/// contest awaits official stats instead of inventing zeros.
 #[tokio::test]
-async fn multiday_slate_status_drives_catalog_details_and_open_rows() {
-    let sunday = time::macros::datetime!(2027-01-10 20:00 UTC);
-    let app = TestApp::live_at(sunday).await;
-    let pool = app.pool.clone();
-    let team = factories::team(&pool, TeamOptions::default()).await;
+async fn a_two_day_contest_in_progress_is_live_and_locked() {
+    let app = TestApp::new().await;
+    let team = factories::team(&app.pool, TeamOptions::default()).await;
     app.login_as(&team.owner).await;
-
-    let wild_card = nfl_data::SeasonWeek {
-        season: nfl_data::Season(2026),
-        week: nfl_data::Week(19),
-    };
-    let games = [
-        nfl_data::Game {
-            game_id: "2026_19_BUF_KC".into(),
-            season_week: wild_card,
-            kickoff: Some(time::macros::datetime!(2027-01-09 21:00 UTC)),
-            home_team: nfl_data::TeamAbbr::KC,
-            away_team: nfl_data::TeamAbbr::BUF,
-            home_score: None,
-            away_score: None,
-        },
-        nfl_data::Game {
-            game_id: "2026_19_GB_DET".into(),
-            season_week: wild_card,
-            kickoff: Some(time::macros::datetime!(2027-01-10 18:00 UTC)),
-            home_team: nfl_data::TeamAbbr::DET,
-            away_team: nfl_data::TeamAbbr::GB,
-            home_score: None,
-            away_score: None,
-        },
-    ];
-    let slate = publish_slate(&app, wild_card, &games, &[]).await;
-    assert_eq!(
-        slate,
-        nfl_data::slates::SlateId(i64::from(wild_card.encode()) * 10 + 1),
-        "the published main-kind slate"
-    );
-    let entry_id = factories::full_entry(&pool, slate, team.team.id, "00-A").await;
+    let live = LiveWeek::new(app.nfl.season());
+    let slate = publish_live_slate(&app, &live, &[]).await;
+    let entry_id = factories::full_entry(&app.pool, slate, team.team.id, "00-A").await;
 
     let persisted = app
         .nfl
@@ -156,14 +157,14 @@ async fn multiday_slate_status_drives_catalog_details_and_open_rows() {
         .slate(&slate)
         .expect("the published slate")
         .clone();
-    assert!(persisted.multiday, "Saturday and Sunday span two days");
-    assert!(persisted.live(sunday));
-    assert!(persisted.locked(sunday));
+    let now = OffsetDateTime::now_utc();
+    assert!(persisted.multiday, "the games span two days");
+    assert!(persisted.live(now));
+    assert!(persisted.locked(now));
 
     let list = app.get("/contests").await;
     list.assert_status_ok();
     let body = list.text();
-    assert!(body.contains("Jan 9–10"), "the two-day range: {body}");
     assert!(body.contains(&format!("/contests/{}", slate.0)), "{body}");
 
     let team_page = app.get(&format!("/teams/{}", team.team.id)).await;
@@ -191,13 +192,25 @@ async fn multiday_slate_status_drives_catalog_details_and_open_rows() {
         !body.contains("Still to enter"),
         "no waiting section: {body}"
     );
+}
 
-    let monday = app
-        .restart_at(time::macros::datetime!(2027-01-11 05:00 UTC))
-        .await;
-    monday.login_as(&team.owner).await;
+/// Once its two days are over the owner's open row disappears, and the finished
+/// contest awaits official stats instead of inventing zeros.
+#[tokio::test]
+async fn a_finished_two_day_contest_awaits_official_stats() {
+    let season = Season(2025);
+    let app = TestApp::in_season(season).await;
+    let team = factories::team(&app.pool, TeamOptions::default()).await;
+    app.login_as(&team.owner).await;
+    let games = wild_card(
+        season,
+        datetime!(2026-01-10 21:00 UTC),
+        datetime!(2026-01-11 18:00 UTC),
+    );
+    let slate = publish_slate(&app, games[0].season_week, &games, &[]).await;
+    factories::full_entry(&app.pool, slate, team.team.id, "00-A").await;
 
-    let team_page = monday.get(&format!("/teams/{}", team.team.id)).await;
+    let team_page = app.get(&format!("/teams/{}", team.team.id)).await;
     team_page.assert_status_ok();
     let body = team_page.text();
     assert!(
@@ -209,10 +222,10 @@ async fn multiday_slate_status_drives_catalog_details_and_open_rows() {
         "no live or actionable row remains: {body}"
     );
 
-    let list = monday.get("/contests").await;
+    let list = app.get("/contests").await;
     list.assert_status_ok();
     let body = list.text();
-    assert!(body.contains("Jan 9–10"), "{body}");
+    assert!(body.contains("Jan 10–11"), "the two-day range: {body}");
     assert!(
         body.contains("Final · awaiting official stats"),
         "finished without official stats, not zero-scored: {body}"
@@ -220,26 +233,15 @@ async fn multiday_slate_status_drives_catalog_details_and_open_rows() {
 }
 
 /// An upcoming slate's stored UTC kickoff renders as its Eastern wall clock in
-/// both the details header and the owner's open-row countdown.
+/// both the details header and the owner's open row.
 #[tokio::test]
 async fn upcoming_utc_kickoff_renders_eastern_header_and_countdown() {
-    let app = TestApp::at(time::macros::datetime!(2026-09-10 12:00 UTC)).await;
-    let pool = app.pool.clone();
-    let team = factories::team(&pool, TeamOptions::default()).await;
+    let app = TestApp::new().await;
+    let team = factories::team(&app.pool, TeamOptions::default()).await;
     app.login_as(&team.owner).await;
-
     let week1 = week(1);
-    let slate = publish_slate(
-        &app,
-        week1,
-        &[game(
-            "2026_01_BUF_KC",
-            week1,
-            time::macros::datetime!(2026-09-13 17:00 UTC),
-        )],
-        &[],
-    )
-    .await;
+    let kickoff = datetime!(2099-09-13 17:00 UTC);
+    let slate = publish_slate(&app, week1, &[game("2026_01_BUF_KC", week1, kickoff)], &[]).await;
 
     let details = app.get(&format!("/contests/{}", slate.0)).await;
     details.assert_status_ok();
@@ -248,43 +250,25 @@ async fn upcoming_utc_kickoff_renders_eastern_header_and_countdown() {
         body.contains("Kicks off Sun, Sep 13 · 1:00 PM ET"),
         "the header is Eastern, not 5:00 PM UTC: {body}"
     );
-    assert!(
-        body.contains("Entries lock at kickoff — in 3 days"),
-        "{body}"
-    );
+    assert!(body.contains("Entries lock at kickoff — in "), "{body}");
 
     let team_page = app.get(&format!("/teams/{}", team.team.id)).await;
     team_page.assert_status_ok();
     let body = team_page.text();
     assert!(
-        body.contains("Kicks off Sun, Sep 13 · 1:00 PM ET — locks in 3 days"),
-        "the open-row countdown is Eastern: {body}"
+        body.contains("Kicks off Sun, Sep 13 · 1:00 PM ET — locks in "),
+        "the open row is Eastern: {body}"
     );
 }
 
 #[tokio::test]
-async fn catalog_keeps_started_slates_and_shows_the_current_week() {
-    let app = TestApp::live_at(time::macros::datetime!(2026-11-26 16:00 UTC)).await;
-    let pool = app.pool.clone();
-    let team = factories::team(&pool, TeamOptions::default()).await;
+async fn catalog_shows_only_the_current_upcoming_week() {
+    let season = Season(2099);
+    let app = TestApp::in_season(season).await;
+    let team = factories::team(&app.pool, TeamOptions::default()).await;
     app.login_as(&team.owner).await;
-
-    let holiday_week = week(12);
-    let thanksgiving = nfl_data::Game {
-        game_id: "2026_12_DET_GB".into(),
-        season_week: holiday_week,
-        kickoff: Some(time::macros::datetime!(2026-11-26 17:00 UTC)),
-        home_team: nfl_data::TeamAbbr::GB,
-        away_team: nfl_data::TeamAbbr::DET,
-        home_score: None,
-        away_score: None,
-    };
-    let sunday = game(
-        "2026_12_BUF_KC",
-        holiday_week,
-        time::macros::datetime!(2026-11-29 17:00 UTC),
-    );
-    publish_slate(&app, holiday_week, &[thanksgiving, sunday], &[]).await;
+    let week12 = holiday_week(season, datetime!(2099-11-26 18:00 UTC));
+    publish_slate(&app, week12[0].season_week, &week12, &[]).await;
 
     let list = app.get("/contests").await;
     list.assert_status_ok();
@@ -296,40 +280,43 @@ async fn catalog_keeps_started_slates_and_shows_the_current_week() {
         );
     }
 
-    let wild_card = nfl_data::SeasonWeek {
-        season: nfl_data::Season(2026),
-        week: nfl_data::Week(19),
-    };
-    let saturday = nfl_data::Game {
-        game_id: "2026_19_BUF_KC".into(),
-        season_week: wild_card,
-        kickoff: Some(time::macros::datetime!(2027-01-09 21:00 UTC)),
-        home_team: nfl_data::TeamAbbr::KC,
-        away_team: nfl_data::TeamAbbr::BUF,
-        home_score: None,
-        away_score: None,
-    };
-    publish_slate(&app, wild_card, &[saturday], &[]).await;
+    let playoffs = wild_card(
+        season,
+        datetime!(2100-01-09 21:00 UTC),
+        datetime!(2100-01-10 18:00 UTC),
+    );
+    publish_slate(&app, playoffs[0].season_week, &playoffs, &[]).await;
 
     let list = app.get("/contests").await;
     list.assert_status_ok();
     let body = list.text();
     assert!(body.contains("Wild Card"), "the new current week is listed");
-    let after_wild_card = time::macros::datetime!(2027-01-20 12:00 UTC);
     for name in ["Week 12", "Thanksgiving"] {
         assert!(!body.contains(name), "{name} is still upcoming: {body}");
-        // Checked before the restart below, which reads the slates from disk again.
         assert!(
-            app.nfl
-                .snapshot()
-                .slates()
-                .any(|slate| slate.name == name && !slate.upcoming(after_wild_card)),
-            "the running app keeps {name} and its kickoff"
+            app.nfl.snapshot().slates().any(
+                |slate| slate.name == name && !slate.upcoming(datetime!(2100-01-20 12:00 UTC))
+            ),
+            "the app keeps {name} and its kickoff"
         );
     }
+}
 
-    let app = app.restart_at(after_wild_card).await;
+#[tokio::test]
+async fn catalog_keeps_started_contests() {
+    let season = Season(2025);
+    let app = TestApp::in_season(season).await;
+    let team = factories::team(&app.pool, TeamOptions::default()).await;
     app.login_as(&team.owner).await;
+    let week12 = holiday_week(season, datetime!(2025-11-27 18:00 UTC));
+    publish_slate(&app, week12[0].season_week, &week12, &[]).await;
+    let playoffs = wild_card(
+        season,
+        datetime!(2026-01-10 21:00 UTC),
+        datetime!(2026-01-11 18:00 UTC),
+    );
+    publish_slate(&app, playoffs[0].season_week, &playoffs, &[]).await;
+
     let list = app.get("/contests").await;
     list.assert_status_ok();
     let body = list.text();

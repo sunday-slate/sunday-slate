@@ -1,13 +1,92 @@
 use std::collections::BTreeMap;
+use std::ops::Deref;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use nfl_fakes::FakeNflverse;
+use tempfile::TempDir;
 use wiremock::{
     Mock, MockServer, Request, ResponseTemplate,
     matchers::{method, path, path_regex},
 };
 
-use crate::{NflData, NflDataConfig};
+use crate::store::Store;
+use crate::{
+    Game, NflData, NflDataConfig, Player, PlayerWeekStats, Season, TeamWeekStats, WeeklyRosterEntry,
+};
+
+/// `NflData` with databases of its own, which imports its data from a fake nflverse.
+pub(crate) struct TestNfl {
+    data: Arc<NflData>,
+    pub(crate) upstream: FakeNflverse,
+    /// Opens the same databases again.
+    pub(crate) config: NflDataConfig,
+    _dir: TempDir,
+}
+
+impl Deref for TestNfl {
+    type Target = Arc<NflData>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.data
+    }
+}
+
+impl TestNfl {
+    pub(crate) async fn new(season: Season) -> Self {
+        Self::new_with(season, |_| ()).await
+    }
+
+    pub(crate) async fn new_with(
+        season: Season,
+        configure: impl FnOnce(&mut NflDataConfig),
+    ) -> Self {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let upstream = FakeNflverse::start(season).await;
+        let mut config = NflDataConfig {
+            github_api_base: upstream.uri(),
+            ..NflDataConfig::in_dir(dir.path(), season)
+        };
+        configure(&mut config);
+        Self {
+            data: Arc::new(NflData::connect(config.clone()).await.expect("connect")),
+            upstream,
+            config,
+            _dir: dir,
+        }
+    }
+
+    /// Import players and games, which replace earlier ones with the same id. nflverse
+    /// always has a game, so the first import needs one.
+    pub(crate) async fn import(&self, players: &[Player], games: &[Game]) {
+        self.upstream.publish(players, games);
+        self.sync().await;
+    }
+
+    /// Import the season's stats, which replace the earlier ones.
+    pub(crate) async fn import_stats(&self, players: &[PlayerWeekStats], teams: &[TeamWeekStats]) {
+        self.upstream.publish_stats(players, teams);
+        self.sync().await;
+    }
+
+    /// Import the season's weekly rosters, which replace the earlier ones.
+    pub(crate) async fn import_rosters(&self, entries: &[WeeklyRosterEntry]) {
+        self.upstream.publish_rosters(entries);
+        self.sync().await;
+    }
+
+    async fn sync(&self) {
+        let report = self.data.nflverse.sync().await.expect("sync");
+        assert!(report.all_ok(), "{report:?}");
+    }
+}
+
+/// An empty store in a file, which lasts as long as the directory.
+pub(crate) async fn temp_store() -> (Store, TempDir) {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let url = format!("sqlite://{}", dir.path().join("nfl-data.db").display());
+    (Store::open(&url).await.expect("open the store"), dir)
+}
 
 /// Poll until `pred` holds, panicking with `what` after five seconds.
 pub(crate) async fn poll_until(what: &'static str, mut pred: impl AsyncFnMut() -> bool) {
@@ -27,18 +106,15 @@ pub(crate) async fn execute(nfl: &NflData, sql: &'static str) {
         .unwrap();
 }
 
-pub(crate) async fn mock_nfl(refresh_interval: Option<Duration>) -> (Arc<NflData>, MockServer) {
+pub(crate) async fn mock_nfl(refresh_interval: Option<Duration>) -> (TestNfl, MockServer) {
     mock_nfl_setup(refresh_interval, false, Duration::ZERO).await
 }
 
-pub(crate) async fn mock_nfl_with_schedule(
-    refresh_interval: Option<Duration>,
-    schedule_succeeds: bool,
-) -> (Arc<NflData>, MockServer) {
-    mock_nfl_setup(refresh_interval, schedule_succeeds, Duration::ZERO).await
+pub(crate) async fn mock_nfl_with_schedule(schedule_succeeds: bool) -> (TestNfl, MockServer) {
+    mock_nfl_setup(None, schedule_succeeds, Duration::ZERO).await
 }
 
-pub(crate) async fn mock_nfl_delayed(delay: Duration) -> (Arc<NflData>, MockServer) {
+pub(crate) async fn mock_nfl_delayed(delay: Duration) -> (TestNfl, MockServer) {
     mock_nfl_setup(None, false, delay).await
 }
 
@@ -180,7 +256,7 @@ async fn mock_nfl_setup(
     refresh_interval: Option<Duration>,
     schedule_succeeds: bool,
     delay: Duration,
-) -> (Arc<NflData>, MockServer) {
+) -> (TestNfl, MockServer) {
     let server = MockServer::start().await;
     for tag in [
         "schedules",
@@ -214,16 +290,10 @@ async fn mock_nfl_setup(
             .mount(&server)
             .await;
     }
-    let nfl = NflData::connect(NflDataConfig {
-        nflverse_database_url: "sqlite::memory:".into(),
-        fanduel_database_url: "sqlite::memory:".into(),
-        database_url: "sqlite::memory:".into(),
-        season: crate::Season(2025),
-        github_api_base: server.uri(),
-        refresh_interval,
-        ..Default::default()
+    let nfl = TestNfl::new_with(Season(2025), |config| {
+        config.github_api_base = server.uri();
+        config.refresh_interval = refresh_interval;
     })
-    .await
-    .unwrap();
-    (Arc::new(nfl), server)
+    .await;
+    (nfl, server)
 }

@@ -241,8 +241,7 @@ mod tests {
         use utils::background::RunnerState;
 
         for succeeds in [false, true] {
-            let (nfl, _server) =
-                crate::test::test_support::mock_nfl_with_schedule(None, succeeds).await;
+            let (nfl, _server) = crate::test::test_support::mock_nfl_with_schedule(succeeds).await;
             assert!(nfl.nflverse.request_refresh().await.unwrap());
             let mut completed = false;
             for _ in 0..200 {

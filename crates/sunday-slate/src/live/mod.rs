@@ -212,8 +212,12 @@ pub fn sum_picks<'a>(picks: impl IntoIterator<Item = &'a PickScore>) -> LineupSc
 }
 
 /// Whether a page for `contest` should open a live score stream.
-pub(crate) fn stream_eligible(state: &AppState, snapshot: &Snapshot, contest: SlateId) -> bool {
-    let now = state.now();
+pub(crate) fn stream_eligible(
+    state: &AppState,
+    snapshot: &Snapshot,
+    contest: SlateId,
+    now: OffsetDateTime,
+) -> bool {
     state.nfl.live_enabled()
         && snapshot.score_status(&contest, now) != ScoreStatus::Official
         && snapshot

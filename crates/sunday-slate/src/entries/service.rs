@@ -1010,7 +1010,12 @@ pub fn compute_ownership<'a>(lineups: impl IntoIterator<Item = &'a Lineup>) -> O
             .collect(),
     }
 }
-pub async fn page(state: &AppState, viewer: &User, id: EntryId) -> Result<EntryView, AppError> {
+pub async fn page(
+    state: &AppState,
+    viewer: &User,
+    id: EntryId,
+    now: OffsetDateTime,
+) -> Result<EntryView, AppError> {
     let reader = state.db.reader();
     let entry = store::by_id(reader, id).await?.ok_or(AppError::NotFound)?;
     fantasy_teams::team_for_user(reader, entry.league_id, viewer.id)
@@ -1022,7 +1027,6 @@ pub async fn page(state: &AppState, viewer: &User, id: EntryId) -> Result<EntryV
         .slate(&entry.slate_id)
         .ok_or(AppError::NotFound)?;
     let contest_name = slate.name.clone();
-    let now = state.now();
 
     let is_owner = entry.team.user_id == viewer.id;
     let kicked_off = slate.locked(now);
@@ -1055,7 +1059,7 @@ pub async fn page(state: &AppState, viewer: &User, id: EntryId) -> Result<EntryV
     let (picks, rank, score) = if kicked_off {
         let ids = entry.lineup.player_ids().map(Clone::clone);
         let scores = snapshot_ref.slate_scores(&entry.slate_id, now);
-        let stream_eligible = live::stream_eligible(state, &snapshot_ref, entry.slate_id);
+        let stream_eligible = live::stream_eligible(state, &snapshot_ref, entry.slate_id, now);
         let names = state.nfl.identify(&ids).await?;
         let values: Vec<PlayerOrDefenseId> = entry
             .lineup

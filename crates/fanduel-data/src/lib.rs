@@ -64,15 +64,6 @@ impl FanduelData {
         })
     }
 
-    /// Create an empty in-memory database and apply all migrations.
-    ///
-    /// This constructor is primarily intended for tests.
-    pub async fn in_memory() -> Result<Self, FanduelDataError> {
-        Ok(Self {
-            store: Store::in_memory().await?,
-        })
-    }
-
     /// Parse a FanDuel salary CSV into typed records without saving them.
     ///
     /// The season week must be provided because the CSV does not identify the NFL week it

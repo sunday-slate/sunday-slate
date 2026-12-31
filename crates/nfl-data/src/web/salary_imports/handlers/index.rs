@@ -8,6 +8,7 @@ use askama::Template;
 use axum::extract::State;
 use axum::response::Html;
 use nfl_model::SeasonWeek;
+use time::OffsetDateTime;
 
 #[derive(Template)]
 #[template(
@@ -68,10 +69,9 @@ async fn salary_week_summaries(
 async fn current_week(state: &AdminState) -> Result<SeasonWeek, SalaryAdminError> {
     let season = state.nfl.season();
     let games = crate::nflverse::games(&state.nfl.nflverse, season).await?;
-    let now = state
-        .config
-        .now_override
-        .unwrap_or_else(time::OffsetDateTime::now_utc);
-
-    Ok(default_season_week(&games, season, now))
+    Ok(default_season_week(
+        &games,
+        season,
+        OffsetDateTime::now_utc(),
+    ))
 }

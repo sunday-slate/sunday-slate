@@ -1,4 +1,4 @@
-use crate::{NflDataConfig, test::test_support::mock_nfl_with_schedule};
+use crate::test::test_support::{TestNfl, mock_nfl_with_schedule};
 use nflverse_data::Dataset;
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -7,7 +7,7 @@ use wiremock::{
 
 #[tokio::test]
 async fn a_sync_changes_the_stored_freshness() {
-    let (nfl, _server) = mock_nfl_with_schedule(None, true).await;
+    let (nfl, _server) = mock_nfl_with_schedule(true).await;
     let before = nfl.nflverse.freshness().await.unwrap();
     assert!(
         nfl.nflverse
@@ -57,19 +57,10 @@ async fn internal_sync_keeps_upstream_configuration_and_partial_failure_coverage
         ))
         .mount(&server)
         .await;
-    let nfl = crate::NflData::connect(NflDataConfig {
-        nflverse_database_url: "sqlite::memory:".into(),
-        fanduel_database_url: "sqlite::memory:".into(),
-        database_url: "sqlite::memory:".into(),
-        season: nfl_model::Season(2025),
-        github_api_base: server.uri(),
-        refresh_interval: None,
-        tank01: None,
-        espn_api_base: None,
-        now_override: None,
+    let nfl = TestNfl::new_with(crate::Season(2025), |config| {
+        config.github_api_base = server.uri();
     })
-    .await
-    .unwrap();
+    .await;
     let report = nfl.nflverse.sync().await.unwrap();
     assert!(!report.all_ok());
     assert!(matches!(

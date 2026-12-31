@@ -44,6 +44,7 @@ urlencoding = "2"
 [dev-dependencies]
 serde_json = { workspace = true }
 axum-test = { workspace = true }
+nfl-fakes = { path = "../nfl-fakes" }
 tempfile = { workspace = true }
 wiremock = { workspace = true }
 sqlx = { workspace = true }

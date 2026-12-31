@@ -253,11 +253,7 @@ pub(crate) async fn save_link(store: &Store, link: &PlayerLink) -> Result<Player
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::Store;
-
-    async fn store() -> Store {
-        Store::in_memory().await.expect("in-memory store")
-    }
+    use crate::test::test_support::temp_store;
 
     fn link(fd_player_id: u32, gsis_player_id: &str, espn_player_id: Option<&str>) -> PlayerLink {
         PlayerLink {
@@ -269,7 +265,7 @@ mod tests {
 
     #[tokio::test]
     async fn links_round_trip_through_the_store() {
-        let store = store().await;
+        let (store, _dir) = temp_store().await;
         assert!(links(store.reader()).await.unwrap().is_empty());
 
         save_links(
@@ -297,7 +293,7 @@ mod tests {
 
     #[tokio::test]
     async fn espn_links_round_trip_and_missing_ids_coexist() {
-        let store = store().await;
+        let (store, _dir) = temp_store().await;
         save_links(
             &store,
             &[
@@ -327,7 +323,7 @@ mod tests {
 
     #[tokio::test]
     async fn links_for_fd_ids_only_returns_the_requested_links() {
-        let store = store().await;
+        let (store, _dir) = temp_store().await;
         save_links(
             &store,
             &[
@@ -361,7 +357,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_repeated_gsis_save_keeps_the_original_espn_id() {
-        let store = store().await;
+        let (store, _dir) = temp_store().await;
         save_links(&store, &[link(166092, "00-0036355", Some("4362628"))])
             .await
             .unwrap();
@@ -382,7 +378,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_conflicting_fd_id_does_not_move_an_existing_gsis_link() {
-        let store = store().await;
+        let (store, _dir) = temp_store().await;
         save_links(&store, &[link(111, "00-x", None)])
             .await
             .unwrap();
@@ -397,7 +393,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_conflicting_espn_id_rolls_back_the_batch() {
-        let store = store().await;
+        let (store, _dir) = temp_store().await;
         let error = save_links(
             &store,
             &[
@@ -419,7 +415,7 @@ mod tests {
 
     #[tokio::test]
     async fn espn_fill_skips_stale_and_conflicting_claims() {
-        let store = store().await;
+        let (store, _dir) = temp_store().await;
         save_links(
             &store,
             &[
@@ -460,7 +456,7 @@ mod tests {
 
     #[tokio::test]
     async fn empty_save_writes_nothing() {
-        let store = store().await;
+        let (store, _dir) = temp_store().await;
         save_links(&store, &[]).await.unwrap();
         assert!(links(store.reader()).await.unwrap().is_empty());
     }

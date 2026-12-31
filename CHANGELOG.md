@@ -16,6 +16,8 @@ What changed in each release of Sunday Slate, newest first.
 
 - The dev feed. The server does not start while `SUNDAY_SLATE_LIVE_DEV_FEED` or
   `SUNDAY_SLATE_LIVE_DEV_FEED_TICK_MS` is set.
+- `SUNDAY_SLATE_NOW`, which fixed the server's clock. The server does not start
+  while it is set.
 
 ### Fixed
 

@@ -5,7 +5,7 @@ use nfl_model::NflPlayerId;
 
 use super::salary_fixture::{
     AdminFixture, DASHBOARD_CSV, REPRESENTATIVE_CSV, admin_slate_id, admin_state,
-    admin_state_with_fanduel, salary_upload_form, seed_representative_slate, upload_form,
+    import_representative_slate, salary_upload_form, upload_form,
 };
 use crate::NflData;
 use crate::store::player_link;
@@ -69,7 +69,7 @@ fn regular_week_2025(week: u8) -> crate::SeasonWeek {
 #[tokio::test]
 async fn import_rejects_unscheduled_matchup_without_poisoning_corrected_upload() {
     let state = admin_state().await;
-    seed_representative_slate(&state.nfl).await;
+    import_representative_slate(&state.nfl).await;
     let week1 = regular_week_2025(1);
 
     let incorrect_csv = REPRESENTATIVE_CSV.replacen("BUF@NYJ,BUF,NYJ", "BUF@MIA,BUF,MIA", 1);
@@ -151,7 +151,7 @@ async fn import_rejects_unscheduled_matchup_without_poisoning_corrected_upload()
 #[tokio::test]
 async fn link_applies_globally_without_reimport_and_price_updates_flow_through() {
     let state = admin_state().await;
-    seed_representative_slate(&state.nfl).await;
+    import_representative_slate(&state.nfl).await;
     let week2 = regular_week_2025(2);
 
     let week2_csv = REPRESENTATIVE_CSV.replacen("BUF@NYJ,BUF,NYJ", "BUF@MIA,BUF,MIA", 1);
@@ -215,8 +215,11 @@ async fn link_applies_globally_without_reimport_and_price_updates_flow_through()
 #[tokio::test]
 async fn an_import_dropped_right_after_the_save_still_links_and_publishes() {
     let state = admin_state().await;
-    // Holding the only connection stops the import between its save and its links.
-    let held = state.nfl.store.reader().acquire().await.unwrap();
+    // Holding the write lock stops the import between its save and its links.
+    let store = sqlx::SqlitePool::connect(&state.nfl.config.database_url)
+        .await
+        .unwrap();
+    let held = store.begin_with("BEGIN IMMEDIATE").await.unwrap();
     let request = state.server.post(UPLOAD).multipart(upload_form());
     drop_once_saved(request.into_future(), async || {
         !state
@@ -228,7 +231,7 @@ async fn an_import_dropped_right_after_the_save_still_links_and_publishes() {
             .is_empty()
     })
     .await;
-    drop(held);
+    held.rollback().await.unwrap();
 
     poll_until("the import is published", async || {
         shows(&state.nfl, "00-1")
@@ -300,10 +303,10 @@ async fn a_stored_game_that_left_the_schedule_does_not_disturb_linking() {
 
 #[tokio::test]
 async fn a_failed_save_stores_nothing_and_is_a_server_error() {
-    let dir = tempfile::tempdir().unwrap();
-    let fanduel_url = format!("sqlite://{}", dir.path().join("fanduel.db").display());
-    let state = admin_state_with_fanduel(&fanduel_url).await;
-    let fanduel = sqlx::SqlitePool::connect(&fanduel_url).await.unwrap();
+    let state = admin_state().await;
+    let fanduel = sqlx::SqlitePool::connect(&state.nfl.config.fanduel_database_url)
+        .await
+        .unwrap();
     sqlx::query(
         "CREATE TRIGGER refuse_defenses BEFORE INSERT ON salaries WHEN NEW.position = 'DST'
          BEGIN SELECT RAISE(ABORT, 'refused'); END",

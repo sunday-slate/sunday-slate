@@ -124,7 +124,6 @@ mod tests {
         let overview = crate::web::salary_imports::salary_week_overview(
             &crate::web::AdminState {
                 nfl: std::sync::Arc::clone(&state.nfl),
-                config: crate::web::AdminConfig { now_override: None },
             },
             crate::SeasonWeek {
                 season: crate::Season(2025),

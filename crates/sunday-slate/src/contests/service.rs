@@ -29,9 +29,11 @@ pub struct OfficialResults {
     pub slates: HashSet<SlateId>,
 }
 
-pub async fn official_contest_weeks(state: &AppState) -> Result<OfficialResults, AppError> {
+pub async fn official_contest_weeks(
+    state: &AppState,
+    now: OffsetDateTime,
+) -> Result<OfficialResults, AppError> {
     let snapshot = state.nfl.snapshot();
-    let now = state.now();
     let slates = snapshot
         .slates()
         .filter(|slate| snapshot.score_status(&slate.id, now) == ScoreStatus::Official)
@@ -300,19 +302,25 @@ mod contest_list_tests {
 
     #[test]
     fn a_contest_stays_live_until_its_last_gameday_is_over() {
-        // A Sunday-to-Monday slate is still live late Monday Eastern.
-        let rows = contest_list(
-            &[contest(
-                1,
-                "Week 2",
-                Some(datetime!(2025-09-14 17:00 UTC)),
-                true,
-            )],
-            &[team("Alpha", &[1], &[(1, 13.0)])],
-            datetime!(2025-09-16 02:00 UTC),
-        );
-        assert!(rows[0].is_live());
-        assert_eq!(rows[0].dates, "Sep 14–15");
+        // A Sunday-to-Monday slate is live through late Monday Eastern.
+        let list_at = |now| {
+            contest_list(
+                &[contest(
+                    1,
+                    "Week 2",
+                    Some(datetime!(2025-09-14 17:00 UTC)),
+                    true,
+                )],
+                &[team("Alpha", &[1], &[(1, 13.0)])],
+                now,
+            )
+        };
+        let monday = list_at(datetime!(2025-09-16 03:59:59 UTC));
+        assert!(monday[0].is_live());
+        assert_eq!(monday[0].dates, "Sep 14–15");
+        let tuesday = list_at(datetime!(2025-09-16 04:00 UTC));
+        assert!(tuesday[0].is_finished());
+        assert_eq!(tuesday[0].dates, "Sep 14–15");
     }
 
     #[test]
@@ -785,6 +793,17 @@ pub struct Upcoming {
     pub countdown: String,
 }
 
+impl Upcoming {
+    /// `None` once `contest` has kicked off, and while its kickoff is unknown.
+    fn new(contest: &Slate, now: OffsetDateTime) -> Option<Self> {
+        let kickoff = contest.kickoff.filter(|_| contest.upcoming(now))?;
+        Some(Self {
+            kickoff: format!("{} ET", format_kickoff(nfl_data::to_eastern(kickoff))),
+            countdown: time_until(now, kickoff),
+        })
+    }
+}
+
 /// How far away `to` is, at the coarsest sensible unit: minutes under an hour,
 /// hours under 36 hours, calendar days thereafter. Calendar-day counts use
 /// Eastern dates. Kickoff is a deadline, so once it arrives the answer stops
@@ -875,22 +894,21 @@ pub async fn details_for_league(
     league_id: i64,
     viewer: Option<FantasyTeamId>,
     id: SlateId,
+    now: OffsetDateTime,
 ) -> Result<Option<ContestDetails>, AppError> {
     let snapshot = state.nfl.snapshot();
     let Some(slate) = snapshot.slate(&id) else {
         return Ok(None);
     };
     let name = slate.name.clone();
-    let now = state.now_eastern();
     let games = snapshot.games_for_slate(&id);
 
     let entries = entries_store::by_contest(state.db.reader(), id, league_id).await?;
 
     let upcoming = slate.upcoming(now);
-    let first = slate.kickoff.map(nfl_data::to_eastern);
 
     let scores = snapshot.slate_scores(&id, now);
-    let stream_eligible = live::stream_eligible(state, &snapshot, id);
+    let stream_eligible = live::stream_eligible(state, &snapshot, id, now);
     let my_entry = viewer.and_then(|team| {
         entries
             .iter()
@@ -914,14 +932,6 @@ pub async fn details_for_league(
         Vec::new()
     };
 
-    let header = match (upcoming, first) {
-        (true, Some(first)) => Some(Upcoming {
-            kickoff: format!("{} ET", format_kickoff(first)),
-            countdown: time_until(now, first),
-        }),
-        _ => None,
-    };
-
     let events_url =
         stream_eligible.then(|| format!("/contests/{}/events?league_id={league_id}", id.0));
     let coverage: Vec<Coverage> = rows.iter().map(|row| row.coverage).collect();
@@ -936,7 +946,7 @@ pub async fn details_for_league(
         },
         rows,
         waiting,
-        upcoming: header,
+        upcoming: Upcoming::new(slate, now),
         my_entry,
         score,
     }))
@@ -1208,14 +1218,50 @@ mod tests {
         assert_eq!(rows[2].kickoff, None);
     }
 
+    const KICKOFF: OffsetDateTime = datetime!(2026 - 09 - 13 17:00 UTC);
+
+    #[test]
+    fn upcoming_header_shows_the_eastern_kickoff_and_counts_down_to_it() {
+        let contest = Slate {
+            id: SlateId(20260011),
+            season_week: SeasonWeek {
+                season: Season(2026),
+                week: Week(1),
+            },
+            name: "Week 1".into(),
+            kickoff: Some(KICKOFF),
+            multiday: false,
+        };
+        let header = Upcoming::new(&contest, datetime!(2026-09-10 12:00 UTC)).expect("upcoming");
+        assert_eq!(header.kickoff, "Sun, Sep 13 · 1:00 PM ET");
+        assert_eq!(header.countdown, "in 3 days");
+        assert!(
+            Upcoming::new(&contest, KICKOFF).is_none(),
+            "gone at kickoff"
+        );
+    }
+
+    async fn publish_week1(app: &TestApp) -> SlateId {
+        let week = SeasonWeek {
+            season: Season(2026),
+            week: Week(1),
+        };
+        let game = Game {
+            season_week: week,
+            ..game("2026_01_BUF_KC", "BUF", "KC", Some(KICKOFF))
+        };
+        test_support::publish_slate(app, week, &[game], &[]).await
+    }
+
     #[tokio::test]
     async fn details_none_for_unknown_contest() {
         let app = TestApp::new().await;
         let pool = app.pool.clone();
         let fixture = factories::team(&pool, TeamOptions::default()).await;
-        let details = details_for_league(&app.state(), fixture.league.id, None, SlateId(999))
-            .await
-            .expect("assemble");
+        let details =
+            details_for_league(&app.state(), fixture.league.id, None, SlateId(999), KICKOFF)
+                .await
+                .expect("assemble");
         assert!(details.is_none());
     }
 
@@ -1225,26 +1271,34 @@ mod tests {
         let pool = app.pool.clone();
         let mine = factories::team(&pool, TeamOptions::default()).await;
         let other = factories::team(&pool, TeamOptions::default()).await;
-        let week = SeasonWeek {
-            season: Season(2026),
-            week: Week(1),
-        };
-        let game = Game {
-            game_id: "2026_01_BUF_KC".into(),
-            season_week: week,
-            kickoff: Some(datetime!(2026 - 09 - 13 17:00 UTC)),
-            home_team: TeamAbbr::KC,
-            away_team: TeamAbbr::BUF,
-            home_score: None,
-            away_score: None,
-        };
-        let wk1 = test_support::publish_slate(&app, week, &[game], &[]).await;
+        let wk1 = publish_week1(&app).await;
         factories::full_entry(&pool, wk1, other.team.id, "00-B").await;
 
-        let details = details_for_league(&app.state(), mine.league.id, None, wk1)
+        let details = details_for_league(&app.state(), mine.league.id, None, wk1, KICKOFF)
             .await
             .expect("assemble")
             .expect("contest exists");
         assert!(details.rows.is_empty(), "other league's entries invisible");
+    }
+
+    #[tokio::test]
+    async fn entries_close_and_the_score_stream_opens_at_the_same_instant() {
+        let app = TestApp::live().await;
+        let team = factories::team(&app.pool, TeamOptions::default()).await;
+        let wk1 = publish_week1(&app).await;
+        let details = async |now| {
+            details_for_league(&app.state(), team.league.id, None, wk1, now)
+                .await
+                .expect("assemble")
+                .expect("contest exists")
+        };
+
+        let before = details(KICKOFF - time::Duration::SECOND).await;
+        assert!(before.entries_open);
+        assert_eq!(before.score.events_url, None);
+
+        let kickoff = details(KICKOFF).await;
+        assert!(!kickoff.entries_open);
+        assert!(kickoff.score.events_url.is_some());
     }
 }

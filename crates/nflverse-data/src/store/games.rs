@@ -2,38 +2,7 @@ use crate::error::NflDataError;
 use crate::model::{Game, Season, SeasonType, SeasonWeek};
 use crate::store::Store;
 use crate::store::sync_state::{self, SyncedAsset};
-use sqlx::{Row, SqliteConnection, SqlitePool};
-
-/// Insert games directly, bypassing the sync pipeline and `sync_state`
-/// bookkeeping. Runs inside a caller-supplied transaction. For tests and
-/// tooling only — see `NflData::seed_for_test`.
-pub(crate) async fn seed(conn: &mut SqliteConnection, games: &[Game]) -> Result<(), NflDataError> {
-    for g in games {
-        let season_type = if g.season_week.postseason() {
-            SeasonType::Post
-        } else {
-            SeasonType::Reg
-        };
-        sqlx::query!(
-            r#"INSERT INTO games
-               (game_id, season, week, season_type, kickoff,
-                home_team, away_team, home_score, away_score)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
-            g.game_id,
-            g.season_week.season,
-            g.season_week.week,
-            season_type,
-            g.kickoff,
-            g.home_team,
-            g.away_team,
-            g.home_score,
-            g.away_score
-        )
-        .execute(&mut *conn)
-        .await?;
-    }
-    Ok(())
-}
+use sqlx::{Row, SqlitePool};
 
 /// Replace the schedule. A game with `kickoff_override` keeps its kickoff but
 /// takes every other field from the import; clear the flag to replace it fully.
@@ -236,17 +205,18 @@ mod tests {
             .await
             .unwrap();
 
-        store
-            .write_tx(async |conn| {
-                seed(
-                    conn,
-                    &[game("2025_18_SF_LA", 18), game("2025_22_SEA_NE", 22)],
-                )
-                .await?;
-                Ok(())
-            })
-            .await
-            .unwrap();
+        let asset = SyncedAsset {
+            release_tag: "schedules",
+            asset_name: "games.csv",
+            updated_at: "2026-02-10T00:00:00Z",
+        };
+        replace(
+            &store,
+            &asset,
+            &[game("2025_18_SF_LA", 18), game("2025_22_SEA_NE", 22)],
+        )
+        .await
+        .unwrap();
 
         let games = for_season(store.reader(), Season(2025)).await.unwrap();
         assert_eq!(games.len(), 2);

@@ -12,6 +12,7 @@ use futures_util::stream::{self, Stream, StreamExt};
 use nfl_data::{DfsPosition, ScoreStatus, Snapshot};
 use serde::Deserialize;
 use strum::IntoEnumIterator;
+use time::OffsetDateTime;
 use tokio::sync::watch;
 
 use crate::auth::CurrentUser;
@@ -43,14 +44,14 @@ pub async fn index(
     CurrentLeague(league): CurrentLeague,
 ) -> Result<Html<String>, AppError> {
     let snapshot = state.nfl.snapshot();
-    let now = state.now_eastern();
+    let now = OffsetDateTime::now_utc();
 
     let current_week = snapshot
         .current_week_slates()
         .next()
         .map(|slate| slate.season_week);
     let slate_contests = contests_service::listed_contests(snapshot.slates(), current_week, now);
-    let teams = standings_service::scored_teams(&state, league.id).await?;
+    let teams = standings_service::scored_teams(&state, league.id, now).await?;
 
     let mut rows = contests_service::contest_list(&slate_contests, &teams, now);
 
@@ -196,9 +197,15 @@ pub async fn show(
     let id: i64 = id.parse().map_err(|_| AppError::NotFound)?;
     let slate_id = SlateId(id);
     let viewer = team.map(|t| FantasyTeamId(t.id));
-    let details = contests_service::details_for_league(&state, league.id, viewer, slate_id)
-        .await?
-        .ok_or(AppError::NotFound)?;
+    let details = contests_service::details_for_league(
+        &state,
+        league.id,
+        viewer,
+        slate_id,
+        OffsetDateTime::now_utc(),
+    )
+    .await?
+    .ok_or(AppError::NotFound)?;
 
     // While the slate is open and the viewer hasn't entered, offer the one
     // lineup action: enter, or resume a partial draft. Once entered, the
@@ -306,16 +313,17 @@ pub async fn players(
 ) -> Result<Response, AppError> {
     let contest_id = SlateId(id.parse().map_err(|_| AppError::NotFound)?);
     let position = parse_position(query.position.as_deref())?;
+    let now = OffsetDateTime::now_utc();
     let upcoming = state
         .nfl
         .snapshot()
         .slate(&contest_id)
         .ok_or(AppError::NotFound)?
-        .upcoming(state.now());
+        .upcoming(now);
     if upcoming {
         return Ok(Redirect::to(&format!("/contests/{}", contest_id.0)).into_response());
     }
-    let players = players::for_contest(&state, league.id, contest_id, position)
+    let players = players::for_contest(&state, league.id, contest_id, position, now)
         .await?
         .ok_or(AppError::NotFound)?;
     let page = PlayersPage::new(contest_id.0, players, position, false);
@@ -511,6 +519,7 @@ impl ContestStream {
 
     async fn load_frame(&self) -> Result<ContestFrame, AppError> {
         let team = self.check_access().await?;
+        let now = OffsetDateTime::now_utc();
         let (html, score) = match self.view {
             ContestView::Leaderboard => {
                 let details = contests_service::details_for_league(
@@ -518,6 +527,7 @@ impl ContestStream {
                     self.league_id,
                     Some(team),
                     self.contest_id,
+                    now,
                 )
                 .await?
                 .ok_or(AppError::NotFound)?;
@@ -525,10 +535,15 @@ impl ContestStream {
                 (page.render_fragment()?, page.score)
             }
             ContestView::Players { position } => {
-                let players =
-                    players::for_contest(&self.state, self.league_id, self.contest_id, position)
-                        .await?
-                        .ok_or(AppError::NotFound)?;
+                let players = players::for_contest(
+                    &self.state,
+                    self.league_id,
+                    self.contest_id,
+                    position,
+                    now,
+                )
+                .await?
+                .ok_or(AppError::NotFound)?;
                 let page = PlayersPage::new(self.contest_id.0, players, position, true);
                 (page.render_fragment()?, page.score)
             }

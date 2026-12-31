@@ -11,6 +11,4 @@ pub(crate) use service::{by_week, populate_at};
 
 mod service;
 #[cfg(test)]
-mod test_support;
-#[cfg(test)]
 mod tests;

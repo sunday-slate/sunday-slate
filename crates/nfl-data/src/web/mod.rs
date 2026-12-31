@@ -7,21 +7,13 @@ mod view;
 use std::sync::Arc;
 
 use axum::Router;
-use time::OffsetDateTime;
 
 use crate::NflData;
-
-/// Admin router config: optional test clock override.
-#[derive(Debug, Clone)]
-pub struct AdminConfig {
-    pub now_override: Option<OffsetDateTime>,
-}
 
 /// Private state shared by the admin handlers.
 #[derive(Clone)]
 pub(crate) struct AdminState {
     nfl: Arc<NflData>,
-    config: AdminConfig,
 }
 
 impl axum::extract::FromRef<AdminState> for Arc<NflData> {
@@ -32,7 +24,7 @@ impl axum::extract::FromRef<AdminState> for Arc<NflData> {
 
 /// Build the admin router. Not authenticated: the host must mount it behind
 /// its own admin gate.
-pub fn router<S>(nfl: Arc<NflData>, config: AdminConfig) -> Router<S>
+pub fn router<S>(nfl: Arc<NflData>) -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
 {
@@ -57,7 +49,7 @@ where
             "/static/{*path}",
             axum::routing::get(assets::serve).head(assets::serve),
         )
-        .with_state(AdminState { nfl, config })
+        .with_state(AdminState { nfl })
 }
 
 mod salary_imports;

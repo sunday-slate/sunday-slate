@@ -7,6 +7,7 @@ use axum::extract::{Path, State};
 use axum::response::sse::{Event, KeepAlive};
 use axum::response::{Html, Sse};
 use futures_util::stream::{self, Stream};
+use time::OffsetDateTime;
 
 use crate::auth::CurrentUser;
 use crate::chrome::Chrome;
@@ -48,7 +49,7 @@ pub async fn show(
     CurrentUser(user): CurrentUser,
     Path(id): Path<i64>,
 ) -> Result<Html<String>, AppError> {
-    let view = service::page(&state, &user, EntryId(id)).await?;
+    let view = service::page(&state, &user, EntryId(id), OffsetDateTime::now_utc()).await?;
     let contest_id = view.contest_id().0;
     match view {
         EntryView::Scored(page) => {
@@ -98,7 +99,7 @@ pub async fn events(
     let seen = state.nfl.snapshot();
     let slate_id = entry.slate_id;
 
-    let view = service::page(&state, &user, entry_id).await?;
+    let view = service::page(&state, &user, entry_id, OffsetDateTime::now_utc()).await?;
     let EntryView::Scored(mut page) = view else {
         return Err(AppError::NotFound);
     };
@@ -177,7 +178,7 @@ pub async fn events(
                                 continue;
                             }
                             seen = latest;
-                            let view = match service::page(&state, &user, entry_id).await {
+                            let view = match service::page(&state, &user, entry_id, OffsetDateTime::now_utc()).await {
                                 Ok(view) => view,
                                 Err(error) => {
                                     tracing::warn!(
@@ -216,7 +217,7 @@ pub async fn events(
                             continue;
                         }
                         seen = latest;
-                        let view = match service::page(&state, &user, entry_id).await {
+                        let view = match service::page(&state, &user, entry_id, OffsetDateTime::now_utc()).await {
                             Ok(view) => view,
                             Err(error) => {
                                 tracing::warn!(

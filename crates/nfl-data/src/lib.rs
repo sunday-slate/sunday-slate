@@ -48,13 +48,11 @@ pub use player_insights::{Appearance, PlayerInsights};
 pub(crate) use salaries::SalaryWeekOverview;
 pub use snapshot::{BaseSnapshot, Snapshot};
 pub use tank01_data::{ImpliedTotals, Tank01Config};
-pub use web::AdminConfig;
 pub use web::router as admin_router;
 
 pub struct NflData {
     /// Publishes base and live state; readers keep the snapshot they took.
     pub(crate) live: live::LiveState,
-    pub(crate) clock: live::Clock,
     pub(crate) nflverse: NflverseData,
     pub(crate) fanduel: fanduel_data::FanduelData,
     pub(crate) store: store::Store,
@@ -121,12 +119,7 @@ impl NflData {
                 .transpose()
                 .map_err(NflDataError::EspnClient)?,
         );
-        let clock = live::Clock::new(config.now_override);
-        let live = live::LiveState::new(
-            live::Publisher::new(clock),
-            tank01.clone(),
-            tank01.is_some(),
-        );
+        let live = live::LiveState::new(live::Publisher::new(), tank01.clone());
         let refresh_interval = config
             .refresh_interval
             .filter(|interval| !interval.is_zero());
@@ -134,11 +127,7 @@ impl NflData {
         let nflverse =
             NflverseData::connect_with_sync_events(config.clone().into(), Some(sync_events))
                 .await?;
-        let fanduel = if config.fanduel_database_url == "sqlite::memory:" {
-            fanduel_data::FanduelData::in_memory().await
-        } else {
-            fanduel_data::FanduelData::connect(&config.fanduel_database_url).await
-        }?;
+        let fanduel = fanduel_data::FanduelData::connect(&config.fanduel_database_url).await?;
         let store = store::Store::open(&config.database_url).await?;
 
         let nfl_data = Self {
@@ -148,7 +137,6 @@ impl NflData {
             refresh_interval,
             season: config.season,
             live,
-            clock,
             publication: tokio::sync::Mutex::new(()),
             publish_pending: std::sync::atomic::AtomicBool::new(false),
             sync_events: Mutex::new(Some(sync_events_receiver)),
@@ -173,40 +161,6 @@ impl NflData {
             .await?;
 
         Ok(nfl_data)
-    }
-
-    /// A fresh, empty, in-memory cache: migrations applied, nothing synced.
-    /// Nothing builds a snapshot behind the caller's back: seeding tests
-    /// republish explicitly. Live state is accepted, but nothing polls for it.
-    pub async fn in_memory() -> Result<Self, NflDataError> {
-        Self::in_memory_with_clock(live::Clock::new(None)).await
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn in_memory_at(now: time::OffsetDateTime) -> Result<Self, NflDataError> {
-        Self::in_memory_with_clock(live::Clock::new(Some(now))).await
-    }
-
-    async fn in_memory_with_clock(clock: live::Clock) -> Result<Self, NflDataError> {
-        let nflverse = NflverseData::in_memory().await?;
-        let fanduel = fanduel_data::FanduelData::in_memory().await?;
-        let store = store::Store::in_memory().await?;
-        Ok(Self {
-            nflverse,
-            fanduel,
-            store,
-            refresh_interval: None,
-            season: Season::default(),
-            live: live::LiveState::new(live::Publisher::new(clock), None, true),
-            clock,
-            publication: tokio::sync::Mutex::new(()),
-            publish_pending: std::sync::atomic::AtomicBool::new(false),
-            sync_events: Mutex::new(None),
-            update_worker: Mutex::new(None),
-            injuries: injuries::InjuryState::default(),
-            projections: projections::ProjectionState::default(),
-            insights: player_insights::InsightState::default(),
-        })
     }
 
     /// The application season this handle carries, from its configuration.

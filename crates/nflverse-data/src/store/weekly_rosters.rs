@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use sqlx::{SqliteConnection, SqlitePool};
+use sqlx::SqlitePool;
 
 use crate::error::NflDataError;
 use crate::model::{Season, SeasonWeek, TeamAbbr, Week, WeeklyRosterEntry};
@@ -38,33 +38,6 @@ impl TryFrom<Row> for WeeklyRosterEntry {
             position: row.position,
         })
     }
-}
-
-/// Insert weekly roster entries directly, bypassing the sync pipeline and
-/// `sync_state` bookkeeping. Runs inside a caller-supplied transaction. For
-/// tests and tooling only — see `NflData::seed_weekly_roster_for_test`.
-pub(crate) async fn seed(
-    conn: &mut SqliteConnection,
-    entries: &[WeeklyRosterEntry],
-) -> Result<(), NflDataError> {
-    for e in entries {
-        sqlx::query!(
-            r#"INSERT INTO weekly_roster_entries
-               (season, week, team, gsis_id, espn_id, full_name, last_name, position)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)"#,
-            e.season_week.season,
-            e.season_week.week,
-            e.team,
-            e.gsis_id,
-            e.espn_id,
-            e.full_name,
-            e.last_name,
-            e.position
-        )
-        .execute(&mut *conn)
-        .await?;
-    }
-    Ok(())
 }
 
 pub(crate) async fn replace(

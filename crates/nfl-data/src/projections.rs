@@ -327,7 +327,9 @@ impl NflData {
     /// publication.
     async fn store_and_mark(&self, report: &ProjectionReport) -> Result<u64, NflDataError> {
         let _publication = self.publication.lock().await;
-        let changed = self.store_projections(report).await?;
+        let changed = self
+            .store_projections(report, OffsetDateTime::now_utc())
+            .await?;
         if changed > 0 {
             self.publish_pending.store(true, Ordering::Relaxed);
         }
@@ -335,8 +337,11 @@ impl NflData {
     }
 
     /// Returns how many stored rows changed.
-    async fn store_projections(&self, report: &ProjectionReport) -> Result<u64, NflDataError> {
-        let now = self.clock.now();
+    async fn store_projections(
+        &self,
+        report: &ProjectionReport,
+        now: OffsetDateTime,
+    ) -> Result<u64, NflDataError> {
         let kickoffs = self.kickoffs(report.season_week);
         let gsis_by_espn = player_link::links_by_espn(self.store.reader()).await?;
         let kicked_off =

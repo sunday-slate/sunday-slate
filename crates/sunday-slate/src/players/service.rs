@@ -137,12 +137,12 @@ pub async fn player_page(
     slate_id: SlateId,
     id: NflPlayerId,
     league: Option<i64>,
+    now: OffsetDateTime,
 ) -> Result<PlayerPage, AppError> {
     let snapshot = state.nfl.snapshot();
     let slate = snapshot.slate(&slate_id).ok_or(AppError::NotFound)?;
     let salaried = snapshot.player(&slate_id, &id).cloned();
     let season = slate.season_week.season;
-    let now = state.now();
     let finished = snapshot.score_status(&slate_id, now) == ScoreStatus::Official;
 
     let avatar_ids = [PlayerOrDefenseId::Player(id.clone())];
@@ -264,9 +264,11 @@ pub async fn draft_action(
     slate_id: SlateId,
     slot: RosterSlot,
     id: NflPlayerId,
+    now: OffsetDateTime,
 ) -> Result<Option<DraftAction>, AppError> {
     let value = PlayerOrDefenseId::Player(id);
-    let status = draft_entry::service::slot_status(state, team, slate_id, slot, &value).await?;
+    let status =
+        draft_entry::service::slot_status(state, team, slate_id, slot, &value, now).await?;
     let picker = draft_entry::picker_path(slate_id.0, slot);
     Ok(status.map(|status| DraftAction {
         action: match status.is_picked {

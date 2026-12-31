@@ -28,10 +28,6 @@ pub(crate) struct Store {
 
 impl Store {
     pub(crate) async fn open(database_url: &str) -> Result<Self, NflDataError> {
-        if database_url == "sqlite::memory:" {
-            return Self::in_memory().await;
-        }
-
         let base = SqliteConnectOptions::from_str(database_url)?
             .create_if_missing(true)
             .journal_mode(SqliteJournalMode::Wal)
@@ -62,18 +58,6 @@ impl Store {
             .await?;
 
         Ok(Self { read, write })
-    }
-
-    pub(crate) async fn in_memory() -> Result<Self, NflDataError> {
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await?;
-        MIGRATOR.run(&pool).await?;
-        Ok(Self {
-            read: pool.clone(),
-            write: pool,
-        })
     }
 
     /// Rebuilds the file, then truncates the WAL, which VACUUM fills with a
@@ -164,7 +148,11 @@ mod tests {
 
     #[tokio::test]
     async fn dropping_a_write_rolls_it_back_and_frees_the_connection() {
-        let store = Store::in_memory().await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nflverse.db");
+        let store = Store::open(&format!("sqlite:{}", path.display()))
+            .await
+            .unwrap();
 
         let (inserted, wait_for_insert) = tokio::sync::oneshot::channel();
         let abandoned = store.write_tx(async |conn| -> Result<(), NflDataError> {

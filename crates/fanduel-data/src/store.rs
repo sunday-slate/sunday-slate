@@ -30,12 +30,6 @@ impl Store {
         Ok(Self { pool })
     }
 
-    // Create an empty in-memory store with all migrations applied
-    pub(crate) async fn in_memory() -> Result<Self, FanduelDataError> {
-        let store = Self::connect("sqlite::memory:").await?;
-        Ok(store)
-    }
-
     pub(crate) async fn salaried_players_for(
         &self,
         season_week: SeasonWeek,
@@ -259,9 +253,16 @@ mod tests {
         }
     }
 
+    /// An empty store in a file, which lasts as long as the directory.
+    async fn temp_store() -> (Store, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}/fanduel-data.db", dir.path().display());
+        (Store::connect(&url).await.unwrap(), dir)
+    }
+
     #[tokio::test]
     async fn salary_counts_by_week_groups_complete_season_weeks() {
-        let store = Store::in_memory().await.unwrap();
+        let (store, _dir) = temp_store().await;
         let regular = salary(
             DfsPosition::Qb,
             Some(Player {
@@ -301,7 +302,7 @@ mod tests {
 
     #[tokio::test]
     async fn unmatched_counts_exclude_dst_and_matched_players() {
-        let store = Store::in_memory().await.unwrap();
+        let (store, _dir) = temp_store().await;
         assert!(
             store
                 .unmatched_counts_by_week(&[])
@@ -367,7 +368,7 @@ mod tests {
             salary(DfsPosition::Qb, None, TeamAbbr::BUF, 8200),
             salary(DfsPosition::Dst, None, TeamAbbr::NYJ, 0),
         ] {
-            let store = Store::in_memory().await.unwrap();
+            let (store, _dir) = temp_store().await;
             let existing = salary(DfsPosition::Dst, None, TeamAbbr::BUF, 3500);
             store
                 .save_salaried_players(std::slice::from_ref(&existing))
@@ -415,7 +416,7 @@ mod tests {
 
     #[tokio::test]
     async fn saves_and_updates_player_and_dst_salaries_idempotently() {
-        let store = Store::in_memory().await.unwrap();
+        let (store, _dir) = temp_store().await;
         let players = vec![
             salary(
                 DfsPosition::Qb,
@@ -480,7 +481,7 @@ mod tests {
 
     #[tokio::test]
     async fn salaried_players_for_returns_player_and_dst_rows() {
-        let store = Store::in_memory().await.unwrap();
+        let (store, _dir) = temp_store().await;
         let salaries = vec![
             salary(
                 DfsPosition::Qb,
@@ -520,7 +521,7 @@ mod tests {
 
     #[tokio::test]
     async fn salaried_players_for_filters_by_season_week_and_returns_empty_when_missing() {
-        let store = Store::in_memory().await.unwrap();
+        let (store, _dir) = temp_store().await;
         let week_one = salary(
             DfsPosition::Qb,
             Some(Player {

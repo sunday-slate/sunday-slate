@@ -224,12 +224,7 @@ mod tests {
         }
         let router = Router::new().nest(
             "/nfl-data-admin",
-            nfl_data::admin_router::<()>(
-                Arc::clone(&app.state.nfl),
-                nfl_data::AdminConfig {
-                    now_override: app.state.config.nfl.now_override,
-                },
-            ),
+            nfl_data::admin_router::<()>(Arc::clone(&app.state.nfl)),
         );
         let server = TestServer::builder().build(router);
         let response = server.get("/nfl-data-admin/nflverse").await;

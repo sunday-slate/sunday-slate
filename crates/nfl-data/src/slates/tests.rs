@@ -1,10 +1,10 @@
 use time::OffsetDateTime;
 use time::macros::datetime;
 
-use super::test_support::Fixture;
 use crate::slates;
 use crate::slates::{Slate, SlateId};
 use crate::store;
+use crate::test::test_support::TestNfl;
 use crate::{Game, NflData, Season, SeasonWeek, Week};
 
 const BEFORE: OffsetDateTime = datetime!(2025-11-24 04:59:59 UTC);
@@ -139,18 +139,14 @@ async fn stored_games(nfl: &NflData, id: SlateId) -> Vec<Game> {
     slates::games(nfl, &id).await.expect("stored games")
 }
 
-async fn tentative_week_13() -> (Fixture, SlateId, SlateId) {
-    let fixture = Fixture::connect().await;
-    fixture
-        .nfl
-        .seed_for_test(&[], &week_13_games())
-        .await
-        .unwrap();
-    populate(&fixture.nfl, BEFORE).await;
-    let established = stored_week(&fixture.nfl, WEEK_13).await;
+async fn tentative_week_13() -> (TestNfl, SlateId, SlateId) {
+    let nfl = TestNfl::new(Season(2025)).await;
+    nfl.import(&[], &week_13_games()).await;
+    populate(&nfl, BEFORE).await;
+    let established = stored_week(&nfl, WEEK_13).await;
     let main_id = slate_named(&established, "Week 13").id;
     let thanksgiving_id = slate_named(&established, "Thanksgiving").id;
-    (fixture, main_id, thanksgiving_id)
+    (nfl, main_id, thanksgiving_id)
 }
 
 async fn assert_week_13_fixed(nfl: &NflData, main_id: SlateId, thanksgiving_id: SlateId) {
@@ -176,33 +172,25 @@ async fn assert_week_13_fixed(nfl: &NflData, main_id: SlateId, thanksgiving_id: 
 
 #[tokio::test]
 async fn counts_for_season_reports_membership_per_slate() {
-    let fixture = Fixture::connect().await;
-    fixture
-        .nfl
-        .seed_for_test(&[], &week_13_games())
-        .await
-        .unwrap();
-    populate(&fixture.nfl, MONDAY).await;
+    let nfl = TestNfl::new(Season(2025)).await;
+    nfl.import(&[], &week_13_games()).await;
+    populate(&nfl, MONDAY).await;
 
-    let counts = store::slates::counts_for_season(fixture.nfl.store.reader(), Season(2025))
+    let counts = store::slates::counts_for_season(nfl.store.reader(), Season(2025))
         .await
         .expect("counts");
-    let week = stored_week(&fixture.nfl, WEEK_13).await;
+    let week = stored_week(&nfl, WEEK_13).await;
     assert_eq!(counts[&slate_named(&week, "Week 13").id], 2);
     assert_eq!(counts[&slate_named(&week, "Thanksgiving").id], 3);
 }
 
 #[tokio::test]
 async fn season_query_returns_a_stored_week_22_slate() {
-    let fixture = Fixture::connect().await;
-    fixture
-        .nfl
-        .seed_for_test(&[], &week_13_games())
-        .await
-        .unwrap();
-    populate(&fixture.nfl, MONDAY).await;
+    let nfl = TestNfl::new(Season(2025)).await;
+    nfl.import(&[], &week_13_games()).await;
+    populate(&nfl, MONDAY).await;
 
-    let before = slates::all(&fixture.nfl).await.expect("season slates");
+    let before = slates::all(&nfl).await.expect("season slates");
     let older_ids: Vec<SlateId> = before.iter().map(|slate| slate.id).collect();
     assert!(!older_ids.is_empty());
 
@@ -217,17 +205,11 @@ async fn season_query_returns_a_stored_week_22_slate() {
         multiday: false,
         game_ids: Vec::new(),
     };
-    store::slates::reconcile(
-        &fixture.nfl.store,
-        super_bowl_week,
-        &[super_bowl],
-        &[],
-        false,
-    )
-    .await
-    .expect("store week 22 slate");
+    store::slates::reconcile(&nfl.store, super_bowl_week, &[super_bowl], &[], false)
+        .await
+        .expect("store week 22 slate");
 
-    let after = slates::all(&fixture.nfl).await.expect("season slates");
+    let after = slates::all(&nfl).await.expect("season slates");
     let after_ids: Vec<SlateId> = after.iter().map(|slate| slate.id).collect();
     assert_eq!(
         &after_ids[..older_ids.len()],
@@ -260,15 +242,11 @@ fn slate_named<'a>(slates: &'a [Slate], name: &str) -> &'a Slate {
 
 #[tokio::test]
 async fn tentative_membership_and_stored_kickoff_follow_schedule() {
-    let fixture = Fixture::connect().await;
-    fixture
-        .nfl
-        .seed_for_test(&[], &week_13_games())
-        .await
-        .unwrap();
+    let nfl = TestNfl::new(Season(2025)).await;
+    nfl.import(&[], &week_13_games()).await;
 
-    populate(&fixture.nfl, BEFORE).await;
-    let established = stored_week(&fixture.nfl, WEEK_13).await;
+    populate(&nfl, BEFORE).await;
+    let established = stored_week(&nfl, WEEK_13).await;
     assert_eq!(
         names(&established),
         ["Thanksgiving", "Week 13"],
@@ -278,25 +256,22 @@ async fn tentative_membership_and_stored_kickoff_follow_schedule() {
     assert_eq!(main.kickoff, Some(datetime!(2025-11-30 17:00 UTC)));
     let thanksgiving = slate_named(&established, "Thanksgiving");
     assert_eq!(thanksgiving.kickoff, Some(datetime!(2025-11-27 17:30 UTC)));
+    assert_eq!(ids(&stored_games(&nfl, main.id).await), ["sun_1", "sun_2"]);
     assert_eq!(
-        ids(&stored_games(&fixture.nfl, main.id).await),
-        ["sun_1", "sun_2"]
-    );
-    assert_eq!(
-        ids(&stored_games(&fixture.nfl, thanksgiving.id).await),
+        ids(&stored_games(&nfl, thanksgiving.id).await),
         ["tg_1", "tg_2", "tg_3"]
     );
     assert!(
-        !store::slates::is_fixed(fixture.nfl.store.reader(), WEEK_13)
+        !store::slates::is_fixed(nfl.store.reader(), WEEK_13)
             .await
             .unwrap(),
         "the week stays tentative before its Eastern Monday"
     );
 
-    fixture.replace_games(&changed_week_13_games()).await;
+    nfl.import(&[], &changed_week_13_games()).await;
 
-    populate(&fixture.nfl, BEFORE).await;
-    let after = stored_week(&fixture.nfl, WEEK_13).await;
+    populate(&nfl, BEFORE).await;
+    let after = stored_week(&nfl, WEEK_13).await;
     let after_main = slate_named(&after, "Week 13");
     assert_eq!(after_main.id, main.id, "the slate ID does not change");
     assert_eq!(
@@ -305,7 +280,7 @@ async fn tentative_membership_and_stored_kickoff_follow_schedule() {
         "the stored kickoff follows the schedule"
     );
     assert_eq!(
-        ids(&stored_games(&fixture.nfl, after_main.id).await),
+        ids(&stored_games(&nfl, after_main.id).await),
         ["sun_2", "mnf"],
         "membership follows the schedule before fixation"
     );
@@ -313,41 +288,37 @@ async fn tentative_membership_and_stored_kickoff_follow_schedule() {
 
 #[tokio::test]
 async fn eastern_monday_not_utc_monday_fixes_membership() {
-    let fixture = Fixture::connect().await;
-    fixture
-        .nfl
-        .seed_for_test(&[], &week_13_games())
-        .await
-        .unwrap();
+    let nfl = TestNfl::new(Season(2025)).await;
+    nfl.import(&[], &week_13_games()).await;
 
-    populate(&fixture.nfl, BEFORE).await;
+    populate(&nfl, BEFORE).await;
     assert!(
-        !store::slates::is_fixed(fixture.nfl.store.reader(), WEEK_13)
+        !store::slates::is_fixed(nfl.store.reader(), WEEK_13)
             .await
             .unwrap(),
         "23:59:59 Eastern Sunday has not reached the opening Monday"
     );
-    populate(&fixture.nfl, MONDAY).await;
+    populate(&nfl, MONDAY).await;
     assert!(
-        store::slates::is_fixed(fixture.nfl.store.reader(), WEEK_13)
+        store::slates::is_fixed(nfl.store.reader(), WEEK_13)
             .await
             .unwrap(),
         "00:00 Eastern Monday fixes the week"
     );
 
-    let edt = Fixture::connect().await;
-    edt.nfl.seed_for_test(&[], &week_1_games()).await.unwrap();
+    let edt = TestNfl::new(Season(2025)).await;
+    edt.import(&[], &week_1_games()).await;
 
-    populate(&edt.nfl, EDT_UTC_MONDAY).await;
+    populate(&edt, EDT_UTC_MONDAY).await;
     assert!(
-        !store::slates::is_fixed(edt.nfl.store.reader(), WEEK_1)
+        !store::slates::is_fixed(edt.store.reader(), WEEK_1)
             .await
             .unwrap(),
         "UTC Monday midnight is Eastern Sunday in September"
     );
-    populate(&edt.nfl, EDT_MONDAY).await;
+    populate(&edt, EDT_MONDAY).await;
     assert!(
-        store::slates::is_fixed(edt.nfl.store.reader(), WEEK_1)
+        store::slates::is_fixed(edt.store.reader(), WEEK_1)
             .await
             .unwrap(),
         "00:00 Eastern Monday fixes the week"
@@ -356,50 +327,46 @@ async fn eastern_monday_not_utc_monday_fixes_membership() {
 
 #[tokio::test]
 async fn one_population_fixes_every_slate_in_the_week() {
-    let (fixture, main_id, thanksgiving_id) = tentative_week_13().await;
-    populate(&fixture.nfl, MONDAY).await;
+    let (nfl, main_id, thanksgiving_id) = tentative_week_13().await;
+    populate(&nfl, MONDAY).await;
     assert_eq!(
-        names(&stored_week(&fixture.nfl, WEEK_13).await),
+        names(&stored_week(&nfl, WEEK_13).await),
         ["Thanksgiving", "Week 13"],
         "population covers every slate in the week"
     );
-    assert_week_13_fixed(&fixture.nfl, main_id, thanksgiving_id).await;
+    assert_week_13_fixed(&nfl, main_id, thanksgiving_id).await;
 
-    let found = slates::by_id(&fixture.nfl, &main_id)
+    let found = slates::by_id(&nfl, &main_id)
         .await
         .unwrap()
         .expect("stored slate");
     assert_eq!(found.id, main_id, "reads answer from storage");
 
-    populate(&fixture.nfl, MONDAY).await;
-    assert_week_13_fixed(&fixture.nfl, main_id, thanksgiving_id).await;
+    populate(&nfl, MONDAY).await;
+    assert_week_13_fixed(&nfl, main_id, thanksgiving_id).await;
 }
 
 #[tokio::test]
 async fn first_population_after_the_opening_monday_uses_current_schedule() {
-    let fixture = Fixture::connect().await;
-    fixture
-        .nfl
-        .seed_for_test(&[], &changed_week_13_games())
-        .await
-        .unwrap();
+    let nfl = TestNfl::new(Season(2025)).await;
+    nfl.import(&[], &changed_week_13_games()).await;
 
-    let got = populate(&fixture.nfl, WEDNESDAY).await;
+    let got = populate(&nfl, WEDNESDAY).await;
     let main = slate_named(&got, "Week 13");
     assert_eq!(
-        ids(&stored_games(&fixture.nfl, main.id).await),
+        ids(&stored_games(&nfl, main.id).await),
         ["sun_2", "mnf"],
         "the first population captures Wednesday's selection"
     );
     assert_eq!(main.kickoff, Some(datetime!(2025-11-30 20:25 UTC)));
     assert!(
-        store::slates::is_fixed(fixture.nfl.store.reader(), WEEK_13)
+        store::slates::is_fixed(nfl.store.reader(), WEEK_13)
             .await
             .unwrap(),
         "the first population after the opening Monday fixes the week"
     );
     assert_eq!(
-        store::slates::game_ids(fixture.nfl.store.reader(), &main.id)
+        store::slates::game_ids(nfl.store.reader(), &main.id)
             .await
             .unwrap(),
         ["mnf", "sun_2"]
@@ -408,15 +375,11 @@ async fn first_population_after_the_opening_monday_uses_current_schedule() {
 
 #[tokio::test]
 async fn disappearing_holiday_keeps_identity_and_clears_stale_kickoff() {
-    let fixture = Fixture::connect().await;
-    fixture
-        .nfl
-        .seed_for_test(&[], &week_16_games())
-        .await
-        .unwrap();
+    let nfl = TestNfl::new(Season(2025)).await;
+    nfl.import(&[], &week_16_games()).await;
 
-    populate(&fixture.nfl, BEFORE_WEEK_16).await;
-    let established = stored_week(&fixture.nfl, WEEK_16).await;
+    populate(&nfl, BEFORE_WEEK_16).await;
+    let established = stored_week(&nfl, WEEK_16).await;
     assert_eq!(
         names(&established),
         ["Christmas", "Week 16"],
@@ -426,9 +389,7 @@ async fn disappearing_holiday_keeps_identity_and_clears_stale_kickoff() {
     assert_eq!(christmas.kickoff, Some(datetime!(2025-12-25 18:00 UTC)));
     let christmas_id = christmas.id;
 
-    fixture
-        .nfl
-        .store
+    nfl.store
         .write_tx(async |conn| {
             sqlx::query("UPDATE slates SET multiday = 1 WHERE id = ?")
                 .bind(christmas_id)
@@ -439,18 +400,18 @@ async fn disappearing_holiday_keeps_identity_and_clears_stale_kickoff() {
         .await
         .expect("seed stale multiday");
     assert!(
-        slate_named(&stored_week(&fixture.nfl, WEEK_16).await, "Christmas").multiday,
+        slate_named(&stored_week(&nfl, WEEK_16).await, "Christmas").multiday,
         "the stale flag is stored before the holiday disappears"
     );
 
-    fixture.replace_games(&moved_off_christmas_games()).await;
+    nfl.import(&[], &moved_off_christmas_games()).await;
 
-    populate(&fixture.nfl, BEFORE_WEEK_16).await;
+    populate(&nfl, BEFORE_WEEK_16).await;
     assert!(
-        stored_games(&fixture.nfl, christmas_id).await.is_empty(),
+        stored_games(&nfl, christmas_id).await.is_empty(),
         "the holiday game left the Christmas membership"
     );
-    let after_move = stored_week(&fixture.nfl, WEEK_16).await;
+    let after_move = stored_week(&nfl, WEEK_16).await;
     let leftover = slate_named(&after_move, "Christmas");
     assert_eq!(leftover.id, christmas_id, "the row and its id survive");
     assert_eq!(
@@ -466,15 +427,15 @@ async fn disappearing_holiday_keeps_identity_and_clears_stale_kickoff() {
         Some(datetime!(2025-12-28 17:00 UTC))
     );
 
-    let found = slates::by_id(&fixture.nfl, &christmas_id)
+    let found = slates::by_id(&nfl, &christmas_id)
         .await
         .unwrap()
         .expect("stored slate");
     assert_eq!(found.kickoff, None);
     assert!(!found.multiday, "by-id reads the cleared multiday");
 
-    populate(&fixture.nfl, WEEK_16_MONDAY).await;
-    let first_fixed = stored_week(&fixture.nfl, WEEK_16).await;
+    populate(&nfl, WEEK_16_MONDAY).await;
+    let first_fixed = stored_week(&nfl, WEEK_16).await;
     let fixed_leftover = slate_named(&first_fixed, "Christmas");
     assert_eq!(fixed_leftover.id, christmas_id);
     assert_eq!(fixed_leftover.kickoff, None);
@@ -483,20 +444,20 @@ async fn disappearing_holiday_keeps_identity_and_clears_stale_kickoff() {
         Some(datetime!(2025-12-28 17:00 UTC))
     );
     assert!(
-        store::slates::is_fixed(fixture.nfl.store.reader(), WEEK_16)
+        store::slates::is_fixed(nfl.store.reader(), WEEK_16)
             .await
             .unwrap()
     );
     assert!(
-        store::slates::game_ids(fixture.nfl.store.reader(), &christmas_id)
+        store::slates::game_ids(nfl.store.reader(), &christmas_id)
             .await
             .unwrap()
             .is_empty(),
         "the omitted proposal gained no membership"
     );
 
-    populate(&fixture.nfl, XMAS_WEDNESDAY).await;
-    let later = stored_week(&fixture.nfl, WEEK_16).await;
+    populate(&nfl, XMAS_WEDNESDAY).await;
+    let later = stored_week(&nfl, WEEK_16).await;
     assert_eq!(
         slate_named(&later, "Christmas").clone(),
         fixed_leftover.clone()
@@ -509,21 +470,17 @@ async fn disappearing_holiday_keeps_identity_and_clears_stale_kickoff() {
 
 #[tokio::test]
 async fn rescheduling_after_fix_changes_details_not_membership() {
-    let fixture = Fixture::connect().await;
-    fixture
-        .nfl
-        .seed_for_test(&[], &week_13_games())
-        .await
-        .unwrap();
-    let established = populate(&fixture.nfl, MONDAY).await;
+    let nfl = TestNfl::new(Season(2025)).await;
+    nfl.import(&[], &week_13_games()).await;
+    let established = populate(&nfl, MONDAY).await;
     let main = slate_named(&established, "Week 13");
     let main_id = main.id;
     assert_eq!(main.kickoff, Some(datetime!(2025-11-30 17:00 UTC)));
     assert!(!main.multiday, "the initial fixed slate is one Sunday");
 
-    fixture.replace_games(&rescheduled_after_fix_games()).await;
+    nfl.import(&[], &rescheduled_after_fix_games()).await;
 
-    let fixed_ids = store::slates::game_ids(fixture.nfl.store.reader(), &main_id)
+    let fixed_ids = store::slates::game_ids(nfl.store.reader(), &main_id)
         .await
         .unwrap();
     assert_eq!(
@@ -532,8 +489,8 @@ async fn rescheduling_after_fix_changes_details_not_membership() {
         "selected IDs remain unchanged"
     );
 
-    populate(&fixture.nfl, THURSDAY).await;
-    let got = stored_games(&fixture.nfl, main_id).await;
+    populate(&nfl, THURSDAY).await;
+    let got = stored_games(&nfl, main_id).await;
     assert_eq!(
         fixed_ids,
         ids(&got),
@@ -544,10 +501,7 @@ async fn rescheduling_after_fix_changes_details_not_membership() {
         Some(datetime!(2025-11-29 21:30 UTC)),
         "returned Game kickoffs follow the current schedule"
     );
-    let rescheduled = slates::by_id(&fixture.nfl, &main_id)
-        .await
-        .unwrap()
-        .unwrap();
+    let rescheduled = slates::by_id(&nfl, &main_id).await.unwrap().unwrap();
     assert_eq!(
         rescheduled.kickoff,
         Some(datetime!(2025-11-29 21:30 UTC)),
@@ -559,12 +513,9 @@ async fn rescheduling_after_fix_changes_details_not_membership() {
     );
     assert_eq!(rescheduled.id, main_id);
 
-    fixture.replace_games(&week_13_games()).await;
-    populate(&fixture.nfl, THURSDAY).await;
-    let reverted = slates::by_id(&fixture.nfl, &main_id)
-        .await
-        .unwrap()
-        .unwrap();
+    nfl.import(&[], &week_13_games()).await;
+    populate(&nfl, THURSDAY).await;
+    let reverted = slates::by_id(&nfl, &main_id).await.unwrap().unwrap();
     assert_eq!(
         reverted.kickoff,
         Some(datetime!(2025-11-30 17:00 UTC)),
@@ -572,27 +523,22 @@ async fn rescheduling_after_fix_changes_details_not_membership() {
     );
     assert!(!reverted.multiday, "moving back restores one Eastern date");
     assert_eq!(
-        store::slates::game_ids(fixture.nfl.store.reader(), &main_id)
+        store::slates::game_ids(nfl.store.reader(), &main_id)
             .await
             .unwrap(),
         fixed_ids
     );
 
-    fixture
-        .replace_games(&fixed_members_without_kickoffs())
-        .await;
-    populate(&fixture.nfl, THURSDAY).await;
-    let undated = slates::by_id(&fixture.nfl, &main_id)
-        .await
-        .unwrap()
-        .unwrap();
+    nfl.import(&[], &fixed_members_without_kickoffs()).await;
+    populate(&nfl, THURSDAY).await;
+    let undated = slates::by_id(&nfl, &main_id).await.unwrap().unwrap();
     assert_eq!(
         undated.kickoff, None,
         "no known member kickoff clears the stored kickoff"
     );
     assert!(!undated.multiday, "no known member kickoff is one day");
     assert_eq!(
-        store::slates::game_ids(fixture.nfl.store.reader(), &main_id)
+        store::slates::game_ids(nfl.store.reader(), &main_id)
             .await
             .unwrap(),
         fixed_ids,
@@ -602,19 +548,15 @@ async fn rescheduling_after_fix_changes_details_not_membership() {
 
 #[tokio::test]
 async fn week_snapshot_is_not_reopened_by_a_backdated_clock() {
-    let fixture = Fixture::connect().await;
-    fixture
-        .nfl
-        .seed_for_test(&[], &week_13_games())
-        .await
-        .unwrap();
-    let established = populate(&fixture.nfl, MONDAY).await;
+    let nfl = TestNfl::new(Season(2025)).await;
+    nfl.import(&[], &week_13_games()).await;
+    let established = populate(&nfl, MONDAY).await;
     let main_id = slate_named(&established, "Week 13").id;
 
-    fixture.replace_games(&changed_week_13_games()).await;
+    nfl.import(&[], &changed_week_13_games()).await;
 
-    populate(&fixture.nfl, BEFORE).await;
-    let got = stored_games(&fixture.nfl, main_id).await;
+    populate(&nfl, BEFORE).await;
+    let got = stored_games(&nfl, main_id).await;
     assert_eq!(
         ids(&got),
         ["sun_2", "sun_1"],
@@ -626,7 +568,7 @@ async fn week_snapshot_is_not_reopened_by_a_backdated_clock() {
         "current schedule details still flow through"
     );
     assert!(
-        store::slates::is_fixed(fixture.nfl.store.reader(), WEEK_13)
+        store::slates::is_fixed(nfl.store.reader(), WEEK_13)
             .await
             .unwrap()
     );
@@ -634,42 +576,32 @@ async fn week_snapshot_is_not_reopened_by_a_backdated_clock() {
 
 #[tokio::test]
 async fn unknown_id_has_no_side_effects() {
-    let fixture = Fixture::connect().await;
-    fixture
-        .nfl
-        .seed_for_test(&[], &week_13_games())
-        .await
-        .unwrap();
+    let nfl = TestNfl::new(Season(2025)).await;
+    nfl.import(&[], &week_13_games()).await;
     let unknown = SlateId(999_999);
 
     // Construction populated the week's metadata; the unknown-id lookups must
     // leave it exactly as it stands.
-    let before = store::slates::for_week(fixture.nfl.store.reader(), WEEK_13)
+    let before = store::slates::for_week(nfl.store.reader(), WEEK_13)
         .await
         .expect("for week");
 
     assert!(
-        slates::by_id(&fixture.nfl, &unknown)
-            .await
-            .unwrap()
-            .is_none(),
+        slates::by_id(&nfl, &unknown).await.unwrap().is_none(),
         "absent ids have no metadata"
     );
     assert!(
-        slates::games(&fixture.nfl, &unknown)
-            .await
-            .unwrap()
-            .is_empty(),
+        slates::games(&nfl, &unknown).await.unwrap().is_empty(),
         "absent ids have no games"
     );
     assert!(
-        !store::slates::is_fixed(fixture.nfl.store.reader(), WEEK_13)
+        !store::slates::is_fixed(nfl.store.reader(), WEEK_13)
             .await
             .unwrap(),
         "no week snapshot was created"
     );
     assert_eq!(
-        store::slates::for_week(fixture.nfl.store.reader(), WEEK_13)
+        store::slates::for_week(nfl.store.reader(), WEEK_13)
             .await
             .expect("for week"),
         before,
