@@ -211,7 +211,6 @@ pub struct PlayerWeekStats {
     pub receptions: u32,
     pub receiving_yards: i32,
     pub receiving_tds: u32,
-    /// Sum of upstream rushing/receiving/sack fumbles lost.
     pub fumbles_lost: u32,
     /// Sum of upstream passing/rushing/receiving 2pt conversions.
     pub two_point_conversions: u32,

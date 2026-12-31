@@ -23,15 +23,14 @@ struct RawPlayerWeek {
     carries: Option<f64>,
     rushing_yards: Option<f64>,
     rushing_tds: Option<f64>,
-    rushing_fumbles_lost: Option<f64>,
     rushing_2pt_conversions: Option<f64>,
     receptions: Option<f64>,
     targets: Option<f64>,
     receiving_yards: Option<f64>,
     receiving_tds: Option<f64>,
-    receiving_fumbles_lost: Option<f64>,
     receiving_2pt_conversions: Option<f64>,
-    sack_fumbles_lost: Option<f64>,
+    /// Includes fumbles on returns, which have no column of their own.
+    fumbles_lost_total: Option<f64>,
     special_teams_tds: Option<f64>,
     fumble_recovery_tds: Option<f64>,
 }
@@ -76,13 +75,11 @@ pub(crate) fn parse(asset: &str, bytes: &[u8]) -> Result<Vec<PlayerWeekStats>, N
             receptions: count(raw.receptions),
             receiving_yards: yards(raw.receiving_yards),
             receiving_tds: count(raw.receiving_tds),
+            fumbles_lost: count(raw.fumbles_lost_total),
             // saturating_add: three huge-but-valid f64 cells (e.g. malformed
             // upstream data) could each round to u32::MAX in count(); a plain
             // sum would panic (debug) or wrap (release) instead of just
             // saturating at a nonsense-but-safe value.
-            fumbles_lost: count(raw.rushing_fumbles_lost)
-                .saturating_add(count(raw.receiving_fumbles_lost))
-                .saturating_add(count(raw.sack_fumbles_lost)),
             two_point_conversions: count(raw.passing_2pt_conversions)
                 .saturating_add(count(raw.rushing_2pt_conversions))
                 .saturating_add(count(raw.receiving_2pt_conversions)),
@@ -117,7 +114,6 @@ mod tests {
         assert_eq!(rodgers.passing_interceptions, 0);
         assert_eq!(rodgers.rushing_attempts, 1);
         assert_eq!(rodgers.rushing_yards, -1);
-        assert_eq!(rodgers.fumbles_lost, 0);
     }
 
     #[test]
@@ -145,16 +141,22 @@ ignored,ignored,ignored,ignored,ignored\n";
     }
 
     #[test]
-    fn overflowing_fumble_count_saturates_instead_of_panicking() {
+    fn a_fumble_lost_on_a_return_counts() {
         let csv = "player_id,season,week,season_type,team,opponent_team,\
-rushing_fumbles_lost,receiving_fumbles_lost,sack_fumbles_lost,\
+rushing_fumbles_lost,receiving_fumbles_lost,sack_fumbles_lost,fumbles_lost_total\n\
+00-0000001,2026,16,REG,PHI,HOU,1,0,0,2\n";
+        let stats = parse("stats_player_week_2026.csv", csv.as_bytes()).unwrap();
+        assert_eq!(stats[0].fumbles_lost, 2);
+    }
+
+    #[test]
+    fn overflowing_two_point_count_saturates_instead_of_panicking() {
+        let csv = "player_id,season,week,season_type,team,opponent_team,\
 passing_2pt_conversions,rushing_2pt_conversions,receiving_2pt_conversions\n\
 00-0000001,2025,1,REG,GB,CHI,\
-99999999999999999999,99999999999999999999,99999999999999999999,\
 99999999999999999999,99999999999999999999,99999999999999999999\n";
         let stats = parse("stats_player_week_2025.csv", csv.as_bytes()).unwrap();
         assert_eq!(stats.len(), 1);
-        assert_eq!(stats[0].fumbles_lost, u32::MAX);
         assert_eq!(stats[0].two_point_conversions, u32::MAX);
     }
 
