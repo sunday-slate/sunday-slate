@@ -13,10 +13,10 @@ use nfl_data::{DfsPosition, ScoreStatus, Snapshot};
 use serde::Deserialize;
 use strum::IntoEnumIterator;
 use tokio::sync::watch;
-use tokio::time::Instant;
 
 use crate::auth::CurrentUser;
 use crate::chrome::{Chrome, Tab};
+use crate::contests::frame_pace::{FramePace, PLAYER_LIST_SPACING};
 use crate::contests::players::{self, ContestPlayers, PlayerRow};
 use crate::contests::service::{
     self as contests_service, ContestDetails, ContestRow, EntryRow, GameRow, Upcoming, WaitingRow,
@@ -330,12 +330,10 @@ enum ContestView {
 }
 
 impl ContestView {
-    /// A slate's games each publish on their own poll, and the player list is
-    /// hundreds of rows, so it sends at most one frame per poll interval.
     fn frame_spacing(self) -> Duration {
         match self {
             Self::Leaderboard => Duration::ZERO,
-            Self::Players { .. } => Duration::from_secs(20),
+            Self::Players { .. } => PLAYER_LIST_SPACING,
         }
     }
 }
@@ -388,7 +386,7 @@ async fn contest_events(
     }
     let mut stream = ContestStream {
         last_sent: String::new(),
-        revisions: state.nfl.subscribe(),
+        pace: FramePace::new(state.nfl.subscribe(), view.frame_spacing()),
         seen: state.nfl.snapshot(),
         shutdown: state.shutdown.subscribe(),
         state,
@@ -397,7 +395,6 @@ async fn contest_events(
         contest_id,
         view,
         official_sent: false,
-        next_frame_at: Instant::now(),
     };
     let frame = stream.load_frame().await?;
     if !frame.streaming {
@@ -405,7 +402,7 @@ async fn contest_events(
     }
     let initial = Event::default().data(&frame.html);
     stream.last_sent = frame.html;
-    stream.next_frame_at = Instant::now() + view.frame_spacing();
+    stream.pace.frame_sent();
 
     let updates = stream::unfold(stream, |mut stream| async move {
         let event = stream.next_event().await?;
@@ -423,7 +420,7 @@ struct ContestStream {
     last_sent: String,
     /// The publication behind the last loaded frame.
     seen: Arc<Snapshot>,
-    revisions: watch::Receiver<u64>,
+    pace: FramePace,
     shutdown: watch::Receiver<bool>,
     state: AppState,
     user_id: i64,
@@ -431,7 +428,6 @@ struct ContestStream {
     contest_id: SlateId,
     view: ContestView,
     official_sent: bool,
-    next_frame_at: Instant,
 }
 
 impl ContestStream {
@@ -480,7 +476,7 @@ impl ContestStream {
                 continue;
             }
             self.official_sent = frame.official;
-            self.next_frame_at = Instant::now() + self.view.frame_spacing();
+            self.pace.frame_sent();
             let event = Event::default().data(&frame.html);
             self.last_sent = frame.html;
             return Some(event);
@@ -489,17 +485,10 @@ impl ContestStream {
 
     /// Wait until a revision is due a frame. `None` on shutdown.
     async fn next_revision(&mut self) -> Option<()> {
-        let ready = async {
-            self.revisions.changed().await.ok()?;
-            tokio::time::sleep_until(self.next_frame_at).await;
-            // Revisions that arrived during the wait share this frame.
-            self.revisions.mark_unchanged();
-            Some(())
-        };
         tokio::select! {
             biased;
             _ = self.shutdown.wait_for(|stopped| *stopped) => None,
-            ready = ready => ready,
+            due = self.pace.next_revision() => due,
         }
     }
 

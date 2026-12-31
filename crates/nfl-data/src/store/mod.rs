@@ -18,7 +18,7 @@ static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 /// A read-only reader pool and a single-connection writer pool for file
 /// databases: writes only happen inside `write_tx` on the writer, and the
 /// reader rejects writes at the database level. Fresh in-memory stores (test
-/// only) alias one shared pool instead, like sunday-slate's `Db::test`.
+/// only) alias one shared pool instead.
 #[derive(Clone)]
 pub(crate) struct Store {
     read: SqlitePool,
@@ -35,8 +35,8 @@ impl Store {
 
     /// Fresh, empty, test-only store: one shared in-memory pool serving both
     /// reads and writes. Separate `:memory:` connections would be distinct
-    /// databases, so — like sunday-slate's `Db::test` — both accessors alias
-    /// the same pool and the reader/writer split does not apply here.
+    /// databases, so both accessors alias the same pool and the reader/writer
+    /// split does not apply here.
     pub(crate) async fn in_memory() -> Result<Self, NflDataError> {
         let pool = SqlitePoolOptions::new()
             .max_connections(1)

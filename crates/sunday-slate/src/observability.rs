@@ -31,10 +31,8 @@ const AUTH_PATHS: [&str; 6] = [
     "/invite",
 ];
 
-const AUTH_PREFIXES: [&str; 2] = ["/invite/", "/__test/login/"];
-
 fn is_auth_path(path: &str) -> bool {
-    AUTH_PATHS.contains(&path) || AUTH_PREFIXES.iter().any(|prefix| path.starts_with(prefix))
+    AUTH_PATHS.contains(&path) || path.starts_with("/invite/")
 }
 
 /// JSON and form bodies are eligible; multipart is logged by its handlers.
@@ -789,7 +787,6 @@ mod tests {
                 "/setup",
                 "/invite",
                 "/invite/create-user",
-                "/__test/login/1",
             ];
             for (index, path) in excluded.iter().enumerate() {
                 let sentinel = format!("AUTH_SENTINEL_{index}");

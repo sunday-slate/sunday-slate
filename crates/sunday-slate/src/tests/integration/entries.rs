@@ -4,13 +4,14 @@ use crate::entries::Lineup;
 use crate::standings::service as standings_service;
 use http::StatusCode;
 use nfl_data::{
-    Game, PlayerWeekStats as NflPlayerWeekStats, Season, TeamAbbr,
+    Game, InjuryDesignation, PlayerWeekStats as NflPlayerWeekStats, Season, TeamAbbr,
     TeamWeekStats as NflTeamWeekStats,
 };
 use nfl_data::{Player, ScoreStatus, SeasonWeek, Week, slates::SlateId};
 use sqlx::SqlitePool;
 
-use std::collections::HashMap;
+use nfl_fakes::Projections;
+use nfl_model::NflPlayerId;
 use std::{slice, sync::Arc};
 use time::OffsetDateTime;
 use time::macros::datetime;
@@ -204,43 +205,7 @@ async fn non_owner_before_kickoff_sees_note_not_picks() {
 
 #[tokio::test]
 async fn current_injury_reaches_the_saved_lineup_preview() {
-    use nfl_data::{InjuryDesignation, Tank01Config};
-    use nfl_model::NflPlayerId;
-    use std::time::Duration;
-    use utils::Secret;
-    use wiremock::{
-        Mock, MockServer, ResponseTemplate,
-        matchers::{method, path},
-    };
-
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/getNFLInjuriesByDate"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "statusCode": 200,
-            "body": {
-                "injList": [{
-                    "playerID": "1001",
-                    "longName": "Alpha Runner",
-                    "team": "KC",
-                    "pos": "RB",
-                    "designation": "Q"
-                }],
-                "injDate": "20250907"
-            }
-        })))
-        .mount(&server)
-        .await;
-    let app = TestApp::new_with(|config| {
-        config.nfl.season = Season(2025);
-        config.nfl.now_override = Some(BEFORE_KICKOFF);
-        config.nfl.tank01 = Some(
-            Tank01Config::new(Secret::new("test-injury-key"))
-                .with_base_url(server.uri())
-                .with_rapidapi_host("mock.rapidapi.example"),
-        );
-    })
-    .await;
+    let app = TestApp::live_at(BEFORE_KICKOFF).await;
     let pool = app.pool.clone();
     let owner = factories::team(&pool, TeamOptions::default()).await;
     let mut players = lineup_players("00-A");
@@ -254,22 +219,14 @@ async fn current_injury_reaches_the_saved_lineup_preview() {
     before.assert_status_ok();
     assert!(!before.text().contains(designation));
 
+    app.tank01.report_questionable(&players[0]);
     app.nfl.start_background_tasks();
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            if app
-                .nfl
-                .snapshot()
-                .player(&slate, &NflPlayerId("00-A".into()))
-                .is_some_and(|player| player.injury == Some(InjuryDesignation::Questionable))
-            {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+    app.wait_until(|snapshot| {
+        snapshot
+            .player(&slate, &NflPlayerId("00-A".into()))
+            .is_some_and(|player| player.injury == Some(InjuryDesignation::Questionable))
     })
-    .await
-    .expect("injury report reaches the published salary row");
+    .await;
 
     for url in [
         format!("/contests/{}/draft-entry", slate.0),
@@ -927,23 +884,41 @@ async fn stored_results_reach_every_surface() {
     assert_eq!(team_row_points(&beta_page, slate), "30.00");
 }
 
+/// Start the background tasks and wait for Tank01's week 1 projections: `player` runs for
+/// `rushing_yards`, and KC's defense has `sacks` and 4.00 for allowing 10 points.
+async fn receive_projections(
+    app: &TestApp,
+    slate: SlateId,
+    player: &Player,
+    rushing_yards: f64,
+    sacks: f64,
+) {
+    app.tank01.project(&Projections {
+        season_week: week1(),
+        player,
+        rushing_yards,
+        defense: TeamAbbr::KC,
+        sacks,
+    });
+    app.nfl.start_background_tasks();
+    app.wait_until(|snapshot| {
+        snapshot
+            .defense(&slate, &TeamAbbr::KC)
+            .is_some_and(|defense| defense.projected_points.is_some())
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn final_entry_shows_its_stored_pregame_projection() {
-    let app = TestApp::at(KICKOFF).await;
+    let app = TestApp::live_at(KICKOFF).await;
     let pool = app.pool.clone();
     let a = factories::team(&pool, TeamOptions::default()).await;
     let mut players = stored_lineup_players();
     players[0].espn_id = Some("1001".into());
     let slate = publish_slate(&app, week1(), &[scheduled_game()], &players).await;
     let alpha = factories::full_entry(&pool, slate, a.team.id, "00-A").await;
-    app.nfl
-        .seed_projections_for_test(
-            week1(),
-            &HashMap::from([("1001", 18.5)]),
-            &HashMap::from([(TeamAbbr::KC, 7.25)]),
-        )
-        .await
-        .unwrap();
+    receive_projections(&app, slate, &players[0], 185.0, 3.25).await;
     seed_stored_results(&app, 150, 1, 200, 0, true).await;
     upload_slate(&app, week1(), &[scheduled_game()], &players).await;
 
@@ -963,7 +938,7 @@ async fn final_entry_shows_its_stored_pregame_projection() {
 
 #[tokio::test]
 async fn preview_header_totals_the_projections_the_rows_show() {
-    let app = TestApp::at(BEFORE_KICKOFF).await;
+    let app = TestApp::live_at(BEFORE_KICKOFF).await;
     let pool = app.pool.clone();
     let a = factories::team(&pool, TeamOptions::default()).await;
     let mut players = stored_lineup_players();
@@ -985,15 +960,7 @@ async fn preview_header_totals_the_projections_the_rows_show() {
         "{unprojected}"
     );
 
-    app.nfl
-        .seed_projections_for_test(
-            week1(),
-            &HashMap::from([("1001", 18.44)]),
-            &HashMap::from([(TeamAbbr::KC, 7.24)]),
-        )
-        .await
-        .unwrap();
-    upload_slate(&app, week1(), &[scheduled_game()], &players).await;
+    receive_projections(&app, slate, &players[0], 184.4, 3.24).await;
 
     let body = app.get(&format!("/entries/{alpha}")).await.text();
     let lineup = text_of(&body, "main");
