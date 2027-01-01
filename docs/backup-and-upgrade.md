@@ -94,7 +94,7 @@ Back up, then set the new version in the input URL in `flake.nix` and run
 `sudo nixos-rebuild switch`:
 
 ```nix
-inputs.sunday-slate.url = "github:sunday-slate/sunday-slate/v0.4.0";
+inputs.sunday-slate.url = "github:sunday-slate/sunday-slate/v0.4.1";
 ```
 
 ### Downgrade

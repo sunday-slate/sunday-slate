@@ -1110,7 +1110,7 @@ dependencies = [
 
 [[package]]
 name = "fanduel-data"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "csv",
  "nfl-model",
@@ -2101,7 +2101,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "nfl-data"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "arc-swap",
  "askama",
@@ -2132,7 +2132,7 @@ dependencies = [
 
 [[package]]
 name = "nfl-fakes"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "csv",
  "nfl-model",
@@ -2145,7 +2145,7 @@ dependencies = [
 
 [[package]]
 name = "nfl-model"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "serde",
  "sqlx",
@@ -2157,7 +2157,7 @@ dependencies = [
 
 [[package]]
 name = "nflverse-data"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "csv",
  "flate2",
@@ -3595,7 +3595,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "sunday-slate"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "askama",
@@ -3692,7 +3692,7 @@ dependencies = [
 
 [[package]]
 name = "tank01-data"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "nfl-model",
  "reqwest",
@@ -4279,7 +4279,7 @@ checksum = "b6c140620e7ffbb22c2dee59cafe6084a59b5ffc27a8859a5f0d494b5d52b6be"
 
 [[package]]
 name = "utils"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "tempfile",
  "thiserror",

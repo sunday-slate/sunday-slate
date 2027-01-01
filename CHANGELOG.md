@@ -2,6 +2,12 @@
 
 What changed in each release of Sunday Slate, newest first.
 
+## 0.4.1 - 2027-01-01
+
+### Changed
+
+- Requests to ESPN download about a tenth as much data.
+
 ## 0.4.0 - 2026-12-31
 
 ### Added
