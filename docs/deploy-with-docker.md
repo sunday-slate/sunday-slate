@@ -2,7 +2,7 @@
 
 Each release is published as `ghcr.io/sunday-slate/sunday-slate` for amd64 and
 arm64 Linux. The `latest` tag is the newest release. To pin a version, use its
-number as the tag, such as `:0.4.0`. The app runs in one container and keeps its
+number as the tag, such as `:0.4.1`. The app runs in one container and keeps its
 data in a volume at `/data`.
 
 ## Run
