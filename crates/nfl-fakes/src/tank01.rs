@@ -1,12 +1,26 @@
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 use wiremock::matchers::method;
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
+use nfl_model::TeamAbbr;
+
 use crate::Projections;
 
 const PROJECTIONS: &str = "/getNFLProjections";
+const SALARIES: &str = "/getNFLDFS";
+
+/// One row of a salary list.
+pub struct Tank01Salary<'a> {
+    /// Empty for a defense.
+    pub espn_id: &'a str,
+    pub name: &'a str,
+    pub team: TeamAbbr,
+    pub position: &'a str,
+    pub salary: u32,
+}
 
 /// Tank01 with the answers a test has set. It answers 404 to any other request.
 pub struct FakeTank01 {
@@ -17,6 +31,8 @@ pub struct FakeTank01 {
 #[derive(Default)]
 struct Data {
     projections: Option<Value>,
+    salaries: Option<Value>,
+    salaries_on: HashMap<String, Value>,
 }
 
 impl FakeTank01 {
@@ -30,6 +46,12 @@ impl FakeTank01 {
                 let data = answers.lock().unwrap();
                 let body = match request.url.path() {
                     PROJECTIONS => data.projections.clone(),
+                    SALARIES => request
+                        .url
+                        .query_pairs()
+                        .find(|(name, _)| name == "date")
+                        .and_then(|(_, date)| data.salaries_on.get(date.as_ref()).cloned())
+                        .or_else(|| data.salaries.clone()),
                     _ => None,
                 };
                 match body {
@@ -57,6 +79,22 @@ impl FakeTank01 {
             .len()
     }
 
+    /// Replaces the FanDuel list of every day without its own. An empty one is answered like a
+    /// day without a list.
+    pub fn list_salaries(&self, salaries: &[Tank01Salary]) {
+        self.data.lock().unwrap().salaries = Some(salary_list(salaries));
+    }
+
+    /// Replaces the FanDuel list of one day, written `YYYYMMDD`.
+    pub fn list_salaries_on(&self, date: &str, salaries: &[Tank01Salary]) {
+        let list = salary_list(salaries);
+        self.data
+            .lock()
+            .unwrap()
+            .salaries_on
+            .insert(date.into(), list);
+    }
+
     /// Replaces the projections. Every week's request gets them, and the server ignores
     /// another week's.
     pub fn project(&self, projections: &Projections) {
@@ -77,4 +115,23 @@ impl FakeTank01 {
             }},
         }));
     }
+}
+
+fn salary_list(salaries: &[Tank01Salary]) -> Value {
+    if salaries.is_empty() {
+        return json!({});
+    }
+    let list: Vec<Value> = salaries
+        .iter()
+        .map(|row| {
+            json!({
+                "longName": row.name,
+                "playerID": row.espn_id,
+                "pos": row.position,
+                "salary": row.salary.to_string(),
+                "team": row.team.as_str(),
+            })
+        })
+        .collect();
+    json!({"fanduel": list})
 }

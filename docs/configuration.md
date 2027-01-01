@@ -67,7 +67,8 @@ from `/_dev/mail`. Messages there are kept in memory until the server restarts.
 `storage_dir` contains all server data:
 
 - `sunday-slate.db`: accounts, leagues, teams and lineups
-- `fanduel-data.db`: imported FanDuel salaries
+- `fanduel-data.db`: uploaded FanDuel salaries
+- `tank01-data.db`: FanDuel salaries from Tank01
 - `nfl-data.db`: weekly slates, player links and projections
 - `media/`: team logos and player images
 - `sunday-slate-sessions.db`: login sessions

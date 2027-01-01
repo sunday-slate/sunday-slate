@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO salaries\n                     (season_week, espn_player_id, name, team, position, first_salary,\n                      latest_salary, added_at, last_seen_at)\n                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?7)\n                 ON CONFLICT (season_week, espn_player_id) WHERE position <> 'DST' DO UPDATE\n                 SET team = excluded.team,\n                     latest_salary = excluded.latest_salary,\n                     last_seen_at = excluded.last_seen_at\n                 ON CONFLICT (season_week, team) WHERE position = 'DST' DO UPDATE\n                 SET latest_salary = excluded.latest_salary,\n                     last_seen_at = excluded.last_seen_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "b106750e4b8b286481cfc5dae145ef87fdc537f1ce442db5627acfb6f1d0e0d8"
+}

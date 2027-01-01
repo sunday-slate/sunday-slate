@@ -3,6 +3,7 @@ mod import;
 mod link;
 mod list;
 mod matcher;
+mod tank01;
 
 pub(crate) use import::ImportOutcome;
 pub(crate) use link::LinkOutcome;

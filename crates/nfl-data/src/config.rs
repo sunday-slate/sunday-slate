@@ -5,6 +5,7 @@ use std::time::Duration;
 pub struct NflDataConfig {
     pub nflverse_database_url: String,
     pub fanduel_database_url: String,
+    pub tank01_database_url: String,
     pub database_url: String,
     /// Application season carried by connected [`NflData`](crate::NflData) handles,
     /// and the only season the nflverse cache holds.
@@ -12,7 +13,8 @@ pub struct NflDataConfig {
     pub github_api_base: String,
     /// Background refresh cadence; `None` disables it.
     pub refresh_interval: Option<Duration>,
-    /// Tank01 access for projections in the playoffs; needs `espn` and `sleeper` too.
+    /// Tank01 access for salaries, and for projections in the playoffs, which need `espn` and
+    /// `sleeper` too.
     pub tank01: Option<crate::Tank01Config>,
     /// ESPN access for live scores, injuries, player pages and projections.
     pub espn: Option<crate::EspnConfig>,
@@ -21,12 +23,13 @@ pub struct NflDataConfig {
 }
 
 impl NflDataConfig {
-    /// The three databases in `storage_dir`, with scheduled sync and every other source off.
+    /// The four databases in `storage_dir`, with scheduled sync and every other source off.
     pub fn in_dir(storage_dir: &Path, season: nfl_model::Season) -> Self {
         let url = |file: &str| format!("sqlite://{}", storage_dir.join(file).display());
         Self {
             nflverse_database_url: url(nflverse_data::CACHE_FILE),
             fanduel_database_url: url("fanduel-data.db"),
+            tank01_database_url: url("tank01-data.db"),
             database_url: url("nfl-data.db"),
             season,
             github_api_base: nflverse_data::NflverseDataConfig::default().github_api_base,
@@ -63,6 +66,7 @@ mod tests {
         let nflverse: nflverse_data::NflverseDataConfig = NflDataConfig {
             nflverse_database_url: "sqlite://cache.db".into(),
             fanduel_database_url: "sqlite://fanduel.db".into(),
+            tank01_database_url: "sqlite://tank01.db".into(),
             database_url: "sqlite://nfl-data.db".into(),
             season: nfl_model::Season(2025),
             github_api_base: "https://api.example.test".into(),

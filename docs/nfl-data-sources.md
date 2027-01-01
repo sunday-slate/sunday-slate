@@ -1,10 +1,11 @@
 # NFL data
 
 Schedules, rosters and official stats come from
-[nflverse](https://github.com/nflverse), a free public dataset. FanDuel salaries
-are imported from a CSV file each week. Live scores, injury designations and
-projected points come from ESPN and Sleeper, which need no account or setting.
-Tank01 is optional and adds projected points in the playoffs.
+[nflverse](https://github.com/nflverse), a free public dataset. Live
+scores, injury designations and projected points come from ESPN and Sleeper,
+which need no account or setting. FanDuel salaries come from Tank01, which is
+optional, or from a CSV file an admin uploads each week. Tank01 also adds
+projected points in the playoffs.
 
 ## nflverse
 
@@ -21,9 +22,22 @@ fetch them at `/admin/avatars`.
 
 ## Salaries
 
-Lineups can only include players with a salary. Salaries come from the FanDuel
-player list, which an admin uploads each week. For the steps, see
+Lineups can only include players with a salary. A week uses the FanDuel
+salary file an admin uploaded, or [Tank01's](#tank01) salaries if there is no
+file. The two are never mixed within a week. For the steps, see
 [Weekly tasks](first-run.md#weekly-tasks).
+
+Tank01's salaries load from Tuesday to Saturday, after one of the hourly nflverse
+checks. The first load of a week waits until the previous week has official stats,
+because live scoring follows the latest week with salaries. After that, the server
+loads the list once a day and adds new players. A salary never changes after it is
+loaded, so saved lineups stay under the cap.
+
+Earlier weeks of the season without a list from Tank01 are loaded too, each from the
+list of its Saturday.
+
+The link between a player in the salaries and the NFL data is saved for later
+weeks, and applies to both sources.
 
 ## ESPN
 
@@ -78,9 +92,12 @@ there are no projected points then.
 ## Tank01
 
 [Tank01](https://rapidapi.com/tank01/api/tank01-nfl-live-in-game-real-time-statistics-nfl)
-is an optional service on RapidAPI. With an API key, the server gets projected points for
-the playoffs from it, every 6 hours. It is not used in the regular season. The free plan,
-with 1,000 requests a month, is enough.
+is an optional service on RapidAPI. With an API key, the server gets these from it:
+
+- The week's FanDuel [salaries](#salaries), once a day from Tuesday to Saturday.
+- Projected points for the playoffs, every 6 hours.
+
+The free plan, with 1,000 requests a month, is enough.
 
 Set the key as [`SUNDAY_SLATE_TANK01_API_KEY`](configuration.md#secrets).
 

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO player_links (fd_player_id, gsis_player_id, espn_player_id)\n               VALUES (?, ?, ?)\n               ON CONFLICT (gsis_player_id) DO UPDATE\n               SET fd_player_id = COALESCE(fd_player_id, excluded.fd_player_id),\n                   espn_player_id = CASE\n                       WHEN excluded.fd_player_id IS NULL THEN excluded.espn_player_id\n                       ELSE COALESCE(espn_player_id, excluded.espn_player_id)\n                   END\n               WHERE fd_player_id IS NULL OR excluded.fd_player_id IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "8c9af03fd6ebc7cbf8699e7511f49a962b54550c57f669d6eab1aa6b1988814d"
+}

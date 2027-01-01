@@ -5,6 +5,7 @@ use std::sync::{Arc, Weak, atomic::Ordering};
 use std::time::Instant;
 
 use nflverse_data::{Dataset, SyncEvent};
+use time::OffsetDateTime;
 use tracing::Instrument;
 
 use crate::slates::{self, Slate, SlateId};
@@ -81,7 +82,7 @@ impl NflData {
                 let Some(nfl) = Weak::upgrade(&updates) else {
                     return;
                 };
-                nfl.apply_sync_event(event).await;
+                nfl.apply_sync_event(event, OffsetDateTime::now_utc()).await;
             }
         });
         *self
@@ -102,9 +103,10 @@ impl NflData {
 
     /// Apply one completed sync: republish when the configured season's data
     /// changed, otherwise reconcile the slates unless the sync failed. Missing
-    /// player ids are filled first, even after a failed sync, and projections are
-    /// backfilled afterwards in the background.
-    async fn apply_sync_event(&self, event: SyncEvent) {
+    /// player ids are filled first, even after a failed sync. Afterwards
+    /// projections are backfilled in the background and salaries are loaded from
+    /// Tank01, which can only start once the sync has the previous week's stats.
+    pub(crate) async fn apply_sync_event(&self, event: SyncEvent, now: OffsetDateTime) {
         let relevant = event
             .updates
             .iter()
@@ -137,6 +139,9 @@ impl NflData {
             // Failures were logged at the operation that failed.
             drop(outcome);
             self.projections.request_backfill();
+            if let Err(error) = self.load_tank01_salaries(now).await {
+                tracing::warn!(error = %error, "loading salaries from Tank01 failed");
+            }
         }
         .instrument(span)
         .await

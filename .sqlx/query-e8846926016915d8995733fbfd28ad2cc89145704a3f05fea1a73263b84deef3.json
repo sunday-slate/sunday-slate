@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT season_week AS \"season_week: SeasonWeek\"\n               FROM salaries ORDER BY season_week",
+  "describe": {
+    "columns": [
+      {
+        "name": "season_week: SeasonWeek",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "salaries",
+            "name": "season_week"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e8846926016915d8995733fbfd28ad2cc89145704a3f05fea1a73263b84deef3"
+}

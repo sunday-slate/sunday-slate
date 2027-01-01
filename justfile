@@ -7,6 +7,9 @@ NFLVERSE_DATABASE_URL := "sqlite://./storage/nflverse-cache.db"
 export FANDUEL_DATABASE_FILE := "./storage/fanduel-data.db"
 export FANDUEL_DATABASE_URL := "sqlite://./storage/fanduel-data.db"
 
+export TANK01_DATABASE_FILE := "./storage/tank01-data.db"
+export TANK01_DATABASE_URL := "sqlite://./storage/tank01-data.db"
+
 export NFL_DATA_DATABASE_FILE := "./storage/nfl-data.db"
 export NFL_DATA_DATABASE_URL := "sqlite://./storage/nfl-data.db"
 
@@ -90,7 +93,7 @@ sqlx-cache:
     cargo sqlx prepare --workspace
 
 
-# Run migrations for the application, nflverse, FanDuel, and NFL data stores; create DBs if missing.
+# Run migrations for the application, nflverse, FanDuel, Tank01, and NFL data stores; create DBs if missing.
 [group('db')]
 db-migrate:
     mkdir -p storage
@@ -100,13 +103,15 @@ db-migrate:
     DATABASE_URL="{{NFLVERSE_DATABASE_URL}}" cargo sqlx migrate run --source crates/nflverse-data/migrations
     touch $FANDUEL_DATABASE_FILE
     DATABASE_URL="$FANDUEL_DATABASE_URL" cargo sqlx migrate run --source crates/fanduel-data/migrations
+    touch $TANK01_DATABASE_FILE
+    DATABASE_URL="$TANK01_DATABASE_URL" cargo sqlx migrate run --source crates/tank01-data/migrations
     touch $NFL_DATA_DATABASE_FILE
     DATABASE_URL="$NFL_DATA_DATABASE_URL" cargo sqlx migrate run --source crates/nfl-data/migrations
 
-# Browse application, nflverse, FanDuel, and NFL data DBs in Datasette (read-only).
+# Browse application, nflverse, FanDuel, Tank01, and NFL data DBs in Datasette (read-only).
 [group('db')]
 db-browser:
-    uvx datasette serve --crossdb $DATABASE_FILE $NFLVERSE_DATABASE_FILE $FANDUEL_DATABASE_FILE $NFL_DATA_DATABASE_FILE
+    uvx datasette serve --crossdb $DATABASE_FILE $NFLVERSE_DATABASE_FILE $FANDUEL_DATABASE_FILE $TANK01_DATABASE_FILE $NFL_DATA_DATABASE_FILE
 
 # Update dependencies and run tests
 [group('deps')]
