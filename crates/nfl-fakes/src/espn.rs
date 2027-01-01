@@ -215,7 +215,7 @@ fn asks_for_player_info(request: &Request) -> bool {
     request
         .url
         .query_pairs()
-        .any(|(key, value)| key == "view" && value == "kona_player_info")
+        .any(|(key, value)| key == "view" && value == "kona_player_info_edit_draft_strategy")
 }
 
 /// ESPN sends a week's projections only when the filter names them.

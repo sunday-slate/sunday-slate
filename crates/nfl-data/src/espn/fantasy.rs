@@ -112,7 +112,8 @@ impl EspnClient {
             .http
             .get(url)
             .query(&[
-                ("view", "kona_player_info"),
+                // The same stats and injuries as `kona_player_info`, at a tenth of the size.
+                ("view", "kona_player_info_edit_draft_strategy"),
                 ("scoringPeriodId", &week.week.0.to_string()),
             ])
             .header("x-fantasy-filter", filter.to_string())
