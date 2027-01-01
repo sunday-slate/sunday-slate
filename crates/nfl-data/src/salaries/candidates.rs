@@ -1,5 +1,5 @@
 use crate::NflDataError;
-use fanduel_data::SalariedPlayer;
+use crate::salaries::Salary;
 use nfl_model::{Player, SeasonWeek, TeamAbbr, WeeklyRosterEntry};
 
 pub struct Candidate {
@@ -79,16 +79,16 @@ pub(crate) async fn suggestion_for(
     nfl: &crate::NflData,
     reconciled_gsis_ids: &[String],
     season_week: &SeasonWeek,
-    salary: &SalariedPlayer,
+    salary: &Salary,
 ) -> Result<Option<Candidate>, NflDataError> {
     let Some(player) = &salary.player else {
         return Ok(None);
     };
     let entries = nfl.weekly_roster(*season_week, &salary.team).await?;
     let index = super::matcher::RosterIndex::build(&entries);
-    let name = format!("{} {}", player.first_name, player.last_name);
 
-    let Some(gsis_id) = index.suggest_one(&name, salary.team.as_str(), salary.position.into())
+    let Some(gsis_id) =
+        index.suggest_one(&player.name, salary.team.as_str(), salary.position.into())
     else {
         return Ok(None);
     };

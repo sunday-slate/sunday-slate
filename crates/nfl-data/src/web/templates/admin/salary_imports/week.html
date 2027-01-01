@@ -9,7 +9,7 @@
     {% for player in overview.unmatched %}
     <li>
       <a class="flex flex-wrap justify-between gap-2 rounded-box border border-base-300 p-4" href="/nfl-data-admin/salary-imports/{{ overview.encoded }}/players/{{ player.player_id }}">
-        <span>{{ player.first_name }} {{ player.last_name }} · {{ player.team }} · {{ player.position }}</span>
+        <span>{{ player.name }} · {{ player.team }} · {{ player.position }}</span>
         <span>{{ player.salary }}</span>
       </a>
     </li>

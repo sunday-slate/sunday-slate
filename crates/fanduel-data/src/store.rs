@@ -1,9 +1,8 @@
 use crate::{FanduelDataError, Game, Matchup, Player, SalariedPlayer};
 use nfl_model::{DfsPosition, SeasonWeek, TeamAbbr};
+use sqlx::SqlitePool;
 use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
-use sqlx::{QueryBuilder, Sqlite, SqlitePool};
-use std::collections::BTreeMap;
 use std::{collections::HashMap, str::FromStr};
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
@@ -167,62 +166,17 @@ impl Store {
         .await?)
     }
 
-    pub(crate) async fn salary_counts_by_week(
-        &self,
-    ) -> Result<BTreeMap<SeasonWeek, usize>, FanduelDataError> {
-        let rows = sqlx::query!(
+    pub(crate) async fn weeks(&self) -> Result<Vec<SeasonWeek>, FanduelDataError> {
+        Ok(sqlx::query_scalar!(
             r#"
-           SELECT
-               games.season_week AS "season_week: SeasonWeek",
-               COUNT(*) AS "salary_count: u32"
+           SELECT DISTINCT games.season_week AS "season_week: SeasonWeek"
            FROM salaries
            JOIN games ON games.id = salaries.game_id
-           GROUP BY games.season_week
+           ORDER BY games.season_week
            "#
         )
         .fetch_all(&self.pool)
-        .await?;
-
-        Ok(rows
-            .into_iter()
-            .map(|row| (row.season_week, row.salary_count as usize))
-            .collect())
-    }
-
-    pub(crate) async fn unmatched_counts_by_week(
-        &self,
-        matched_ids: &[u32],
-    ) -> Result<BTreeMap<SeasonWeek, usize>, FanduelDataError> {
-        let mut query = QueryBuilder::<Sqlite>::new(
-            r#"
-            SELECT
-                games.season_week,
-                COUNT(*) AS salary_count
-            FROM salaries
-            JOIN games ON games.id = salaries.game_id
-            WHERE salaries.player_id IS NOT NULL
-            "#,
-        );
-
-        // DST rows are always matched; an empty list leaves every player unmatched.
-        if !matched_ids.is_empty() {
-            query.push(" AND salaries.player_id NOT IN (");
-
-            let mut separated = query.separated(", ");
-            for &id in matched_ids {
-                separated.push_bind(id);
-            }
-            separated.push_unseparated(")");
-        }
-
-        query.push(" GROUP BY games.season_week");
-
-        let rows = query
-            .build_query_as::<(SeasonWeek, u32)>()
-            .fetch_all(&self.pool)
-            .await?;
-
-        Ok(rows.into_iter().map(|(w, c)| (w, c as usize)).collect())
+        .await?)
     }
 }
 
@@ -261,7 +215,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn salary_counts_by_week_groups_complete_season_weeks() {
+    async fn weeks_are_listed_once() {
         let (store, _dir) = temp_store().await;
         let regular = salary(
             DfsPosition::Qb,
@@ -284,81 +238,8 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            store.salary_counts_by_week().await.unwrap(),
-            vec![
-                (
-                    SeasonWeek::from_week(Week(19)).expect("valid season week"),
-                    1
-                ),
-                (
-                    SeasonWeek::from_week(Week(1)).expect("valid season week"),
-                    2
-                )
-            ]
-            .into_iter()
-            .collect()
-        );
-    }
-
-    #[tokio::test]
-    async fn unmatched_counts_exclude_dst_and_matched_players() {
-        let (store, _dir) = temp_store().await;
-        assert!(
-            store
-                .unmatched_counts_by_week(&[])
-                .await
-                .unwrap()
-                .is_empty()
-        );
-
-        store
-            .save_salaried_players(&[
-                salary(
-                    DfsPosition::Qb,
-                    Some(Player {
-                        id: 62239,
-                        first_name: "Josh".into(),
-                        last_name: "Allen".into(),
-                    }),
-                    TeamAbbr::BUF,
-                    8200,
-                ),
-                salary(
-                    DfsPosition::Wr,
-                    Some(Player {
-                        id: 99999,
-                        first_name: "Mystery".into(),
-                        last_name: "Receiver".into(),
-                    }),
-                    TeamAbbr::NYJ,
-                    5000,
-                ),
-                salary(DfsPosition::Dst, None, TeamAbbr::BUF, 3500),
-            ])
-            .await
-            .unwrap();
-
-        assert_eq!(
-            store.unmatched_counts_by_week(&[]).await.unwrap(),
-            BTreeMap::from([(
-                SeasonWeek::from_week(Week(1)).expect("valid season week"),
-                2
-            )])
-        );
-        assert_eq!(
-            store.unmatched_counts_by_week(&[62239]).await.unwrap(),
-            BTreeMap::from([(
-                SeasonWeek::from_week(Week(1)).expect("valid season week"),
-                1
-            )])
-        );
-        // Weeks with no unmatched players are omitted rather than returned with zero.
-        assert!(
-            store
-                .unmatched_counts_by_week(&[62239, 99999])
-                .await
-                .unwrap()
-                .is_empty()
+            store.weeks().await.unwrap(),
+            [1, 19].map(|week| SeasonWeek::from_week(Week(week)).expect("valid season week"))
         );
     }
 

@@ -106,17 +106,17 @@ fn seeded_players() -> Vec<Player> {
 fn seeded_links() -> Vec<PlayerLink> {
     vec![
         PlayerLink {
-            fd_player_id: 1,
+            fd_player_id: Some(1),
             gsis_player_id: "00-MACK".into(),
             espn_player_id: None,
         },
         PlayerLink {
-            fd_player_id: 2,
+            fd_player_id: Some(2),
             gsis_player_id: "00-ZACK".into(),
             espn_player_id: None,
         },
         PlayerLink {
-            fd_player_id: 3,
+            fd_player_id: Some(3),
             gsis_player_id: "00-GAMMA".into(),
             espn_player_id: None,
         },
@@ -675,12 +675,12 @@ async fn same_week_slates_become_available_independently() {
         &nfl.store,
         &[
             PlayerLink {
-                fd_player_id: 1,
+                fd_player_id: Some(1),
                 gsis_player_id: "00-MACK".into(),
                 espn_player_id: Some("ESPN-MACK".into()),
             },
             PlayerLink {
-                fd_player_id: 6,
+                fd_player_id: Some(6),
                 gsis_player_id: "00-HOLIDAY".into(),
                 espn_player_id: Some("ESPN-HOLIDAY".into()),
             },
@@ -1071,17 +1071,17 @@ async fn two_populated_slates() -> TestNfl {
         &nfl.store,
         &[
             PlayerLink {
-                fd_player_id: 1,
+                fd_player_id: Some(1),
                 gsis_player_id: "00-MACK".into(),
                 espn_player_id: Some("ESPN-MACK".into()),
             },
             PlayerLink {
-                fd_player_id: 2,
+                fd_player_id: Some(2),
                 gsis_player_id: "00-ZACK".into(),
                 espn_player_id: None,
             },
             PlayerLink {
-                fd_player_id: 3,
+                fd_player_id: Some(3),
                 gsis_player_id: "00-GAMMA".into(),
                 espn_player_id: Some("ESPN-GAMMA".into()),
             },

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT fd_player_id AS \"fd_player_id: u32\", gsis_player_id, espn_player_id\n                   FROM player_links\n                   WHERE fd_player_id = ? OR gsis_player_id = ?",
+  "query": "SELECT fd_player_id AS \"fd_player_id: u32\", gsis_player_id, espn_player_id\n                   FROM player_links\n                   WHERE (gsis_player_id = ?1) <> (fd_player_id = ?2)\n                      OR (?2 IS NULL AND (gsis_player_id = ?1) <> (espn_player_id = ?3))",
   "describe": {
     "columns": [
       {
@@ -38,13 +38,13 @@
       }
     ],
     "parameters": {
-      "Right": 2
+      "Right": 3
     },
     "nullable": [
-      false,
+      true,
       false,
       true
     ]
   },
-  "hash": "b54023be40e2ae258fd576b89524d9c32e4ca564f1b25f48f225fc9935e66be6"
+  "hash": "9def757d57ff866d83ba5b59ceabef0092d0bf436989da4a1ff7fef26c86e8b1"
 }

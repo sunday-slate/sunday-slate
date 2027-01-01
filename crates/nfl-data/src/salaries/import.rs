@@ -2,9 +2,9 @@ use std::collections::BTreeSet;
 
 use fanduel_data::SalariedPlayer;
 
-use super::{link_salary_week, save_fanduel_salaries};
+use super::{link_salaries, save_fanduel_salaries};
 use crate::{NflData, NflDataError};
-use nfl_model::SeasonWeek;
+use nfl_model::{SeasonWeek, TeamAbbr};
 
 #[derive(Debug)]
 pub(crate) enum ImportOutcome {
@@ -34,7 +34,7 @@ impl NflData {
         }
         save_fanduel_salaries(&self.fanduel, salaries).await?;
 
-        let linked = link_salary_week(self, season_week, &scheduled).await;
+        let linked = self.link_uploaded_week(season_week, &scheduled).await;
         // Saved salaries are published even when their linking failed.
         let published = self.reconcile_slates_and_rebuild().await;
 
@@ -54,5 +54,17 @@ impl NflData {
             "salary import processed"
         );
         Ok(outcome)
+    }
+
+    async fn link_uploaded_week(
+        &self,
+        season_week: SeasonWeek,
+        scheduled: &BTreeSet<(TeamAbbr, TeamAbbr)>,
+    ) -> Result<(), NflDataError> {
+        let mut salaries = self.week_salaries(season_week).await?;
+        // A stored game can move to another week later; its rows must not take a
+        // link from a row that is still played.
+        salaries.retain(|salary| scheduled.contains(&(salary.matchup.away, salary.matchup.home)));
+        link_salaries(self, season_week, &salaries).await
     }
 }

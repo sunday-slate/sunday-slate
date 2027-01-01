@@ -4,61 +4,30 @@ use nfl_model::{EspnPlayerId, NflPlayerId, WeeklyRosterEntry};
 use sqlx::{Sqlite, SqliteConnection};
 use std::collections::{HashMap, HashSet};
 
-/// A confirmed link between a FanDuel player and its GSIS identity.
+/// A player's saved match. It has the ID of each salary list the player was matched from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PlayerLink {
-    pub fd_player_id: u32,
+    pub fd_player_id: Option<u32>,
     pub gsis_player_id: String,
     pub espn_player_id: Option<String>,
 }
 
-/// Every persisted link as a FanDuel-id → GSIS-id map.
+/// Every persisted link with a FanDuel id as a FanDuel-id → GSIS-id map.
 pub(crate) async fn links<'e, E>(ex: E) -> Result<HashMap<u32, String>, NflDataError>
 where
     E: sqlx::Executor<'e, Database = Sqlite>,
 {
     let rows = sqlx::query!(
-        r#"SELECT fd_player_id AS "fd_player_id: u32",
+        r#"SELECT fd_player_id AS "fd_player_id!: u32",
                       gsis_player_id AS "gsis_player_id: String"
-               FROM player_links"#
+               FROM player_links
+               WHERE fd_player_id IS NOT NULL"#
     )
     .fetch_all(ex)
     .await?;
     Ok(rows
         .into_iter()
         .map(|row| (row.fd_player_id, row.gsis_player_id))
-        .collect())
-}
-
-/// Every persisted link whose FanDuel id is in `fd_player_ids`, as a
-/// FanDuel-id → GSIS-id map; an empty set reads nothing.
-pub(crate) async fn links_for_fd_ids<'e, E>(
-    ex: E,
-    fd_player_ids: &[u32],
-) -> Result<HashMap<u32, String>, NflDataError>
-where
-    E: sqlx::Executor<'e, Database = Sqlite>,
-{
-    if fd_player_ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let mut builder = sqlx::QueryBuilder::<Sqlite>::new(
-        r#"SELECT fd_player_id, gsis_player_id
-               FROM player_links
-               WHERE fd_player_id IN ("#,
-    );
-    let mut ids = builder.separated(", ");
-    for fd_player_id in fd_player_ids {
-        ids.push_bind(i64::from(*fd_player_id));
-    }
-    ids.push_unseparated(")");
-    let rows = builder
-        .build_query_as::<(i64, String)>()
-        .fetch_all(ex)
-        .await?;
-    Ok(rows
-        .into_iter()
-        .map(|(fd_player_id, gsis_player_id)| (fd_player_id as u32, gsis_player_id))
         .collect())
 }
 
@@ -143,20 +112,6 @@ where
     .fetch_optional(ex)
     .await?
     .unwrap_or_default())
-}
-
-/// Every linked GSIS id, deduplicated and sorted.
-pub(crate) async fn gsis_ids<'e, E>(ex: E) -> Result<Vec<String>, NflDataError>
-where
-    E: sqlx::Executor<'e, Database = Sqlite>,
-{
-    let rows = sqlx::query!(
-        r#"SELECT DISTINCT gsis_player_id AS "gsis_player_id: String"
-               FROM player_links ORDER BY gsis_player_id"#
-    )
-    .fetch_all(ex)
-    .await?;
-    Ok(rows.into_iter().map(|row| row.gsis_player_id).collect())
 }
 
 pub(crate) async fn count_missing_espn_ids(store: &Store) -> Result<i64, NflDataError> {
@@ -285,10 +240,11 @@ pub(crate) async fn update_roster_ids(
         .await
 }
 
-/// Upsert each link keyed on the GSIS id; empty set writes nothing. A link
-/// is written once: saving an identical pair is a no-op, and a conflicting
-/// save (already-linked GSIS id) is ignored. Runs in one BEGIN IMMEDIATE
-/// transaction via `Store::write_tx`.
+/// Upsert each link keyed on the GSIS id; empty set writes nothing. A save
+/// adds the FanDuel or ESPN id that the stored link lacks and never changes
+/// one it has. A missing ESPN id of an uploaded player is left to
+/// [`update_espn_ids`], which checks that no other link has it. Runs in one
+/// BEGIN IMMEDIATE transaction via `Store::write_tx`.
 pub(crate) async fn save_links(store: &Store, links: &[PlayerLink]) -> Result<(), sqlx::Error> {
     store
         .write_tx(async |conn| save_links_tx(conn, links).await)
@@ -311,8 +267,11 @@ async fn save_links_tx(
         sqlx::query!(
             r#"INSERT INTO player_links (fd_player_id, gsis_player_id, espn_player_id)
                VALUES (?, ?, ?)
-               ON CONFLICT (gsis_player_id) DO NOTHING"#,
-            i64::from(link.fd_player_id),
+               ON CONFLICT (gsis_player_id) DO UPDATE
+               SET fd_player_id = COALESCE(fd_player_id, excluded.fd_player_id),
+                   espn_player_id = COALESCE(espn_player_id, excluded.espn_player_id)
+               WHERE fd_player_id IS NULL OR excluded.fd_player_id IS NULL"#,
+            link.fd_player_id,
             link.gsis_player_id,
             espn_player_id,
         )
@@ -322,25 +281,30 @@ async fn save_links_tx(
     Ok(())
 }
 
-/// Save one link unless either player already has one; returns the stored link.
-pub(crate) async fn save_link(store: &Store, link: &PlayerLink) -> Result<PlayerLink, sqlx::Error> {
+/// Save one link, unless the listed player or the NFL player already has another one, which is
+/// returned.
+pub(crate) async fn save_link(
+    store: &Store,
+    link: &PlayerLink,
+) -> Result<Option<PlayerLink>, sqlx::Error> {
     store
         .write_tx(async |conn| {
             let existing = sqlx::query_as!(
                 PlayerLink,
                 r#"SELECT fd_player_id AS "fd_player_id: u32", gsis_player_id, espn_player_id
                    FROM player_links
-                   WHERE fd_player_id = ? OR gsis_player_id = ?"#,
-                link.fd_player_id,
+                   WHERE (gsis_player_id = ?1) <> (fd_player_id = ?2)
+                      OR (?2 IS NULL AND (gsis_player_id = ?1) <> (espn_player_id = ?3))"#,
                 link.gsis_player_id,
+                link.fd_player_id,
+                link.espn_player_id,
             )
             .fetch_optional(&mut *conn)
             .await?;
-            if let Some(existing) = existing {
-                return Ok(existing);
+            if existing.is_none() {
+                save_links_tx(conn, std::slice::from_ref(link)).await?;
             }
-            save_links_tx(conn, std::slice::from_ref(link)).await?;
-            Ok(link.clone())
+            Ok(existing)
         })
         .await
 }
@@ -353,7 +317,7 @@ mod tests {
 
     fn link(fd_player_id: u32, gsis_player_id: &str, espn_player_id: Option<&str>) -> PlayerLink {
         PlayerLink {
-            fd_player_id,
+            fd_player_id: Some(fd_player_id),
             gsis_player_id: gsis_player_id.into(),
             espn_player_id: espn_player_id.map(str::to_owned),
         }
@@ -380,10 +344,6 @@ mod tests {
                 (166092, "00-0036355".to_owned()),
                 (12543, "00-0045678".to_owned()),
             ])
-        );
-        assert_eq!(
-            gsis_ids(store.reader()).await.unwrap(),
-            vec!["00-0036355".to_owned(), "00-0045678".to_owned()]
         );
     }
 
@@ -414,40 +374,6 @@ mod tests {
                 (111, "00-0011111".to_owned()),
             ]),
             "rows without a usable ESPN id still link"
-        );
-    }
-
-    #[tokio::test]
-    async fn links_for_fd_ids_only_returns_the_requested_links() {
-        let (store, _dir) = temp_store().await;
-        save_links(
-            &store,
-            &[
-                link(166092, "00-0036355", None),
-                link(12543, "00-0045678", None),
-            ],
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(
-            links_for_fd_ids(store.reader(), &[166092, 404])
-                .await
-                .unwrap(),
-            HashMap::from([(166092, "00-0036355".to_owned())])
-        );
-        assert_eq!(
-            links_for_fd_ids(store.reader(), &[166092, 12543])
-                .await
-                .unwrap()
-                .len(),
-            2
-        );
-        assert!(
-            links_for_fd_ids(store.reader(), &[])
-                .await
-                .unwrap()
-                .is_empty()
         );
     }
 
@@ -484,6 +410,38 @@ mod tests {
         assert_eq!(
             links(store.reader()).await.unwrap(),
             HashMap::from([(111, "00-x".to_owned())])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_save_from_the_other_list_adds_its_id_to_the_same_link() {
+        let (store, _dir) = temp_store().await;
+        let from_tank01 = |gsis: &str, espn: &str| PlayerLink {
+            fd_player_id: None,
+            ..link(0, gsis, Some(espn))
+        };
+        for saved in [
+            link(1, "00-uploaded-first", None),
+            from_tank01("00-uploaded-first", "111"),
+            from_tank01("00-tank01-first", "222"),
+            link(2, "00-tank01-first", Some("999")),
+        ] {
+            save_links(&store, &[saved]).await.unwrap();
+        }
+
+        assert_eq!(
+            links(store.reader()).await.unwrap(),
+            HashMap::from([
+                (1, "00-uploaded-first".to_owned()),
+                (2, "00-tank01-first".to_owned()),
+            ])
+        );
+        assert_eq!(
+            links_by_espn(store.reader()).await.unwrap(),
+            HashMap::from([
+                ("111".to_owned(), "00-uploaded-first".to_owned()),
+                ("222".to_owned(), "00-tank01-first".to_owned()),
+            ])
         );
     }
 

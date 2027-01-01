@@ -26,9 +26,9 @@ pub fn router() -> Router<AdminState> {
     Router::new()
         .route("/", get(index).post(upload))
         .route("/{week}", get(week))
-        .route("/{week}/players/{fd_player_id}", get(players))
-        .route("/{week}/players/{fd_player_id}/search", get(player_search))
-        .route("/{week}/players/{fd_player_id}/resolve", post(resolve))
+        .route("/{week}/players/{player_id}", get(players))
+        .route("/{week}/players/{player_id}/search", get(player_search))
+        .route("/{week}/players/{player_id}/resolve", post(resolve))
 }
 
 /// The week a route names, if it is in the configured season.

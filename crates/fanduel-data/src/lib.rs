@@ -31,8 +31,6 @@
 //! [DFS positions](nfl_model::DfsPosition) and [team abbreviations](nfl_model::TeamAbbr) use
 //! shared types from `nfl-model`. [`DST`](nfl_model::DfsPosition::Dst) entries represent team
 //! defenses and have no [`Player`]; entries at other positions contain a player.
-//! [`weekly_unmatched_counts`](FanduelData::weekly_unmatched_counts) counts unmatched player
-//! entries only, excluding defenses.
 
 mod csv;
 mod error;
@@ -41,7 +39,6 @@ mod store;
 
 pub use error::FanduelDataError;
 pub use models::{Game, Matchup, Player, SalariedPlayer};
-use std::collections::BTreeMap;
 
 use csv::parse_csv;
 use nfl_model::SeasonWeek;
@@ -94,24 +91,9 @@ impl FanduelData {
         self.store.player(id).await
     }
 
-    /// Count all salary entries for each season week present in the database.
-    ///
-    /// Weeks with no entries are omitted.
-    pub async fn weekly_salary_counts(
-        &self,
-    ) -> Result<BTreeMap<SeasonWeek, usize>, FanduelDataError> {
-        self.store.salary_counts_by_week().await
-    }
-
-    /// Count unmatched player salary entries by season week.
-    ///
-    /// `matched_ids` lists player IDs that have been matched elsewhere. Defense (`DST`) entries
-    /// are excluded, and weeks with no unmatched players are omitted.
-    pub async fn weekly_unmatched_counts(
-        &self,
-        matched_ids: &[u32],
-    ) -> Result<BTreeMap<SeasonWeek, usize>, FanduelDataError> {
-        self.store.unmatched_counts_by_week(matched_ids).await
+    /// Return the season weeks that have salary entries.
+    pub async fn weeks(&self) -> Result<Vec<SeasonWeek>, FanduelDataError> {
+        self.store.weeks().await
     }
 
     /// Return all player and defense salary entries for a season week.

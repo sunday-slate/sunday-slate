@@ -1,6 +1,7 @@
 use nfl_model::{NflPlayerId, SeasonWeek};
 
-use crate::store::player_link::{self, PlayerLink};
+use super::{ListedId, ListedPlayer, player_link};
+use crate::store::player_link::save_link;
 use crate::{NflData, NflDataError};
 
 pub(crate) enum LinkOutcome {
@@ -16,19 +17,18 @@ impl NflData {
     pub(crate) async fn link_player(
         &self,
         season_week: SeasonWeek,
-        fd_player_id: u32,
+        listed_id: &ListedId,
         gsis_player_id: &NflPlayerId,
     ) -> Result<LinkOutcome, NflDataError> {
         let Some(nfl_player) = self.nfl_player_name(gsis_player_id).await? else {
             return Ok(LinkOutcome::UnknownPlayer("unknown GSIS player ID"));
         };
-        let Some(fanduel_player) = self
-            .fanduel
-            .salaried_players_for(season_week)
+        let Some(listed_player) = self
+            .week_salaries(season_week)
             .await?
             .into_iter()
             .filter_map(|salary| salary.player)
-            .find(|player| player.id == fd_player_id)
+            .find(|player| player.id == *listed_id)
         else {
             return Ok(LinkOutcome::UnknownPlayer(
                 "the FanDuel player has no salary in this week",
@@ -41,28 +41,31 @@ impl NflData {
             .remove(gsis_player_id.as_ref())
             .and_then(|player| player.espn_id);
 
-        let link = PlayerLink {
-            fd_player_id,
-            gsis_player_id: gsis_player_id.0.clone(),
-            espn_player_id,
-        };
-        let stored = player_link::save_link(&self.store, &link).await?;
-        if stored.fd_player_id != fd_player_id {
-            let holder = self.fanduel.player(stored.fd_player_id).await?.map_or_else(
-                || format!("with ID {}", stored.fd_player_id),
-                |player| fanduel_player_label(&player),
-            );
-            return Ok(LinkOutcome::AlreadyLinked(format!(
-                "{nfl_player} is already linked to the FanDuel player {holder}."
-            )));
-        }
-        if stored.gsis_player_id != link.gsis_player_id {
-            let holder = NflPlayerId(stored.gsis_player_id);
-            let holder = self.nfl_player_name(&holder).await?.unwrap_or(holder.0);
-            return Ok(LinkOutcome::AlreadyLinked(format!(
-                "The FanDuel player {} is already linked to {holder}.",
-                fanduel_player_label(&fanduel_player)
-            )));
+        let link = player_link(
+            listed_id,
+            gsis_player_id.0.clone(),
+            espn_player_id.as_deref(),
+        );
+        if let Some(existing) = save_link(&self.store, &link).await? {
+            let message = if existing.gsis_player_id != link.gsis_player_id {
+                let holder = NflPlayerId(existing.gsis_player_id);
+                let holder = self.nfl_player_name(&holder).await?.unwrap_or(holder.0);
+                let listed = label(&listed_player);
+                format!("The FanDuel player {listed} is already linked to {holder}.")
+            } else {
+                let holder = match (listed_id, existing.fd_player_id) {
+                    (ListedId::Fanduel(_), Some(id)) => self.fanduel.player(id).await?.map_or_else(
+                        || format!("with ID {id}"),
+                        |player| format!("{} {} (ID {id})", player.first_name, player.last_name),
+                    ),
+                    _ => format!(
+                        "with ESPN ID {}",
+                        existing.espn_player_id.unwrap_or_default()
+                    ),
+                };
+                format!("{nfl_player} is already linked to the FanDuel player {holder}.")
+            };
+            return Ok(LinkOutcome::AlreadyLinked(message));
         }
         self.store_missing_roster_ids().await?;
         Ok(match self.rebuild_snapshot().await {
@@ -77,10 +80,10 @@ impl NflData {
     }
 }
 
-/// The ID tells apart two FanDuel players with one name.
-fn fanduel_player_label(player: &fanduel_data::Player) -> String {
-    format!(
-        "{} {} (ID {})",
-        player.first_name, player.last_name, player.id
-    )
+/// The ID tells apart two players with one name.
+fn label(player: &ListedPlayer) -> String {
+    match &player.id {
+        ListedId::Fanduel(id) => format!("{} (ID {id})", player.name),
+        ListedId::Espn(id) => format!("{} (ESPN ID {id})", player.name),
+    }
 }

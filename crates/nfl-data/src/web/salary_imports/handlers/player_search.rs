@@ -1,6 +1,6 @@
 use super::players::{PlayerSearch, unmatched_salary};
 use crate::salaries::candidates::CandidateResults;
-use crate::store::player_link;
+use crate::salaries::{ListedId, SavedMatches};
 use crate::web::AdminState;
 use crate::web::salary_imports::SalaryAdminError;
 use askama::Template;
@@ -14,19 +14,20 @@ use axum::response::Html;
 )]
 struct CandidateResultsTemplate {
     week: u32,
-    fd_player_id: u32,
+    player_id: ListedId,
     team: String,
     results: CandidateResults,
     query_encoded: String,
 }
 pub async fn player_search(
     State(state): State<AdminState>,
-    Path((encoded, fd_player_id)): Path<(u32, u32)>,
+    Path((encoded, player_id)): Path<(u32, ListedId)>,
     Query(query): Query<PlayerSearch>,
 ) -> Result<Html<String>, SalaryAdminError> {
     let season_week = super::route_week(&state, encoded)?;
-    let row = unmatched_salary(&state, &season_week, fd_player_id).await?;
-    let reconciled = player_link::gsis_ids(state.nfl.store.reader()).await?;
+    let matches = SavedMatches::load(&state.nfl.store).await?;
+    let (_, row) = unmatched_salary(&state, season_week, &matches, &player_id).await?;
+    let reconciled = matches.taken(&player_id);
     let results = crate::salaries::candidates::search(
         &state.nfl,
         &reconciled,
@@ -39,7 +40,7 @@ pub async fn player_search(
     Ok(Html(
         CandidateResultsTemplate {
             week: encoded,
-            fd_player_id,
+            player_id,
             team: row.team.as_str().to_owned(),
             results,
             query_encoded: urlencoding::encode(&query.q).into_owned(),

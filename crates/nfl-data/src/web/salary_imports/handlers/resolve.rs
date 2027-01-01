@@ -1,5 +1,5 @@
 use super::notice::Notice;
-use crate::salaries::LinkOutcome;
+use crate::salaries::{LinkOutcome, ListedId};
 use crate::web::AdminState;
 use crate::web::salary_imports::SalaryAdminError;
 use axum::extract::{Path, State};
@@ -16,7 +16,7 @@ pub struct ResolveForm {
 
 pub async fn resolve(
     State(state): State<AdminState>,
-    Path((encoded, fd_player_id)): Path<(u32, u32)>,
+    Path((encoded, player_id)): Path<(u32, ListedId)>,
     axum::Form(form): axum::Form<ResolveForm>,
 ) -> Result<Response, SalaryAdminError> {
     let season_week = super::route_week(&state, encoded)?;
@@ -26,7 +26,7 @@ pub async fn resolve(
         async move {
             state
                 .nfl
-                .link_player(season_week, fd_player_id, &gsis_player_id)
+                .link_player(season_week, &player_id, &gsis_player_id)
                 .await
         }
         .in_current_span(),
@@ -128,19 +128,6 @@ mod tests {
             Some(&nfl_model::NflPlayerId("00-roster-only".into())),
             "the roster has the Sleeper id"
         );
-        let overview = crate::web::salary_imports::salary_week_overview(
-            &crate::web::AdminState {
-                nfl: std::sync::Arc::clone(&state.nfl),
-            },
-            nfl_model::SeasonWeek {
-                season: nfl_model::Season(2025),
-                week: nfl_model::Week(1),
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(overview.unmatched.len(), 1);
-        assert_eq!(overview.unmatched[0].player.as_ref().unwrap().id, 888);
         let page = state
             .server
             .get("/nfl-data-admin/salary-imports/2025001")
