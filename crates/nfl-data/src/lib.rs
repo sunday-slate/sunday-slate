@@ -49,6 +49,7 @@ pub struct NflData {
     pub(crate) live: live::LiveState,
     pub(crate) nflverse: NflverseData,
     pub(crate) fanduel: fanduel_data::FanduelData,
+    pub(crate) tank01_data: tank01_data::Tank01Data,
     pub(crate) store: store::Store,
     pub(crate) refresh_interval: Option<Duration>,
     pub(crate) season: Season,
@@ -65,6 +66,7 @@ pub struct NflData {
     pub(crate) injuries: injuries::InjuryState,
     pub(crate) projections: projections::ProjectionState,
     pub(crate) insights: player_insights::InsightState,
+    tank01: Option<tank01_data::Tank01Client>,
 }
 
 impl Drop for NflData {
@@ -123,7 +125,7 @@ impl NflData {
                 projections::ProjectionState::configured(projections::ProjectionSources {
                     espn,
                     sleeper,
-                    tank01,
+                    tank01: tank01.clone(),
                 })
             })
             .unwrap_or_default();
@@ -137,11 +139,13 @@ impl NflData {
             NflverseData::connect_with_sync_events(config.clone().into(), Some(sync_events))
                 .await?;
         let fanduel = fanduel_data::FanduelData::connect(&config.fanduel_database_url).await?;
+        let tank01_data = tank01_data::Tank01Data::connect(&config.tank01_database_url).await?;
         let store = store::Store::open(&config.database_url).await?;
 
         let nfl_data = Self {
             nflverse,
             fanduel,
+            tank01_data,
             store,
             refresh_interval,
             season: config.season,
@@ -153,6 +157,7 @@ impl NflData {
             injuries,
             projections,
             insights,
+            tank01,
         };
 
         // The initial build reads stored slates, so reconcile them first.

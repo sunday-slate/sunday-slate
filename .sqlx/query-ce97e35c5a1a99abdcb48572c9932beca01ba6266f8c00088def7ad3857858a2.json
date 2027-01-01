@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT espn_player_id, name, team AS \"team: TeamAbbr\",\n                      position AS \"position: DfsPosition\", first_salary AS \"first_salary: u32\"\n               FROM salaries\n               WHERE season_week = ?\n               ORDER BY team, position, espn_player_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "espn_player_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "salaries",
+            "name": "espn_player_id"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "salaries",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "team: TeamAbbr",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "salaries",
+            "name": "team"
+          }
+        }
+      },
+      {
+        "name": "position: DfsPosition",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "salaries",
+            "name": "position"
+          }
+        }
+      },
+      {
+        "name": "first_salary: u32",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "salaries",
+            "name": "first_salary"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "ce97e35c5a1a99abdcb48572c9932beca01ba6266f8c00088def7ad3857858a2"
+}

@@ -10,7 +10,7 @@ pub use espn::FakeEspn;
 pub use live_week::LiveWeek;
 pub use nflverse::{FakeNflverse, SnapCount};
 pub use sleeper::FakeSleeper;
-pub use tank01::FakeTank01;
+pub use tank01::{FakeTank01, Tank01Salary};
 
 use nfl_model::{Player, SeasonWeek, TeamAbbr};
 

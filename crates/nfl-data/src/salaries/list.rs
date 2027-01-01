@@ -4,7 +4,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 
 use fanduel_data::Matchup;
-use nfl_model::{DfsPosition, SeasonWeek, TeamAbbr};
+use nfl_model::{DfsPosition, Game, SeasonWeek, TeamAbbr};
+use tank01_data::ListedSalary;
 
 use crate::store::{Store, player_link};
 use crate::{NflData, NflDataError};
@@ -69,6 +70,40 @@ impl From<fanduel_data::SalariedPlayer> for Salary {
     }
 }
 
+impl Salary {
+    /// `None` for a team without a game in the week.
+    pub(super) fn from_tank01(
+        row: &ListedSalary,
+        matchups: &HashMap<TeamAbbr, Matchup>,
+    ) -> Option<Self> {
+        Some(Self {
+            player: row.espn_id.as_ref().map(|id| ListedPlayer {
+                id: ListedId::Espn(id.0.clone()),
+                name: row.name.clone(),
+            }),
+            matchup: matchups.get(&row.team)?.clone(),
+            team: row.team,
+            position: row.position,
+            salary: row.salary,
+        })
+    }
+}
+
+/// Each team's matchup in the week.
+pub(super) fn matchups(season_week: SeasonWeek, games: &[Game]) -> HashMap<TeamAbbr, Matchup> {
+    games
+        .iter()
+        .filter(|game| game.season_week == season_week)
+        .flat_map(|game| {
+            let matchup = Matchup {
+                away: game.away_team,
+                home: game.home_team,
+            };
+            [(game.away_team, matchup.clone()), (game.home_team, matchup)]
+        })
+        .collect()
+}
+
 /// The GSIS id of every player with a saved match, by the ID each list has for them.
 pub(crate) struct SavedMatches {
     fanduel: HashMap<u32, String>,
@@ -112,20 +147,30 @@ impl SavedMatches {
 impl NflData {
     /// The configured season's weeks with salaries.
     pub(crate) async fn salaried_weeks(&self) -> Result<BTreeSet<SeasonWeek>, NflDataError> {
-        Ok(self
-            .fanduel
-            .weeks()
-            .await?
-            .into_iter()
+        let uploaded = self.fanduel.weeks().await?.into_iter();
+        Ok(uploaded
+            .chain(self.tank01_data.weeks().await?)
             .filter(|week| week.season == self.season)
             .collect())
     }
 
+    /// The week's uploaded file, or Tank01's list without one. The two are never mixed.
     pub(crate) async fn week_salaries(
         &self,
         season_week: SeasonWeek,
     ) -> Result<Vec<Salary>, NflDataError> {
         let uploaded = self.fanduel.salaried_players_for(season_week).await?;
-        Ok(uploaded.into_iter().map(Salary::from).collect())
+        if !uploaded.is_empty() {
+            return Ok(uploaded.into_iter().map(Salary::from).collect());
+        }
+        let list = self.tank01_data.salaries_for(season_week).await?;
+        if list.is_empty() {
+            return Ok(Vec::new());
+        }
+        let matchups = matchups(season_week, &self.season_games(season_week.season).await?);
+        Ok(list
+            .iter()
+            .filter_map(|row| Salary::from_tank01(row, &matchups))
+            .collect())
     }
 }

@@ -49,6 +49,12 @@ struct WeeklyInputs {
 }
 
 impl WeeklyInputs {
+    async fn load(nfl: &NflData, week: SeasonWeek) -> Result<Self, NflDataError> {
+        let players = nfl.player_week_stats(week).await?;
+        let teams = nfl.team_week_stats(week).await?;
+        Ok(Self::new(week, players, teams))
+    }
+
     /// Rows from other weeks are left out.
     fn new(week: SeasonWeek, players: Vec<PlayerWeekStats>, teams: Vec<TeamWeekStats>) -> Self {
         let players: HashMap<NflPlayerId, PlayerWeekStats> = players
@@ -88,11 +94,19 @@ async fn weekly_inputs(
         .filter(|(_, salaries)| !salaries.is_empty())
         .map(|(week, _)| *week)
     {
-        let players = nfl.player_week_stats(week).await?;
-        let teams = nfl.team_week_stats(week).await?;
-        by_week.insert(week, WeeklyInputs::new(week, players, teams));
+        by_week.insert(week, WeeklyInputs::load(nfl, week).await?);
     }
     Ok(by_week)
+}
+
+/// Whether nflverse has both teams' stats from each of these games of `week`.
+pub(crate) async fn has_official_stats(
+    nfl: &NflData,
+    week: SeasonWeek,
+    games: &[Game],
+) -> Result<bool, NflDataError> {
+    let inputs = WeeklyInputs::load(nfl, week).await?;
+    Ok(stats_available(&inputs, games))
 }
 
 fn stats_available(inputs: &WeeklyInputs, games: &[Game]) -> bool {

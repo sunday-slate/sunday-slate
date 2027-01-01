@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT MAX(last_seen_at) AS \"at: OffsetDateTime\"\n               FROM salaries WHERE season_week = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "at: OffsetDateTime",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "24ac153d4d874f3bccb0651b9651418631ec7753fc52e3e36a50defe730897bc"
+}

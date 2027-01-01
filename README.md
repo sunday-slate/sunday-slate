@@ -81,7 +81,8 @@ The crates are in `crates/`:
   Sleeper, and the NFL data admin.
 - `nflverse-data`: syncs and caches nflverse data.
 - `fanduel-data`: parses and stores FanDuel salary files.
-- `tank01-data`: gets projected points from Tank01.
+- `tank01-data`: gets FanDuel salaries and projected points from Tank01, and stores
+  the salaries.
 - `nfl-model`: shared NFL records and Eastern-time helpers.
 - `nfl-fakes`: local stand-ins for nflverse and other sources, for tests.
 - `utils`: shared credentials and background-job helpers.

@@ -1,0 +1,5 @@
+[common]
+database-url-var = "TANK01_DATABASE_URL"
+
+[migrate]
+migrations-dir = "./migrations"

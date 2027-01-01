@@ -417,6 +417,10 @@ mod tests {
             cfg.nfl.fanduel_database_url,
             "sqlite://./storage/fanduel-data.db"
         );
+        assert_eq!(
+            cfg.nfl.tank01_database_url,
+            "sqlite://./storage/tank01-data.db"
+        );
         assert_eq!(cfg.nfl.database_url, "sqlite://./storage/nfl-data.db");
         assert_eq!(cfg.media_dir(), Path::new("./storage/media"));
         assert_eq!(

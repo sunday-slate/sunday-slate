@@ -1,5 +1,5 @@
-//! Durable FanDuel→GSIS player links, slate metadata, and weekly membership
-//! snapshots, owned by the nfl-data store.
+//! Durable player links, slate metadata, and weekly membership snapshots,
+//! owned by the nfl-data store.
 
 pub(crate) mod player_link;
 pub(crate) mod projections;

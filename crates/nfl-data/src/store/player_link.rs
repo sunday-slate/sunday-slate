@@ -241,8 +241,9 @@ pub(crate) async fn update_roster_ids(
 }
 
 /// Upsert each link keyed on the GSIS id; empty set writes nothing. A save
-/// adds the FanDuel or ESPN id that the stored link lacks and never changes
-/// one it has. A missing ESPN id of an uploaded player is left to
+/// adds the FanDuel or ESPN id that the stored link lacks. It keeps the ids the
+/// link has, except that a player from Tank01's list brings their current ESPN
+/// id. A missing ESPN id of an uploaded player is left to
 /// [`update_espn_ids`], which checks that no other link has it. Runs in one
 /// BEGIN IMMEDIATE transaction via `Store::write_tx`.
 pub(crate) async fn save_links(store: &Store, links: &[PlayerLink]) -> Result<(), sqlx::Error> {
@@ -269,7 +270,10 @@ async fn save_links_tx(
                VALUES (?, ?, ?)
                ON CONFLICT (gsis_player_id) DO UPDATE
                SET fd_player_id = COALESCE(fd_player_id, excluded.fd_player_id),
-                   espn_player_id = COALESCE(espn_player_id, excluded.espn_player_id)
+                   espn_player_id = CASE
+                       WHEN excluded.fd_player_id IS NULL THEN excluded.espn_player_id
+                       ELSE COALESCE(espn_player_id, excluded.espn_player_id)
+                   END
                WHERE fd_player_id IS NULL OR excluded.fd_player_id IS NULL"#,
             link.fd_player_id,
             link.gsis_player_id,
@@ -425,6 +429,8 @@ mod tests {
             from_tank01("00-uploaded-first", "111"),
             from_tank01("00-tank01-first", "222"),
             link(2, "00-tank01-first", Some("999")),
+            link(3, "00-old-espn-id", Some("998")),
+            from_tank01("00-old-espn-id", "333"),
         ] {
             save_links(&store, &[saved]).await.unwrap();
         }
@@ -434,6 +440,7 @@ mod tests {
             HashMap::from([
                 (1, "00-uploaded-first".to_owned()),
                 (2, "00-tank01-first".to_owned()),
+                (3, "00-old-espn-id".to_owned()),
             ])
         );
         assert_eq!(
@@ -441,6 +448,7 @@ mod tests {
             HashMap::from([
                 ("111".to_owned(), "00-uploaded-first".to_owned()),
                 ("222".to_owned(), "00-tank01-first".to_owned()),
+                ("333".to_owned(), "00-old-espn-id".to_owned()),
             ])
         );
     }

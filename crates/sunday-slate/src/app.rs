@@ -211,6 +211,7 @@ mod tests {
             "sunday-slate-sessions.db",
             "nflverse-cache.db",
             "fanduel-data.db",
+            "tank01-data.db",
             "nfl-data.db",
         ] {
             assert!(storage.join(file).is_file(), "{file}");

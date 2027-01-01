@@ -117,11 +117,11 @@ fn defense(row: &Map<String, Value>) -> Option<DefenseProjection> {
     })
 }
 
-fn text<'a>(row: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+pub(crate) fn text<'a>(row: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     row.get(key)?.as_str().filter(|text| !text.is_empty())
 }
 
-fn team(abbreviation: &str) -> Option<TeamAbbr> {
+pub(crate) fn team(abbreviation: &str) -> Option<TeamAbbr> {
     match abbreviation {
         "WSH" => Some(TeamAbbr::WAS),
         other => other.parse().ok(),
