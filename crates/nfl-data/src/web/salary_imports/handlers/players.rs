@@ -1,6 +1,6 @@
-use crate::store::player_link;
+use crate::salaries::{ListedId, ListedPlayer, Salary, SavedMatches};
+use crate::web::AdminState;
 use crate::web::salary_imports::SalaryAdminError;
-use crate::web::{AdminState, salary_imports};
 use askama::Template;
 use axum::extract::{Path, Query, State};
 use axum::response::Html;
@@ -12,7 +12,7 @@ use axum::response::Html;
 )]
 struct ResolutionTemplate {
     week: u32,
-    fd_player_id: u32,
+    player_id: ListedId,
     source_name: String,
     team: String,
     position: String,
@@ -33,12 +33,13 @@ pub(super) struct PlayerSearch {
 
 pub async fn players(
     State(state): State<AdminState>,
-    Path((encoded, fd_player_id)): Path<(u32, u32)>,
+    Path((encoded, player_id)): Path<(u32, ListedId)>,
     Query(query): Query<PlayerSearch>,
 ) -> Result<Html<String>, SalaryAdminError> {
     let season_week = super::route_week(&state, encoded)?;
-    let row = unmatched_salary(&state, &season_week, fd_player_id).await?;
-    let reconciled = player_link::gsis_ids(state.nfl.store.reader()).await?;
+    let matches = SavedMatches::load(&state.nfl.store).await?;
+    let (player, row) = unmatched_salary(&state, season_week, &matches, &player_id).await?;
+    let reconciled = matches.taken(&player_id);
     let results = crate::salaries::candidates::search(
         &state.nfl,
         &reconciled,
@@ -48,15 +49,14 @@ pub async fn players(
         query.scope.as_deref() == Some("all"),
     )
     .await?;
-    let player = row.player.as_ref().ok_or(SalaryAdminError::NotFound)?;
     let suggestion =
         crate::salaries::candidates::suggestion_for(&state.nfl, &reconciled, &season_week, &row)
             .await?;
     Ok(Html(
         ResolutionTemplate {
             week: encoded,
-            fd_player_id,
-            source_name: format!("{} {}", player.first_name, player.last_name),
+            player_id,
+            source_name: player.name,
             team: row.team.as_str().to_owned(),
             position: String::from(row.position),
             salary: row.salary,
@@ -71,19 +71,15 @@ pub async fn players(
 
 pub(super) async fn unmatched_salary(
     state: &AdminState,
-    season_week: &nfl_model::SeasonWeek,
-    fd_player_id: u32,
-) -> Result<fanduel_data::SalariedPlayer, SalaryAdminError> {
-    let overview = salary_imports::salary_week_overview(state, *season_week).await?;
-    overview
-        .unmatched
-        .into_iter()
-        .find(|salary| {
-            salary
-                .player
-                .as_ref()
-                .is_some_and(|player| player.id == fd_player_id)
-        })
+    season_week: nfl_model::SeasonWeek,
+    matches: &SavedMatches,
+    player_id: &ListedId,
+) -> Result<(ListedPlayer, Salary), SalaryAdminError> {
+    let salaries = state.nfl.week_salaries(season_week).await?;
+    matches
+        .unmatched(&salaries)
+        .find(|(player, _)| player.id == *player_id)
+        .map(|(player, salary)| (player.clone(), salary.clone()))
         .ok_or(SalaryAdminError::NotFound)
 }
 

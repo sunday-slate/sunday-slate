@@ -383,3 +383,33 @@ async fn a_failed_link_save_is_a_server_error() {
         .await
         .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
 }
+
+#[tokio::test]
+async fn a_player_matched_by_espn_id_only_can_be_linked_to_an_upload() {
+    let state = admin_state().await;
+    let matched_elsewhere = player_link::PlayerLink {
+        fd_player_id: None,
+        gsis_player_id: "00-roster-only".into(),
+        espn_player_id: Some("77".into()),
+    };
+    player_link::save_links(&state.nfl.store, &[matched_elsewhere])
+        .await
+        .unwrap();
+    import_week(&state).await;
+
+    state
+        .server
+        .get(&format!("{UPLOAD}/2025001/players/999"))
+        .await
+        .assert_text_contains("Roster Receiver (WR)");
+    resolve(&state, 999, "00-roster-only")
+        .await
+        .assert_status(StatusCode::SEE_OTHER);
+
+    let links = player_link::links(state.nfl.store.reader()).await.unwrap();
+    assert_eq!(links.get(&999).map(String::as_str), Some("00-roster-only"));
+    let espn = player_link::links_by_espn(state.nfl.store.reader())
+        .await
+        .unwrap();
+    assert_eq!(espn.get("77").map(String::as_str), Some("00-roster-only"));
+}

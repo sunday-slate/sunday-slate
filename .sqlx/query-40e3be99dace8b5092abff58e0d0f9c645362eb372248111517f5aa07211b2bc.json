@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "\n           SELECT DISTINCT games.season_week AS \"season_week: SeasonWeek\"\n           FROM salaries\n           JOIN games ON games.id = salaries.game_id\n           ORDER BY games.season_week\n           ",
+  "describe": {
+    "columns": [
+      {
+        "name": "season_week: SeasonWeek",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "games",
+            "name": "season_week"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "40e3be99dace8b5092abff58e0d0f9c645362eb372248111517f5aa07211b2bc"
+}

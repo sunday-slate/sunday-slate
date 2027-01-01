@@ -118,7 +118,7 @@ mod tests {
 
     fn link(fd_player_id: u32, gsis_player_id: &str, espn_player_id: Option<&str>) -> PlayerLink {
         PlayerLink {
-            fd_player_id,
+            fd_player_id: Some(fd_player_id),
             gsis_player_id: gsis_player_id.into(),
             espn_player_id: espn_player_id.map(str::to_owned),
         }

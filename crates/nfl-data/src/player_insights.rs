@@ -252,7 +252,7 @@ mod tests {
         }])
         .await;
         let link = PlayerLink {
-            fd_player_id: 1,
+            fd_player_id: Some(1),
             gsis_player_id: "00-CL".into(),
             espn_player_id: None,
         };

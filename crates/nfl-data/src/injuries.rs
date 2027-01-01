@@ -156,7 +156,7 @@ Id,Position,First Name,Nickname,Last Name,FPPG,Played,Salary,Game,Team,Opponent,
         player_link::save_links(
             &nfl.store,
             &[PlayerLink {
-                fd_player_id: 1,
+                fd_player_id: Some(1),
                 gsis_player_id: "00-MACK".into(),
                 espn_player_id: Some("4242".into()),
             }],

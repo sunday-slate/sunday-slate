@@ -80,7 +80,7 @@ async fn fixture(configure: impl FnOnce(&mut NflDataConfig)) -> TestNfl {
         .await
         .expect("save salaries");
     let link = |fd_player_id, gsis: &str, espn: &str| PlayerLink {
-        fd_player_id,
+        fd_player_id: Some(fd_player_id),
         gsis_player_id: gsis.into(),
         espn_player_id: Some(espn.into()),
     };

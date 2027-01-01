@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::store::player_link;
+use crate::salaries::SavedMatches;
 use crate::web::AdminState;
 use crate::web::salary_imports::SalaryAdminError;
 use crate::web::salary_imports::handlers::default_season_week;
@@ -43,27 +43,17 @@ pub async fn index(State(state): State<AdminState>) -> Result<Html<String>, Sala
 async fn salary_week_summaries(
     state: &AdminState,
 ) -> Result<BTreeMap<SeasonWeek, SalaryCounts>, SalaryAdminError> {
-    let matched_ids: Vec<u32> = player_link::links(state.nfl.store.reader())
-        .await?
-        .keys()
-        .copied()
-        .collect();
-    let summaries =
-        crate::salaries::fanduel_weekly_summaries(&state.nfl.fanduel, &matched_ids).await?;
-
-    Ok(summaries
-        .into_iter()
-        .filter(|summary| summary.season_week.season == state.nfl.season())
-        .map(|summary| {
-            (
-                summary.season_week,
-                SalaryCounts {
-                    salary_count: summary.salary_count,
-                    unmatched_count: summary.unmatched_count,
-                },
-            )
-        })
-        .collect())
+    let matches = SavedMatches::load(&state.nfl.store).await?;
+    let mut weeks = BTreeMap::new();
+    for week in state.nfl.salaried_weeks().await? {
+        let salaries = state.nfl.week_salaries(week).await?;
+        let counts = SalaryCounts {
+            salary_count: salaries.len(),
+            unmatched_count: matches.unmatched(&salaries).count(),
+        };
+        weeks.insert(week, counts);
+    }
+    Ok(weeks)
 }
 
 async fn current_week(state: &AdminState) -> Result<SeasonWeek, SalaryAdminError> {

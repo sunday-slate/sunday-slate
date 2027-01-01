@@ -193,15 +193,10 @@ impl NflData {
         };
         let stored = projections::weeks(self.store.reader()).await?;
         Ok(self
-            .fanduel
-            .weekly_salary_counts()
+            .salaried_weeks()
             .await?
-            .into_keys()
-            .filter(|week| {
-                week.season == self.season
-                    && backfill.sources.has_week(*week)
-                    && !stored.contains(week)
-            })
+            .into_iter()
+            .filter(|week| backfill.sources.has_week(*week) && !stored.contains(week))
             .collect())
     }
 

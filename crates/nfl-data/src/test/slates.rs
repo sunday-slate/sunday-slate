@@ -212,10 +212,7 @@ async fn slate_access_has_no_salary_prerequisite() {
     slates::refresh(&nfl).await.unwrap();
 
     assert!(
-        crate::salaries::fanduel_weekly_summaries(&nfl.fanduel, &[])
-            .await
-            .unwrap()
-            .is_empty(),
+        nfl.salaried_weeks().await.unwrap().is_empty(),
         "no stored salary summaries exist before slate access"
     );
 
@@ -228,10 +225,7 @@ async fn slate_access_has_no_salary_prerequisite() {
     );
 
     assert!(
-        crate::salaries::fanduel_weekly_summaries(&nfl.fanduel, &[])
-            .await
-            .unwrap()
-            .is_empty(),
+        nfl.salaried_weeks().await.unwrap().is_empty(),
         "slate access persisted no salary summaries"
     );
 }

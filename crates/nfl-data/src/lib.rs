@@ -39,7 +39,6 @@ pub use live::{
     ScoreStatus, SlateScores,
 };
 pub use player_insights::{Appearance, PlayerInsights};
-pub(crate) use salaries::SalaryWeekOverview;
 pub use sleeper::SleeperConfig;
 pub use snapshot::{BaseSnapshot, Snapshot};
 pub use tank01_data::Tank01Config;

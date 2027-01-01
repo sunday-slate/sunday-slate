@@ -1,14 +1,13 @@
-use crate::salaries::SalaryWeekOverview;
+use crate::salaries::{ListedId, SavedMatches};
+use crate::web::AdminState;
 use crate::web::salary_imports::SalaryAdminError;
-use crate::web::{AdminState, salary_imports};
 use askama::Template;
 use axum::extract::{Path, State};
 use axum::response::Html;
 
 struct SalaryRowView {
-    player_id: u32,
-    first_name: String,
-    last_name: String,
+    player_id: ListedId,
+    name: String,
     team: String,
     position: String,
     salary: u32,
@@ -29,43 +28,36 @@ struct WeekView {
 struct WeekTemplate {
     overview: WeekView,
 }
-impl WeekTemplate {
-    fn new(value: SalaryWeekOverview) -> Self {
-        let sw = value.season_week;
-        let season_type = if sw.postseason() { "POST" } else { "REG" }.to_owned();
-        Self {
-            overview: WeekView {
-                encoded: sw.encode(),
-                season: sw.season.0,
-                season_type,
-                week: sw.week.0,
-                salary_count: value.salary_count,
-                unmatched: value
-                    .unmatched
-                    .into_iter()
-                    .filter_map(|s| {
-                        s.player.map(|p| SalaryRowView {
-                            player_id: p.id,
-                            first_name: p.first_name,
-                            last_name: p.last_name,
-                            team: s.team.as_str().to_owned(),
-                            position: String::from(s.position),
-                            salary: s.salary,
-                        })
-                    })
-                    .collect(),
-            },
-        }
-    }
-}
-
 pub async fn week(
     State(state): State<AdminState>,
     Path(encoded): Path<u32>,
 ) -> Result<Html<String>, SalaryAdminError> {
     let season_week = super::route_week(&state, encoded)?;
-    let overview = salary_imports::salary_week_overview(&state, season_week).await?;
-    Ok(Html(WeekTemplate::new(overview).render()?))
+    let salaries = state.nfl.week_salaries(season_week).await?;
+    let matches = SavedMatches::load(&state.nfl.store).await?;
+    let overview = WeekView {
+        encoded,
+        season: season_week.season.0,
+        season_type: if season_week.postseason() {
+            "POST"
+        } else {
+            "REG"
+        }
+        .to_owned(),
+        week: season_week.week.0,
+        salary_count: salaries.len(),
+        unmatched: matches
+            .unmatched(&salaries)
+            .map(|(player, salary)| SalaryRowView {
+                player_id: player.id.clone(),
+                name: player.name.clone(),
+                team: salary.team.as_str().to_owned(),
+                position: String::from(salary.position),
+                salary: salary.salary,
+            })
+            .collect(),
+    };
+    Ok(Html(WeekTemplate { overview }.render()?))
 }
 
 #[cfg(test)]

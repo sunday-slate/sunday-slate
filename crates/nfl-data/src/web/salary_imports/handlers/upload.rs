@@ -242,12 +242,7 @@ mod tests {
                 .await
                 .assert_status(StatusCode::BAD_REQUEST);
         }
-        assert!(
-            crate::salaries::fanduel_weekly_summaries(&state.nfl.fanduel, &[])
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert!(state.nfl.salaried_weeks().await.unwrap().is_empty());
     }
 
     #[tokio::test]

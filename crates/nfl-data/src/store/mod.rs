@@ -80,6 +80,8 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
     use crate::test::test_support::temp_store;
 
@@ -105,28 +107,41 @@ mod tests {
 
     #[tokio::test]
     async fn migration_preserves_existing_player_links() {
-        const CREATE_PLAYER_LINKS: i64 = 20261027000000;
+        const ADD_ROSTER_IDS: i64 = 20261230000000;
 
         let dir = tempfile::tempdir().expect("temp dir");
         let url = format!("sqlite:{}", dir.path().join("store.db").display());
-        let first_release = SqlitePool::connect_with(Store::options(&url).expect("options"))
+        let earlier_release = SqlitePool::connect_with(Store::options(&url).expect("options"))
             .await
-            .expect("first release pool");
+            .expect("earlier release pool");
         MIGRATOR
-            .run_to(CREATE_PLAYER_LINKS, &first_release)
+            .run_to(ADD_ROSTER_IDS, &earlier_release)
             .await
-            .expect("first migration");
-        sqlx::query("INSERT INTO player_links (fd_player_id, gsis_player_id) VALUES (1, '00-1')")
-            .execute(&first_release)
-            .await
-            .expect("seed link");
-        first_release.close().await;
+            .expect("earlier migrations");
+        sqlx::query(
+            "INSERT INTO player_links
+                 (fd_player_id, gsis_player_id, espn_player_id, sleeper_player_id,
+                  rotowire_player_id)
+             VALUES (1, '00-1', 'espn', 'sleeper', 'rotowire')",
+        )
+        .execute(&earlier_release)
+        .await
+        .expect("seed link");
+        earlier_release.close().await;
 
         let store = Store::open(&url).await.expect("upgraded store");
+        let id = nfl_model::NflPlayerId("00-1".into());
         assert_eq!(
             player_link::links(store.reader()).await.expect("links"),
-            std::collections::HashMap::from([(1, "00-1".to_owned())])
+            HashMap::from([(1, id.0.clone())])
         );
+        assert_eq!(
+            player_link::links_by_sleeper(store.reader()).await.unwrap(),
+            HashMap::from([("sleeper".to_owned(), id.clone())])
+        );
+        let ids = player_link::page_ids(store.reader(), &id).await.unwrap();
+        assert_eq!(ids.espn.as_deref(), Some("espn"));
+        assert_eq!(ids.rotowire.as_deref(), Some("rotowire"));
     }
 
     #[tokio::test]
@@ -142,7 +157,7 @@ mod tests {
         player_link::save_links(
             &store,
             &[PlayerLink {
-                fd_player_id: 1,
+                fd_player_id: Some(1),
                 gsis_player_id: "00-1".into(),
                 espn_player_id: None,
             }],
