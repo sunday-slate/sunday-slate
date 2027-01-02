@@ -4,6 +4,7 @@ use sqlx::SqlitePool;
 use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use std::{collections::HashMap, str::FromStr};
+use time::OffsetDateTime;
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
@@ -90,6 +91,7 @@ impl Store {
     ) -> Result<(), FanduelDataError> {
         let mut transaction = self.pool.begin().await?;
         let mut game_ids = HashMap::new();
+        let now = OffsetDateTime::now_utc();
 
         for salary in salaries {
             if (salary.position == DfsPosition::Dst) != salary.player.is_none() {
@@ -103,10 +105,11 @@ impl Store {
                 Some(id) => *id,
                 None => {
                     let id = sqlx::query_scalar!(
-                        "INSERT INTO games (season_week, away_team, home_team) VALUES (?, ?, ?) ON CONFLICT (season_week, away_team, home_team) DO UPDATE SET id = games.id RETURNING id",
+                        "INSERT INTO games (season_week, away_team, home_team, uploaded_at) VALUES (?, ?, ?, ?) ON CONFLICT (season_week, away_team, home_team) DO UPDATE SET uploaded_at = excluded.uploaded_at RETURNING id",
                         game.season_week,
                         game.matchup.away.as_str(),
                         game.matchup.home.as_str(),
+                        now,
                     )
                         .fetch_one(&mut *transaction)
                         .await?;
@@ -154,6 +157,18 @@ impl Store {
 
         transaction.commit().await?;
         Ok(())
+    }
+
+    pub(crate) async fn uploaded_at(
+        &self,
+        season_week: SeasonWeek,
+    ) -> Result<Option<OffsetDateTime>, FanduelDataError> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT MAX(uploaded_at) AS "at: OffsetDateTime" FROM games WHERE season_week = ?"#,
+            season_week,
+        )
+        .fetch_one(&self.pool)
+        .await?)
     }
 
     pub(crate) async fn player(&self, id: u32) -> Result<Option<Player>, FanduelDataError> {

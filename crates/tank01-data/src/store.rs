@@ -11,6 +11,13 @@ use crate::error::Tank01DataError;
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
+pub struct StoredSalary {
+    /// With the first salary.
+    pub listed: ListedSalary,
+    pub latest_salary: u32,
+    pub added_at: OffsetDateTime,
+}
+
 /// Tank01's FanDuel salaries in SQLite, one list per week.
 ///
 /// Clones share the same database connection pool.
@@ -70,14 +77,15 @@ impl Tank01Data {
         Ok(())
     }
 
-    /// The week's list with the first salaries.
+    /// The week's list.
     pub async fn salaries_for(
         &self,
         season_week: SeasonWeek,
-    ) -> Result<Vec<ListedSalary>, Tank01DataError> {
+    ) -> Result<Vec<StoredSalary>, Tank01DataError> {
         let rows = sqlx::query!(
             r#"SELECT espn_player_id, name, team AS "team: TeamAbbr",
-                      position AS "position: DfsPosition", first_salary AS "first_salary: u32"
+                      position AS "position: DfsPosition", first_salary AS "first_salary: u32",
+                      latest_salary AS "latest_salary: u32", added_at AS "added_at: OffsetDateTime"
                FROM salaries
                WHERE season_week = ?
                ORDER BY team, position, espn_player_id"#,
@@ -87,12 +95,16 @@ impl Tank01Data {
         .await?;
         Ok(rows
             .into_iter()
-            .map(|row| ListedSalary {
-                espn_id: row.espn_player_id.map(EspnPlayerId),
-                name: row.name,
-                team: row.team,
-                position: row.position,
-                salary: row.first_salary,
+            .map(|row| StoredSalary {
+                listed: ListedSalary {
+                    espn_id: row.espn_player_id.map(EspnPlayerId),
+                    name: row.name,
+                    team: row.team,
+                    position: row.position,
+                    salary: row.first_salary,
+                },
+                latest_salary: row.latest_salary,
+                added_at: row.added_at,
             })
             .collect())
     }

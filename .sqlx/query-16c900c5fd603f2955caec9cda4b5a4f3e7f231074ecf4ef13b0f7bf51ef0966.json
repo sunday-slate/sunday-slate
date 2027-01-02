@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT espn_player_id, name, team AS \"team: TeamAbbr\",\n                      position AS \"position: DfsPosition\", first_salary AS \"first_salary: u32\"\n               FROM salaries\n               WHERE season_week = ?\n               ORDER BY team, position, espn_player_id",
+  "query": "SELECT espn_player_id, name, team AS \"team: TeamAbbr\",\n                      position AS \"position: DfsPosition\", first_salary AS \"first_salary: u32\",\n                      latest_salary AS \"latest_salary: u32\", added_at AS \"added_at: OffsetDateTime\"\n               FROM salaries\n               WHERE season_week = ?\n               ORDER BY team, position, espn_player_id",
   "describe": {
     "columns": [
       {
@@ -57,6 +57,28 @@
             "name": "first_salary"
           }
         }
+      },
+      {
+        "name": "latest_salary: u32",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "salaries",
+            "name": "latest_salary"
+          }
+        }
+      },
+      {
+        "name": "added_at: OffsetDateTime",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "salaries",
+            "name": "added_at"
+          }
+        }
       }
     ],
     "parameters": {
@@ -67,8 +89,10 @@
       false,
       false,
       false,
+      false,
+      false,
       false
     ]
   },
-  "hash": "ce97e35c5a1a99abdcb48572c9932beca01ba6266f8c00088def7ad3857858a2"
+  "hash": "16c900c5fd603f2955caec9cda4b5a4f3e7f231074ecf4ef13b0f7bf51ef0966"
 }

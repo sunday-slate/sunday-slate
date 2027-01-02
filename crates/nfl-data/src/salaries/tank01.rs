@@ -38,10 +38,14 @@ impl NflData {
             return Ok(());
         }
 
-        if !self
+        let loaded = self
             .load_list(tank01, season_week, today, &games, now)
-            .await?
-        {
+            .await;
+        *self
+            .failed_salary_week
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = loaded.is_err().then_some(season_week);
+        if !loaded? {
             return Ok(());
         }
         let earlier_weeks = self
@@ -50,6 +54,14 @@ impl NflData {
         // A failed rebuild is logged there, and the next sync repeats it.
         drop(self.reconcile_slates_and_rebuild().await);
         earlier_weeks
+    }
+
+    /// The week whose last load from Tank01 failed.
+    pub(crate) fn failed_salary_week(&self) -> Option<SeasonWeek> {
+        *self
+            .failed_salary_week
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
     }
 
     /// Runs only after the day's load, so a week Tank01 has no list for costs one request a day.

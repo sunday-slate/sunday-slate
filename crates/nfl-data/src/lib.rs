@@ -24,7 +24,7 @@ mod web;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use nfl_model::Season;
+use nfl_model::{Season, SeasonWeek};
 use nflverse_data::{NflverseData, SyncEvent};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -67,6 +67,8 @@ pub struct NflData {
     pub(crate) projections: projections::ProjectionState,
     pub(crate) insights: player_insights::InsightState,
     tank01: Option<tank01_data::Tank01Client>,
+    /// The week whose salaries Tank01 did not deliver in the last load.
+    failed_salary_week: Mutex<Option<SeasonWeek>>,
 }
 
 impl Drop for NflData {
@@ -158,6 +160,7 @@ impl NflData {
             projections,
             insights,
             tank01,
+            failed_salary_week: Mutex::default(),
         };
 
         // The initial build reads stored slates, so reconcile them first.

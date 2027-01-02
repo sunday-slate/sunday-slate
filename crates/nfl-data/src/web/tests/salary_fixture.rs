@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use axum::Router;
-use axum_test::TestServer;
 use axum_test::multipart::{MultipartForm, Part};
+use axum_test::{TestResponse, TestServer};
 use time::macros::datetime;
 
 use crate::NflData;
@@ -85,6 +85,16 @@ pub(crate) fn admin_server(nfl: Arc<NflData>) -> TestServer {
     TestServer::new(Router::new().nest("/nfl-data-admin", crate::admin_router::<()>(nfl)))
 }
 
+/// What a page says, without its markup.
+pub(crate) fn page_text(page: &TestResponse) -> String {
+    page.text()
+        .split('<')
+        .filter_map(|part| part.split_once('>'))
+        .flat_map(|(_, text)| text.split_whitespace())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// The main slate id for the fixture's 2025 REG week 1.
 pub(crate) fn admin_slate_id() -> crate::slates::SlateId {
     crate::slates::SlateId(
@@ -109,7 +119,7 @@ pub(crate) const DASHBOARD_CSV: &str = r#""Id","Position","First Name","Nickname
 pub(crate) const POST_CSV: &str = DASHBOARD_CSV;
 
 /// FanDuel's representative export: Josh Allen on BUF@NYJ, a Giants DST,
-/// Travis Etienne Jr. on JAC@HOU, and an unresolved rookie wideout on LAR@SEA.
+/// Travis Etienne Jr. on JAC@HOU, and an unmatched rookie wideout on LAR@SEA.
 pub(crate) const REPRESENTATIVE_CSV: &str =
     include_str!("../../../../fanduel-data/src/csv/fixtures/fanduel-export.csv");
 
@@ -203,8 +213,8 @@ async fn dashboard_lists_source_counts_and_resolves_roster_only_players_directly
         .assert_status(axum::http::StatusCode::SEE_OTHER);
     let root = state.server.get("/nfl-data-admin/salary-imports").await;
     root.assert_status_ok();
-    root.assert_text_contains("4 salaries");
-    root.assert_text_contains("2 unresolved");
+    let text = page_text(&root);
+    assert!(text.contains("Week 1 4 2"), "{text}");
     root.assert_text_contains("/nfl-data-admin/salary-imports/2025001");
     let detail = state
         .server
@@ -240,7 +250,7 @@ async fn dashboard_lists_source_counts_and_resolves_roster_only_players_directly
         .get("/nfl-data-admin/salary-imports/2025001")
         .await;
     resolved.assert_text_contains("Second Receiver");
-    assert!(!resolved.text().contains("All player IDs are resolved"));
+    assert!(!resolved.text().contains("Every player is matched"));
     let links = player_link::links(state.nfl.store.reader()).await.unwrap();
     assert_eq!(links.get(&999).map(String::as_str), Some("00-roster-only"));
 }
@@ -282,8 +292,8 @@ async fn dashboard_and_week_routes_cover_only_the_configured_season() {
             .text()
             .contains("/nfl-data-admin/salary-imports/2026001")
     );
-    assert_eq!(root.text().matches("4 salaries").count(), 2);
-    assert_eq!(root.text().matches("3 unresolved").count(), 2);
+    let text = page_text(&root);
+    assert!(text.contains("Week 21 Playoffs 4 3 Week 1 4 3"), "{text}");
     for route in ["", "/players/999", "/players/999/search?q=Allen"] {
         state
             .server

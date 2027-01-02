@@ -43,6 +43,7 @@ pub use models::{Game, Matchup, Player, SalariedPlayer};
 use csv::parse_csv;
 use nfl_model::SeasonWeek;
 use store::Store;
+use time::OffsetDateTime;
 
 /// A handle for parsing and storing FanDuel salary data in SQLite.
 ///
@@ -94,6 +95,16 @@ impl FanduelData {
     /// Return the season weeks that have salary entries.
     pub async fn weeks(&self) -> Result<Vec<SeasonWeek>, FanduelDataError> {
         self.store.weeks().await
+    }
+
+    /// Return when a season week's entries were last saved.
+    ///
+    /// Returns `None` without entries, or if they were all saved before this was stored.
+    pub async fn uploaded_at(
+        &self,
+        season_week: SeasonWeek,
+    ) -> Result<Option<OffsetDateTime>, FanduelDataError> {
+        self.store.uploaded_at(season_week).await
     }
 
     /// Return all player and defense salary entries for a season week.

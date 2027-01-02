@@ -5,7 +5,7 @@ use nfl_model::NflPlayerId;
 
 use super::salary_fixture::{
     AdminFixture, DASHBOARD_CSV, REPRESENTATIVE_CSV, admin_slate_id, admin_state,
-    import_representative_slate, salary_upload_form, upload_form,
+    import_representative_slate, page_text, salary_upload_form, upload_form,
 };
 use crate::NflData;
 use crate::store::player_link;
@@ -122,7 +122,7 @@ async fn import_rejects_unscheduled_matchup_without_poisoning_corrected_upload()
         .server
         .get("/nfl-data-admin/salary-imports/2025001")
         .await;
-    week1_page.assert_text_contains("4 source salaries · 1 unresolved");
+    assert!(page_text(&week1_page).contains("Players 4 Unmatched 1"));
     week1_page.assert_text_contains("Rookie Wideout");
 
     state
@@ -180,7 +180,7 @@ async fn link_applies_globally_without_reimport_and_price_updates_flow_through()
         .server
         .get("/nfl-data-admin/salary-imports/2025001")
         .await;
-    week1_page.assert_text_contains("4 source salaries · 1 unresolved");
+    assert!(page_text(&week1_page).contains("Players 4 Unmatched 1"));
     week1_page.assert_text_contains("Rookie Wideout");
     assert!(
         !week1_page.text().contains("Josh Allen"),
@@ -266,15 +266,15 @@ async fn failed_linking_is_reported_and_repaired_by_the_same_upload() {
 
     let response = state.server.post(UPLOAD).multipart(upload_form()).await;
     response.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
-    response.assert_text_contains("Import incomplete");
-    response.assert_text_contains("Import the same file for week 1 again");
+    response.assert_text_contains("Upload incomplete");
+    response.assert_text_contains("Upload the week 1 salaries again");
     let week = state.server.get(&format!("{UPLOAD}/2025001")).await;
-    week.assert_text_contains("4 source salaries · 3 unresolved");
+    assert!(page_text(&week).contains("Players 4 Unmatched 3"));
 
     execute(&state.nfl, "DROP TRIGGER refuse_links").await;
     import_week(&state).await;
     let week = state.server.get(&format!("{UPLOAD}/2025001")).await;
-    week.assert_text_contains("4 source salaries · 2 unresolved");
+    assert!(page_text(&week).contains("Players 4 Unmatched 2"));
     assert!(shows(&state.nfl, "00-1"));
 }
 
@@ -338,7 +338,7 @@ async fn repeating_a_link_is_fine_and_publishes_what_failed_before() {
     execute(&state.nfl, "ALTER TABLE slates RENAME TO slates_broken").await;
     let response = resolve(&state, 999, "00-roster-only").await;
     response.assert_status(StatusCode::ACCEPTED);
-    response.assert_text_contains("Linked, not shown yet");
+    response.assert_text_contains("Matched, not shown yet");
     assert!(!shows(&state.nfl, "00-roster-only"));
 
     execute(&state.nfl, "ALTER TABLE slates_broken RENAME TO slates").await;
@@ -360,12 +360,12 @@ async fn a_conflicting_link_names_the_holder_and_changes_nothing() {
     let nfl_player_taken = resolve(&state, 888, "00-roster-only").await;
     nfl_player_taken.assert_status(StatusCode::CONFLICT);
     nfl_player_taken.assert_text_contains(
-        "Roster Receiver is already linked to the FanDuel player Mystery Receiver (ID 999).",
+        "Roster Receiver is already matched to the FanDuel player Mystery Receiver (ID 999).",
     );
     let fanduel_player_taken = resolve(&state, 999, "00-avery").await;
     fanduel_player_taken.assert_status(StatusCode::CONFLICT);
     fanduel_player_taken.assert_text_contains(
-        "The FanDuel player Mystery Receiver (ID 999) is already linked to Roster Receiver.",
+        "The FanDuel player Mystery Receiver (ID 999) is already matched to Roster Receiver.",
     );
     assert_eq!(
         player_link::links(state.nfl.store.reader()).await.unwrap(),

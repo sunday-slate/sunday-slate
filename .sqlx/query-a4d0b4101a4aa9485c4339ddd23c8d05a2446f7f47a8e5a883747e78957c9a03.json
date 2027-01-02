@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "INSERT INTO games (season_week, away_team, home_team) VALUES (?, ?, ?) ON CONFLICT (season_week, away_team, home_team) DO UPDATE SET id = games.id RETURNING id",
+  "query": "INSERT INTO games (season_week, away_team, home_team, uploaded_at) VALUES (?, ?, ?, ?) ON CONFLICT (season_week, away_team, home_team) DO UPDATE SET uploaded_at = excluded.uploaded_at RETURNING id",
   "describe": {
     "columns": [
       {
@@ -16,11 +16,11 @@
       }
     ],
     "parameters": {
-      "Right": 3
+      "Right": 4
     },
     "nullable": [
       false
     ]
   },
-  "hash": "7e7c33ed43965ba916c25aadd499bec5b6926c8cb19ab994fe8f98a524b67d84"
+  "hash": "a4d0b4101a4aa9485c4339ddd23c8d05a2446f7f47a8e5a883747e78957c9a03"
 }

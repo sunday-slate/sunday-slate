@@ -51,7 +51,7 @@ impl NflData {
                 let holder = NflPlayerId(existing.gsis_player_id);
                 let holder = self.nfl_player_name(&holder).await?.unwrap_or(holder.0);
                 let listed = label(&listed_player);
-                format!("The FanDuel player {listed} is already linked to {holder}.")
+                format!("The FanDuel player {listed} is already matched to {holder}.")
             } else {
                 let holder = match (listed_id, existing.fd_player_id) {
                     (ListedId::Fanduel(_), Some(id)) => self.fanduel.player(id).await?.map_or_else(
@@ -63,7 +63,7 @@ impl NflData {
                         existing.espn_player_id.unwrap_or_default()
                     ),
                 };
-                format!("{nfl_player} is already linked to the FanDuel player {holder}.")
+                format!("{nfl_player} is already matched to the FanDuel player {holder}.")
             };
             return Ok(LinkOutcome::AlreadyLinked(message));
         }

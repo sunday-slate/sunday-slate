@@ -1,4 +1,4 @@
-use crate::salaries::{ListedId, ListedPlayer, Salary, SavedMatches};
+use crate::salaries::{ListedId, Salary, SavedMatches};
 use crate::web::AdminState;
 use crate::web::salary_imports::SalaryAdminError;
 use askama::Template;
@@ -13,10 +13,8 @@ use axum::response::Html;
 struct ResolutionTemplate {
     week: u32,
     player_id: ListedId,
-    source_name: String,
     team: String,
-    position: String,
-    salary: u32,
+    listed: Salary,
     suggestion: Option<crate::salaries::candidates::Candidate>,
     results: crate::salaries::candidates::CandidateResults,
     query: String,
@@ -38,7 +36,7 @@ pub async fn players(
 ) -> Result<Html<String>, SalaryAdminError> {
     let season_week = super::route_week(&state, encoded)?;
     let matches = SavedMatches::load(&state.nfl.store).await?;
-    let (player, row) = unmatched_salary(&state, season_week, &matches, &player_id).await?;
+    let row = unmatched_salary(&state, season_week, &matches, &player_id).await?;
     let reconciled = matches.taken(&player_id);
     let results = crate::salaries::candidates::search(
         &state.nfl,
@@ -56,10 +54,8 @@ pub async fn players(
         ResolutionTemplate {
             week: encoded,
             player_id,
-            source_name: player.name,
             team: row.team.as_str().to_owned(),
-            position: String::from(row.position),
-            salary: row.salary,
+            listed: row,
             suggestion,
             results,
             query_encoded: urlencoding::encode(&query.q).into_owned(),
@@ -74,12 +70,12 @@ pub(super) async fn unmatched_salary(
     season_week: nfl_model::SeasonWeek,
     matches: &SavedMatches,
     player_id: &ListedId,
-) -> Result<(ListedPlayer, Salary), SalaryAdminError> {
+) -> Result<Salary, SalaryAdminError> {
     let salaries = state.nfl.week_salaries(season_week).await?;
     matches
         .unmatched(&salaries)
         .find(|(player, _)| player.id == *player_id)
-        .map(|(player, salary)| (player.clone(), salary.clone()))
+        .map(|(_, salary)| salary.clone())
         .ok_or(SalaryAdminError::NotFound)
 }
 
@@ -132,7 +128,7 @@ mod tests {
             .get("/nfl-data-admin/salary-imports/2025001/players/999")
             .await;
         response.assert_text_contains("Mystery Receiver");
-        response.assert_text_contains("BUF · WR · $5000");
+        response.assert_text_contains("BUF · WR · $5,000");
         response.assert_text_contains("Looks like");
         response.assert_text_contains("Roster Receiver (WR)");
         response.assert_text_contains("Confirm suggestion");

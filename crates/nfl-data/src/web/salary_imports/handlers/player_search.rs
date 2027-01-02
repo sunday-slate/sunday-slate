@@ -26,7 +26,7 @@ pub async fn player_search(
 ) -> Result<Html<String>, SalaryAdminError> {
     let season_week = super::route_week(&state, encoded)?;
     let matches = SavedMatches::load(&state.nfl.store).await?;
-    let (_, row) = unmatched_salary(&state, season_week, &matches, &player_id).await?;
+    let row = unmatched_salary(&state, season_week, &matches, &player_id).await?;
     let reconciled = matches.taken(&player_id);
     let results = crate::salaries::candidates::search(
         &state.nfl,

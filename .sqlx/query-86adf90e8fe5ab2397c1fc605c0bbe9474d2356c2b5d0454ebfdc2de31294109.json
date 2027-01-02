@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT MAX(uploaded_at) AS \"at: OffsetDateTime\" FROM games WHERE season_week = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "at: OffsetDateTime",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "86adf90e8fe5ab2397c1fc605c0bbe9474d2356c2b5d0454ebfdc2de31294109"
+}

@@ -45,7 +45,9 @@ async fn salary_week_summaries(
 ) -> Result<BTreeMap<SeasonWeek, SalaryCounts>, SalaryAdminError> {
     let matches = SavedMatches::load(&state.nfl.store).await?;
     let mut weeks = BTreeMap::new();
-    for week in state.nfl.salaried_weeks().await? {
+    let mut listed = state.nfl.salaried_weeks().await?;
+    listed.extend(state.nfl.failed_salary_week());
+    for week in listed {
         let salaries = state.nfl.week_salaries(week).await?;
         let counts = SalaryCounts {
             salary_count: salaries.len(),

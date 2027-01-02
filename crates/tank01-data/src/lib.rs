@@ -13,4 +13,4 @@ pub use config::Tank01Config;
 pub use error::{LiveProviderError, Tank01DataError};
 pub use interval_poll::IntervalPoller;
 pub use salaries::ListedSalary;
-pub use store::Tank01Data;
+pub use store::{StoredSalary, Tank01Data};

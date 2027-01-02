@@ -2,9 +2,9 @@
 {% block content %}
 <div class="mx-auto max-w-2xl">
   <section class="mb-5 rounded-box border border-base-300 bg-base-100 p-4">
-    <p class="text-xs font-semibold uppercase tracking-wide text-base-content/60">Unmatched FanDuel player</p>
-    <h1 class="mt-1 text-2xl font-bold">{{ source_name }}</h1>
-    <p class="mt-1 text-sm text-base-content/70">{{ team }} · {{ position }} · ${{ salary }}</p>
+    <p class="text-xs font-semibold uppercase tracking-wide text-base-content/60">Unmatched player</p>
+    <h1 class="mt-1 text-2xl font-bold">{{ listed.name() }}</h1>
+    <p class="mt-1 text-sm text-base-content/70">{{ super::team_and_position(listed) }} · {{ super::dollars(listed.salary) }}</p>
   </section>
 
   {% if let Some(player) = suggestion %}

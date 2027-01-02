@@ -1,20 +1,150 @@
 {% extends "admin/layout.html" %}
+{% block title %}Week {{ season_week.week }} salaries{% endblock %}
+
+{% macro table() %}
+<div class="rounded-box border border-base-300 bg-base-100">
+  <table class="table table-sm tabular-nums sm:[&_tbody_tr]:text-sm max-sm:[&_:is(th,td)]:px-2 [&_thead]:whitespace-normal [&_thead]:text-xs">{{ caller() }}</table>
+</div>
+{% endmacro %}
+
+{% macro name(listed) %}
+<span class="font-medium">{{ listed.name() }}</span>
+<span class="block text-xs text-base-content/60 sm:ml-1 sm:inline">{{ super::team_and_position(listed) }}</span>
+{% endmacro %}
+
+{% macro changes(rows, in_use, latest) %}
+<thead>
+  <tr>
+    <th scope="col" class="max-sm:w-full">Player</th>
+    <th scope="col" class="text-right sm:w-36">{{ in_use }}</th>
+    <th scope="col" class="text-right sm:w-36">{{ latest }}</th>
+    <th scope="col" class="text-right sm:w-36">Difference</th>
+  </tr>
+</thead>
+<tbody>
+  {% for row in rows.iter() %}
+  <tr>
+    <td>{% call name(row.listed) %}{% endcall %}</td>
+    <td class="text-right font-semibold">{{ super::dollars(row.listed.salary) }}</td>
+    <td class="text-right text-base-content/60">{{ super::dollars(row.latest_salary) }}</td>
+    <td class="text-right">{{ super::signed_dollars(row.difference()) }}</td>
+  </tr>
+  {% endfor %}
+</tbody>
+{% endmacro %}
+
 {% block content %}
 <div class="mx-auto max-w-3xl">
   <a class="link mb-4 inline-block" href="/nfl-data-admin/salary-imports">← Salary weeks</a>
-  <h1 class="mb-2 text-2xl font-bold">{{ overview.season }} · {{ overview.season_type }} · week {{ overview.week }}</h1>
-  <p class="mb-6 text-sm text-base-content/60">{{ overview.salary_count }} source salaries · {{ overview.unmatched.len() }} unresolved</p>
-  <h2 class="mb-3 text-lg font-semibold">Unresolved FanDuel players</h2>
-  <ul class="flex flex-col gap-2">
-    {% for player in overview.unmatched %}
-    <li>
-      <a class="flex flex-wrap justify-between gap-2 rounded-box border border-base-300 p-4" href="/nfl-data-admin/salary-imports/{{ overview.encoded }}/players/{{ player.player_id }}">
-        <span>{{ player.name }} · {{ player.team }} · {{ player.position }}</span>
-        <span>{{ player.salary }}</span>
-      </a>
-    </li>
-    {% endfor %}
-    {% if overview.unmatched.is_empty() %}<li class="text-base-content/60">All player IDs are resolved.</li>{% endif %}
-  </ul>
+  <h1 class="text-2xl font-bold">Week {{ season_week.week }}</h1>
+  <p class="mb-5 text-base-content/60">{{ season_week.season }} {% if season_week.postseason() %}playoffs{% else %}regular season{% endif %}</p>
+
+  {% if load_failed %}
+  <p class="alert alert-warning mb-5" role="alert">The last load from Tank01 failed.</p>
+  {% endif %}
+
+  {% if let Some(source) = source %}
+  <dl class="flex flex-col gap-x-8 gap-y-2 rounded-box border border-base-300 bg-base-100 p-4 text-sm sm:flex-row sm:flex-wrap sm:gap-y-4 [&_div]:flex [&_div]:justify-between [&_div]:sm:block [&_dt]:text-base-content/60 [&_dd]:font-semibold">
+    {% match source %}
+    {% when SalarySource::Upload with { uploaded_at, .. } %}
+    <div><dt>Salaries in use</dt><dd>FanDuel upload</dd></div>
+    {% if let Some(at) = uploaded_at %}<div><dt>Uploaded</dt><dd>{{ self::eastern_time(at) }}</dd></div>{% endif %}
+    {% when SalarySource::Tank01 with { first_loaded_at, last_loaded_at, .. } %}
+    <div><dt>Salaries in use</dt><dd>Tank01</dd></div>
+    <div class="sm:w-48"><dt>First load</dt><dd>{{ self::eastern_time(first_loaded_at) }}</dd></div>
+    <div class="sm:w-48"><dt>Last load</dt><dd>{{ self::eastern_time(last_loaded_at) }}</dd></div>
+    {% endmatch %}
+    <div><dt>Players</dt><dd>{{ player_count }}</dd></div>
+    <div><dt>Unmatched</dt><dd{% if !unmatched.is_empty() %} class="text-warning"{% endif %}>{{ unmatched.len() }}</dd></div>
+  </dl>
+
+  {% if unmatched.is_empty() %}
+  <p class="mt-3 text-sm text-base-content/60">Every player is matched.</p>
+  {% else %}
+  <section class="mt-8">
+    <h2 class="text-lg font-semibold">Unmatched players</h2>
+    <p class="mb-3 text-sm text-base-content/60">They cannot be picked until they are matched.</p>
+    {% call table() %}
+      <thead>
+        <tr>
+          <th scope="col">Player</th>
+          <th scope="col" class="text-right">Salary</th>
+          <th scope="col"><span class="sr-only">Action</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in unmatched %}
+        <tr>
+          <td>{% call name(row.listed) %}{% endcall %}</td>
+          <td class="text-right font-semibold">{{ super::dollars(row.listed.salary) }}</td>
+          <td class="text-right"><a class="btn btn-primary btn-sm" href="/nfl-data-admin/salary-imports/{{ season_week.encode() }}/players/{{ row.player_id }}" aria-label="Match {{ row.listed.name() }}">Match</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    {% endcall %}
+  </section>
+  {% endif %}
+
+  {% match source %}
+  {% when SalarySource::Upload with { comparison: Some(comparison), .. } %}
+  {% if comparison.changes.is_empty() && comparison.in_one_list.is_empty() %}
+  <p class="mt-3 text-sm text-base-content/60">Tank01 has the same salaries.</p>
+  {% else %}
+  <section class="mt-8">
+    <h2 class="mb-3 text-lg font-semibold">Differences from Tank01 <span class="ml-1 font-normal text-base-content/60">{{ comparison.changes.len() + comparison.in_one_list.len() }}</span></h2>
+    {% call table() %}
+      {% call changes(comparison.changes, "FanDuel upload", "Tank01") %}{% endcall %}
+      {% if !comparison.in_one_list.is_empty() %}
+      <tbody>
+        <tr class="bg-base-200"><th scope="rowgroup" colspan="4">Listed by only one source</th></tr>
+        {% for row in comparison.in_one_list %}
+        <tr>
+          <td>{% call name(row.listed) %}{% endcall %}</td>
+          {% if row.uploaded %}
+          <td class="text-right font-semibold">{{ super::dollars(row.listed.salary) }}</td>
+          <td class="whitespace-nowrap text-right text-base-content/60">Not listed</td>
+          {% else %}
+          <td class="whitespace-nowrap text-right text-base-content/60">Not listed</td>
+          <td class="text-right text-base-content/60">{{ super::dollars(row.listed.salary) }}</td>
+          {% endif %}
+          <td></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      {% endif %}
+    {% endcall %}
+  </section>
+  {% endif %}
+  {% when SalarySource::Tank01 with { changes, added, .. } %}
+  {% if changes.is_empty() && added.is_empty() %}
+  <p class="mt-3 text-sm text-base-content/60">Nothing has changed since the first load.</p>
+  {% endif %}
+  {% if !changes.is_empty() %}
+  <section class="mt-8">
+    <h2 class="text-lg font-semibold">Changed after the first load <span class="ml-1 font-normal text-base-content/60">{{ changes.len() }}</span></h2>
+    <p class="mb-3 text-sm text-base-content/60">The first salary stays in use.</p>
+    {% call table() %}
+      {% call changes(changes, "In use", "Latest from Tank01") %}{% endcall %}
+    {% endcall %}
+  </section>
+  {% endif %}
+  {% if !added.is_empty() %}
+  <section class="mt-8">
+    <h2 class="mb-3 text-lg font-semibold">Added after the first load <span class="ml-1 font-normal text-base-content/60">{{ added.len() }}</span></h2>
+    {% call table() %}
+      <thead><tr><th scope="col">Player</th><th scope="col" class="text-right">Salary</th></tr></thead>
+      <tbody>
+        {% for listed in added %}
+        <tr><td>{% call name(listed) %}{% endcall %}</td><td class="text-right font-semibold">{{ super::dollars(listed.salary) }}</td></tr>
+        {% endfor %}
+      </tbody>
+    {% endcall %}
+  </section>
+  {% endif %}
+  {% when _ %}
+  {% endmatch %}
+  {% else %}
+  <p class="text-base-content/60">No salaries yet.</p>
+  {% endif %}
 </div>
 {% endblock %}

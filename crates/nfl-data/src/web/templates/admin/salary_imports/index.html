@@ -2,27 +2,47 @@
 {% block title %}Salary weeks{% endblock %}
 {% block content %}
 <div class="mx-auto max-w-3xl">
-  <h1 class="mb-4 text-2xl font-bold">Salary weeks</h1>
+  <h1 class="text-2xl font-bold">Salary weeks</h1>
+  <p class="mb-5 text-base-content/60">{{ config_season }} season</p>
   <form method="post" action="/nfl-data-admin/salary-imports" enctype="multipart/form-data" class="card mb-8 border border-base-300 bg-base-100 p-5">
-    <h2 class="mb-3 font-semibold">Import salaries <span class="text-base-content/60">· {{ config_season }}</span></h2>
-    <label>Week
-      <input class="input input-bordered w-full" type="number" name="week" min="1" max="22" value="{{ cur_week.week }}" required>
-      <span class="text-xs text-base-content/60">Absolute week: 1–18 regular season, 19–22 postseason</span>
-    </label>
-    <input class="file-input mt-4 w-full" type="file" name="csv" accept=".csv,text/csv" aria-label="Salary CSV" required>
-    <button class="btn btn-primary mt-4" type="submit">Import and apply salaries</button>
+    <h2 class="mb-3 font-semibold">Upload FanDuel salaries</h2>
+    <div class="flex flex-wrap items-end gap-4">
+      <label class="w-20 text-sm">Week
+        <input class="input mt-1 w-full" type="number" name="week" min="1" max="22" value="{{ cur_week.week }}" aria-describedby="week-help" required>
+      </label>
+      <label class="min-w-0 flex-1 basis-64 text-sm">FanDuel player list (CSV)
+        <input class="file-input mt-1 w-full" type="file" name="csv" accept=".csv,text/csv" required>
+      </label>
+      <button class="btn btn-primary" type="submit">Upload salaries</button>
+    </div>
+    <p id="week-help" class="mt-3 text-xs text-base-content/60">Weeks 1–18 are the regular season and 19–22 the playoffs.</p>
   </form>
-  <h2 class="mb-3 text-lg font-semibold">Stored weeks</h2>
-  <ul class="flex flex-col gap-2">
-    {% for (week, counts) in weeks.iter().rev() %}
-    <li>
-      <a class="flex flex-wrap justify-between gap-2 rounded-box border border-base-300 p-4" href="/nfl-data-admin/salary-imports/{{ week.encode() }}">
-        <span>{{ week.season }} · {% if week.postseason() %}POST{% else %}REG{% endif %} · week {{ week.week }}</span>
-        <span>{{ counts.salary_count }} salaries · {{ counts.unmatched_count }} unresolved</span>
-      </a>
-    </li>
-    {% endfor %}
-    {% if weeks.is_empty() %}<li class="text-base-content/60">No salaries imported.</li>{% endif %}
-  </ul>
+  {% if weeks.is_empty() %}
+  <p class="text-base-content/60">No salaries yet.</p>
+  {% else %}
+  <div class="rounded-box border border-base-300 bg-base-100">
+    <table class="table tabular-nums">
+      <thead class="text-xs">
+        <tr>
+          <th scope="col">Week</th>
+          <th scope="col" class="text-right sm:w-32">Players</th>
+          <th scope="col" class="text-right sm:w-32">Unmatched</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for (week, counts) in weeks.iter().rev() %}
+        <tr class="relative hover:bg-base-200">
+          <td>
+            <a class="link font-medium after:absolute after:inset-0" href="/nfl-data-admin/salary-imports/{{ week.encode() }}">Week {{ week.week }}</a>
+            {% if week.postseason() %}<span class="ml-1 text-xs text-base-content/60">Playoffs</span>{% endif %}
+          </td>
+          <td class="text-right">{{ counts.salary_count }}</td>
+          <td class="text-right {% if counts.unmatched_count > 0 %}font-semibold text-warning{% else %}text-base-content/40{% endif %}">{{ counts.unmatched_count }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
 </div>
 {% endblock %}

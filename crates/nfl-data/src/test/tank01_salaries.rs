@@ -14,7 +14,7 @@ use crate::slates::SlateId;
 use crate::store::player_link;
 use crate::test::factories::{buf_player_stats, game_at, player, player_stats, team_stats};
 use crate::test::test_support::{TestNfl, espn_config, poll_until, sleeper_config};
-use crate::web::tests::salary_fixture::{admin_server, salary_upload_form};
+use crate::web::tests::salary_fixture::{admin_server, page_text, salary_upload_form};
 
 const TUESDAY: OffsetDateTime = datetime!(2026-10-06 15:00 UTC);
 const WEDNESDAY: OffsetDateTime = datetime!(2026-10-07 15:00 UTC);
@@ -311,10 +311,7 @@ async fn an_unmatched_player_is_linked_by_hand_even_if_an_upload_matched_them_be
     server.tank01.list_salaries(&[MACK, SAM]);
     server.load(TUESDAY).await;
 
-    admin
-        .get(ADMIN)
-        .await
-        .assert_text_contains("2 salaries · 1 unresolved");
+    assert!(page_text(&admin.get(ADMIN).await).contains("Week 6 2 1 Week 5"));
     let week = format!("{ADMIN}/2026006");
     let player = format!("{week}/players/espn-5555");
     admin.get(&week).await.assert_text_contains(&player);
@@ -336,4 +333,117 @@ async fn an_unmatched_player_is_linked_by_hand_even_if_an_upload_matched_them_be
     assert_eq!(server.salary("00-SAM"), Some(5000));
     let links = player_link::links(server.nfl.store.reader()).await.unwrap();
     assert_eq!(links.get(&2).map(String::as_str), Some("00-SAM"));
+}
+
+#[tokio::test]
+async fn the_week_page_shows_what_changed_after_the_first_load() {
+    let server = Server::with_week_5_stats().await;
+    let admin = admin_server(server.nfl.clone());
+    let week = format!("{ADMIN}/2026006");
+    server.load(TUESDAY).await;
+    let page = page_text(&admin.get(&week).await);
+    assert!(
+        page.contains(
+            "Tank01 First load Tuesday, October 6, 11:00 AM Last load Tuesday, October 6, 11:00 AM"
+        ),
+        "{page}"
+    );
+    assert!(page.contains("Nothing has changed since the first load."));
+
+    let mack = Tank01Salary {
+        salary: 9500,
+        ..MACK
+    };
+    let bills = Tank01Salary {
+        salary: 3000,
+        ..BILLS
+    };
+    server.tank01.list_salaries(&[mack, bills, SAM]);
+    server.load(WEDNESDAY).await;
+    let page = page_text(&admin.get(&week).await);
+    for text in [
+        "Last load Wednesday, October 7, 11:00 AM",
+        "BUF DST BUF · DST $4,000 $3,000 −$1,000 Mack Runner KC · RB $9,000 $9,500 +$500",
+        "Added after the first load 1 Player Salary Sam Catcher Jr. KC · WR $5,000",
+    ] {
+        assert!(page.contains(text), "{text} is not in {page}");
+    }
+}
+
+#[tokio::test]
+async fn a_failed_load_shows_until_the_next_one_works() {
+    let server = Server::with_week_5_stats().await;
+    let admin = admin_server(server.nfl.clone());
+    let week = format!("{ADMIN}/2026006");
+    let failed = "The last load from Tank01 failed.";
+    server.tank01.refuse_salaries();
+    assert!(server.nfl.load_tank01_salaries(TUESDAY).await.is_err());
+    admin.get(ADMIN).await.assert_text_contains(&week);
+    admin.get(&week).await.assert_text_contains(failed);
+
+    server.tank01.list_salaries(&[MACK]);
+    server.load(TUESDAY).await;
+    assert!(!admin.get(&week).await.text().contains(failed));
+}
+
+#[tokio::test]
+async fn an_uploaded_week_lists_where_tank01_disagrees() {
+    let server = Server::with_week_5_stats().await;
+    server
+        .nfl
+        .import(
+            &[],
+            &[Game {
+                game_id: "2026_06_GB_DET".into(),
+                home_team: TeamAbbr::DET,
+                away_team: TeamAbbr::GB,
+                ..game(6, datetime!(2026-10-11 17:00 UTC))
+            }],
+        )
+        .await;
+    let only_in_the_file = "1-3,TE,Long,,Snapper,,0,4200,BUF@KC,KC,BUF,,,,,,TE/FLEX\n";
+    let admin = admin_server(server.nfl.clone());
+    admin
+        .post(ADMIN)
+        .multipart(salary_upload_form(
+            6,
+            &format!("{UPLOAD}{only_in_the_file}"),
+        ))
+        .await
+        .assert_status_see_other();
+    let week = format!("{ADMIN}/2026006");
+    assert!(!page_text(&admin.get(&week).await).contains("Tank01"));
+
+    let not_in_the_files_games = Tank01Salary {
+        espn_id: "7777",
+        name: "Pat Packer",
+        team: TeamAbbr::GB,
+        ..MACK
+    };
+    let another_position_only = Tank01Salary {
+        name: "Samuel Catcher",
+        position: "TE",
+        salary: 5100,
+        ..SAM
+    };
+    server
+        .tank01
+        .list_salaries(&[MACK, BILLS, another_position_only, not_in_the_files_games]);
+    server.load(TUESDAY).await;
+    let later_price = Tank01Salary {
+        salary: 9500,
+        ..MACK
+    };
+    server.tank01.list_salaries(&[later_price]);
+    server.load(WEDNESDAY).await;
+    let page = page_text(&admin.get(&week).await);
+    for text in [
+        "Salaries in use FanDuel upload Uploaded",
+        "Player FanDuel upload Tank01 Difference Mack Runner KC · RB $8,000 $9,500 +$1,500",
+        "Listed by only one source Long Snapper KC · TE $4,200 Not listed BUF DST BUF · DST Not listed $4,000",
+    ] {
+        assert!(page.contains(text), "{text} is not in {page}");
+    }
+    assert!(!page.contains("Samuel Catcher"), "the lists agree");
+    assert!(!page.contains("Pat Packer"));
 }

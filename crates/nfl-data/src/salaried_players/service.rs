@@ -281,7 +281,7 @@ impl PlayerFacts {
             return Some(SalariedPlayer {
                 id: None,
                 game: Arc::clone(game),
-                name: format!("{} DST", salary.team),
+                name: salary.name(),
                 position: salary.position,
                 team: salary.team,
                 salary: salary.salary,

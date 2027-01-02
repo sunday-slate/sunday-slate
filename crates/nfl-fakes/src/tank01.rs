@@ -95,6 +95,11 @@ impl FakeTank01 {
             .insert(date.into(), list);
     }
 
+    /// Answers requests for the FanDuel list with an error.
+    pub fn refuse_salaries(&self) {
+        self.data.lock().unwrap().salaries = None;
+    }
+
     /// Replaces the projections. Every week's request gets them, and the server ignores
     /// another week's.
     pub fn project(&self, projections: &Projections) {
