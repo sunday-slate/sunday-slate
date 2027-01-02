@@ -2,12 +2,14 @@
 
 What changed in each release of Sunday Slate, newest first.
 
-## Unreleased
+## 0.4.2 - 2027-01-02
 
 ### Added
 
 - FanDuel salaries load automatically on a server with a Tank01 key, also for
   earlier weeks of the season.
+- The admin page for a week shows whether its salaries are from a FanDuel upload or
+  Tank01.
 - The admin page for a week lists where a FanDuel upload and Tank01 differ.
 
 ## 0.4.1 - 2027-01-01
