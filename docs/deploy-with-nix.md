@@ -50,7 +50,7 @@ Add the input and the module to `flake.nix`:
 ```
 
 This input follows `main`. To pin a release, add its tag to the URL, such as
-`github:sunday-slate/sunday-slate/v0.4.1`.
+`github:sunday-slate/sunday-slate/v0.4.2`.
 
 Enable the service in `configuration.nix`. This example also configures Caddy as
 an HTTPS reverse proxy:
