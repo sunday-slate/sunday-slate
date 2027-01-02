@@ -37,3 +37,23 @@ fn route_week(state: &AdminState, encoded: u32) -> Result<nfl_model::SeasonWeek,
         .filter(|week| week.season == state.nfl.season())
         .ok_or(SalaryAdminError::NotFound)
 }
+
+/// `KC · RB`.
+fn team_and_position(listed: &crate::salaries::Salary) -> String {
+    format!("{} · {}", listed.team, String::from(listed.position))
+}
+
+/// `$7,500`.
+fn dollars(amount: &u32) -> String {
+    if *amount < 1000 {
+        format!("${amount}")
+    } else {
+        format!("${},{:03}", amount / 1000, amount % 1000)
+    }
+}
+
+/// `+$300` or `−$200`.
+fn signed_dollars(amount: i32) -> String {
+    let sign = if amount < 0 { '−' } else { '+' };
+    format!("{sign}{}", dollars(&amount.unsigned_abs()))
+}

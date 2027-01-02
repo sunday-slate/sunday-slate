@@ -6,6 +6,7 @@ use std::fmt;
 use fanduel_data::Matchup;
 use nfl_model::{DfsPosition, Game, SeasonWeek, TeamAbbr};
 use tank01_data::ListedSalary;
+use time::OffsetDateTime;
 
 use crate::store::{Store, player_link};
 use crate::{NflData, NflDataError};
@@ -18,6 +19,13 @@ pub(crate) struct Salary {
     pub(crate) team: TeamAbbr,
     pub(crate) position: DfsPosition,
     pub(crate) salary: u32,
+}
+
+pub(super) struct Tank01Salary {
+    /// With the salary in use.
+    pub(super) listed: Salary,
+    pub(super) latest_salary: u32,
+    pub(super) added_at: OffsetDateTime,
 }
 
 #[derive(Debug, Clone)]
@@ -71,6 +79,13 @@ impl From<fanduel_data::SalariedPlayer> for Salary {
 }
 
 impl Salary {
+    pub(crate) fn name(&self) -> String {
+        match &self.player {
+            Some(player) => player.name.clone(),
+            None => format!("{} DST", self.team),
+        }
+    }
+
     /// `None` for a team without a game in the week.
     pub(super) fn from_tank01(
         row: &ListedSalary,
@@ -159,18 +174,40 @@ impl NflData {
         &self,
         season_week: SeasonWeek,
     ) -> Result<Vec<Salary>, NflDataError> {
-        let uploaded = self.fanduel.salaried_players_for(season_week).await?;
+        let uploaded = self.uploaded_salaries(season_week).await?;
         if !uploaded.is_empty() {
-            return Ok(uploaded.into_iter().map(Salary::from).collect());
+            return Ok(uploaded);
         }
-        let list = self.tank01_data.salaries_for(season_week).await?;
-        if list.is_empty() {
+        let tank01 = self.tank01_salaries(season_week).await?;
+        Ok(tank01.into_iter().map(|row| row.listed).collect())
+    }
+
+    pub(super) async fn uploaded_salaries(
+        &self,
+        season_week: SeasonWeek,
+    ) -> Result<Vec<Salary>, NflDataError> {
+        let rows = self.fanduel.salaried_players_for(season_week).await?;
+        Ok(rows.into_iter().map(Salary::from).collect())
+    }
+
+    pub(super) async fn tank01_salaries(
+        &self,
+        season_week: SeasonWeek,
+    ) -> Result<Vec<Tank01Salary>, NflDataError> {
+        let rows = self.tank01_data.salaries_for(season_week).await?;
+        if rows.is_empty() {
             return Ok(Vec::new());
         }
         let matchups = matchups(season_week, &self.season_games(season_week.season).await?);
-        Ok(list
-            .iter()
-            .filter_map(|row| Salary::from_tank01(row, &matchups))
+        Ok(rows
+            .into_iter()
+            .filter_map(|row| {
+                Some(Tank01Salary {
+                    listed: Salary::from_tank01(&row.listed, &matchups)?,
+                    latest_salary: row.latest_salary,
+                    added_at: row.added_at,
+                })
+            })
             .collect())
     }
 }

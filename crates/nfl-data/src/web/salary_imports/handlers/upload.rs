@@ -34,12 +34,12 @@ pub async fn upload(
             "salary matchup does not exist in the requested season week".into(),
         )),
         ImportOutcome::LinkingFailed => Notice {
-            heading: "Import incomplete",
+            heading: "Upload incomplete",
             message: format!(
-                "The week {week} salaries are saved, but linking the players to their NFL records failed. Import the same file for week {week} again to finish."
+                "The week {week} salaries are saved, but matching the players to the NFL data failed. Upload the week {week} salaries again to finish."
             ),
             link_href: "/nfl-data-admin/salary-imports".to_owned(),
-            link_label: "Import again",
+            link_label: "Upload again",
         }
         .respond(StatusCode::INTERNAL_SERVER_ERROR),
         ImportOutcome::PublicationFailed => Notice {
@@ -208,7 +208,7 @@ mod tests {
             .server
             .get("/nfl-data-admin/salary-imports/2025121")
             .await;
-        page.assert_text_contains("POST");
+        page.assert_text_contains("2025 playoffs");
     }
 
     #[tokio::test]

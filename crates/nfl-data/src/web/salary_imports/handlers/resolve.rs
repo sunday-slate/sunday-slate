@@ -41,12 +41,12 @@ pub async fn resolve(
         }
         LinkOutcome::PublicationFailed => (
             StatusCode::ACCEPTED,
-            "Linked, not shown yet",
-            "The link is saved, but the site could not show it yet. It will show up after the next data sync.".to_owned(),
+            "Matched, not shown yet",
+            "The match is saved, but the site could not show it yet. It will show up after the next data sync.".to_owned(),
         ),
         LinkOutcome::AlreadyLinked(message) => (
             StatusCode::CONFLICT,
-            "Player not linked",
+            "Player not matched",
             format!("{message} Nothing was changed."),
         ),
     };
@@ -133,7 +133,7 @@ mod tests {
             .get("/nfl-data-admin/salary-imports/2025001")
             .await;
         page.assert_text_contains("Second Receiver");
-        assert!(!page.text().contains("All player IDs are resolved"));
+        assert!(!page.text().contains("Every player is matched"));
     }
 
     #[tokio::test]

@@ -27,12 +27,12 @@ salaries before its first contest starts.
 ### With a Tank01 key
 
 The salaries load automatically, from Tuesday to Saturday, once the previous week
-has official stats. The admin only links the players that could not be matched to
-the NFL data:
+has official stats. The admin only matches the players that could not be matched to
+the NFL data automatically:
 
 1. Open **More > Admin Tools > NFL Data Admin > Salary imports** and select the
    week.
-2. Link any players listed under **Unresolved FanDuel players**.
+2. Match any players listed under **Unmatched players**.
 
 In the weeks of Thanksgiving and Christmas, also upload the salary file. Tank01's
 salaries for the holiday games can differ from FanDuel's.
@@ -40,14 +40,15 @@ salaries for the holiday games can differ from FanDuel's.
 ### Upload a salary file
 
 On a server without a Tank01 key, the admin uploads the FanDuel salary file each
-week. With a key, an uploaded file replaces Tank01's salaries for that week.
+week. With a key, the FanDuel upload replaces Tank01's salaries for that week, and the
+week's page lists the differences.
 
 1. Download the FanDuel player list for the coming week as a CSV file.
 2. Open **More > Admin Tools > NFL Data Admin > Salary imports**.
 3. Check the week number, choose the file and select
-   **Import and apply salaries**.
-4. Link any players listed under **Unresolved FanDuel players**. These could not
+   **Upload salaries**.
+4. Match any players listed under **Unmatched players**. These could not
    be matched to the NFL data automatically.
 
-Live scoring follows the latest week with salaries, so import the next week's
-file only after the current week has official stats.
+Live scoring follows the latest week with salaries, so upload the next week's
+salaries only after the current week has official stats.

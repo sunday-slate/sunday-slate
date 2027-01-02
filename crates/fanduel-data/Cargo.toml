@@ -12,6 +12,7 @@ nfl-model = { path = "../nfl-model" }
 serde.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
+time.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]

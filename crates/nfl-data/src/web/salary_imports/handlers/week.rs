@@ -1,68 +1,66 @@
-use crate::salaries::{ListedId, SavedMatches};
+use crate::salaries::{ListedId, Salary, SalarySource, SavedMatches};
 use crate::web::AdminState;
 use crate::web::salary_imports::SalaryAdminError;
 use askama::Template;
 use axum::extract::{Path, State};
 use axum::response::Html;
+use nfl_model::{SeasonWeek, to_eastern};
+use time::OffsetDateTime;
+use time::macros::format_description;
 
-struct SalaryRowView {
+struct UnmatchedRow {
     player_id: ListedId,
-    name: String,
-    team: String,
-    position: String,
-    salary: u32,
+    listed: Salary,
 }
-struct WeekView {
-    encoded: u32,
-    season: u16,
-    season_type: String,
-    week: u8,
-    salary_count: usize,
-    unmatched: Vec<SalaryRowView>,
-}
+
 #[derive(Template)]
 #[template(
     path = "admin/salary_imports/week.html",
     config = "src/web/askama.toml"
 )]
 struct WeekTemplate {
-    overview: WeekView,
+    season_week: SeasonWeek,
+    load_failed: bool,
+    source: Option<SalarySource>,
+    player_count: usize,
+    unmatched: Vec<UnmatchedRow>,
 }
+
 pub async fn week(
     State(state): State<AdminState>,
     Path(encoded): Path<u32>,
 ) -> Result<Html<String>, SalaryAdminError> {
     let season_week = super::route_week(&state, encoded)?;
-    let salaries = state.nfl.week_salaries(season_week).await?;
     let matches = SavedMatches::load(&state.nfl.store).await?;
-    let overview = WeekView {
-        encoded,
-        season: season_week.season.0,
-        season_type: if season_week.postseason() {
-            "POST"
-        } else {
-            "REG"
-        }
-        .to_owned(),
-        week: season_week.week.0,
-        salary_count: salaries.len(),
+    let report = state.nfl.week_report(season_week, &matches).await?;
+    let page = WeekTemplate {
+        season_week,
+        load_failed: state.nfl.failed_salary_week() == Some(season_week),
+        source: report.source,
+        player_count: report.salaries.len(),
         unmatched: matches
-            .unmatched(&salaries)
-            .map(|(player, salary)| SalaryRowView {
+            .unmatched(&report.salaries)
+            .map(|(player, listed)| UnmatchedRow {
                 player_id: player.id.clone(),
-                name: player.name.clone(),
-                team: salary.team.as_str().to_owned(),
-                position: String::from(salary.position),
-                salary: salary.salary,
+                listed: listed.clone(),
             })
             .collect(),
     };
-    Ok(Html(WeekTemplate { overview }.render()?))
+    Ok(Html(page.render()?))
+}
+
+/// Eastern times like `Tuesday, December 29, 9:00 AM`.
+fn eastern_time(at: &OffsetDateTime) -> String {
+    to_eastern(*at)
+        .format(format_description!(
+            "[weekday], [month repr:long] [day padding:none], [hour repr:12 padding:none]:[minute] [period]"
+        ))
+        .unwrap_or_else(|_| at.to_string())
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::web::tests::salary_fixture::{admin_state, upload_form};
+    use crate::web::tests::salary_fixture::{admin_state, page_text, upload_form};
     use axum::http::StatusCode;
 
     #[tokio::test]
@@ -80,8 +78,9 @@ mod tests {
             .get("/nfl-data-admin/salary-imports/2025001")
             .await;
         response.assert_status_ok();
-        response.assert_text_contains("2025 · REG · week 1");
-        response.assert_text_contains("4 source salaries · 2 unresolved");
+        let page = page_text(&response);
+        assert!(page.contains("Week 1 2025 regular season"), "{page}");
+        assert!(page.contains("Players 4 Unmatched 2"), "{page}");
         response.assert_text_contains("Mystery Receiver");
         response.assert_text_contains("/nfl-data-admin/salary-imports/2025001/players/999");
         assert!(!response.text().contains("Josh Allen"));

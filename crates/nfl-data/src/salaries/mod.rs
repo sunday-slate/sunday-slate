@@ -3,11 +3,13 @@ mod import;
 mod link;
 mod list;
 mod matcher;
+mod report;
 mod tank01;
 
 pub(crate) use import::ImportOutcome;
 pub(crate) use link::LinkOutcome;
 pub(crate) use list::{ListedId, ListedPlayer, Salary, SavedMatches};
+pub(crate) use report::SalarySource;
 
 use std::collections::{BTreeSet, HashMap};
 
